@@ -1,0 +1,268 @@
+/* ==========================================================================
+   Paperdana - Shared Markdown Renderer Styles (SSOT)
+   Desktop(index.html) 및 Mobile(mobile.html) 공통 PaperdanaCore.renderMarkdown 스타일
+   ========================================================================== */
+
+.markdown-body {
+  font-size: 0.88rem;
+  line-height: 1.65;
+  color: var(--text-main);
+  word-break: break-word;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  color: var(--text-bright);
+  margin: 0.6rem 0 0.3rem;
+  font-weight: 600;
+  line-height: 1.38;
+}
+
+.markdown-body h1 { font-size: 1.15rem; }
+.markdown-body h2 { font-size: 1.05rem; }
+.markdown-body h3 { font-size: 0.95rem; }
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 { font-size: 0.88rem; }
+
+.markdown-body p {
+  margin: 0 0 0.5rem;
+}
+
+.markdown-body p:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  padding-left: 1.3rem;
+  margin: 0 0 0.5rem;
+}
+
+.markdown-body ul:last-child,
+.markdown-body ol:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body li {
+  margin-bottom: 0.25rem;
+}
+
+.markdown-body ul li.md-list-sub-1 {
+  list-style-type: circle;
+  margin-left: 1.25rem;
+}
+
+.markdown-body ul li.md-list-sub-2 {
+  list-style-type: square;
+  margin-left: 2.5rem;
+}
+
+.markdown-body ol li.md-list-sub-1 {
+  list-style-type: lower-alpha;
+  margin-left: 1.25rem;
+}
+
+.markdown-body ol li.md-list-sub-2 {
+  list-style-type: lower-roman;
+  margin-left: 2.5rem;
+}
+
+.markdown-body li.task-list-item {
+  list-style: none;
+  margin-left: -1.1rem;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.markdown-body li.task-list-item.md-list-sub-1 {
+  list-style: none;
+  margin-left: 0.15rem;
+}
+
+.markdown-body li.task-list-item.md-list-sub-2 {
+  list-style: none;
+  margin-left: 1.4rem;
+}
+
+.markdown-body li.task-list-item input[type="checkbox"] {
+  margin: 0;
+  vertical-align: middle;
+  cursor: default;
+  accent-color: var(--accent-blue);
+  flex-shrink: 0;
+}
+
+.markdown-body strong {
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.markdown-body em {
+  color: var(--text-main);
+  font-style: italic;
+}
+
+.markdown-body strong em {
+  color: var(--text-bright);
+}
+
+.markdown-body mark.md-highlight {
+  background: color-mix(in srgb, var(--marker-star) 26%, transparent);
+  color: var(--text-bright);
+  padding: 0.05em 0.25em;
+  border-radius: var(--radius-paper-xs);
+}
+
+.markdown-body u {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+  text-decoration-thickness: 1.5px;
+}
+
+.markdown-body del {
+  opacity: 0.72;
+}
+
+.markdown-body sup {
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: super;
+}
+
+.markdown-body blockquote {
+  border-left: 3.5px solid var(--primary-color, var(--accent-blue));
+  padding-left: 0.75rem;
+  margin: 0.5rem 0;
+  color: var(--text-muted);
+}
+
+.markdown-body hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 0.7rem 0;
+}
+
+.markdown-body code {
+  background: rgba(var(--accent-blue-rgb), 0.12);
+  padding: 0.15rem 0.35rem;
+  border-radius: var(--radius-paper-xs);
+  font-size: 0.82rem;
+  color: var(--accent-blue);
+}
+
+.markdown-body pre {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  padding: 0.75rem;
+  border-radius: var(--radius-paper-md);
+  overflow-x: auto;
+  margin: 0.5rem 0;
+}
+
+.markdown-body pre code {
+  background: transparent;
+  padding: 0;
+  color: var(--text-main);
+}
+
+.markdown-body a {
+  color: var(--accent-blue);
+  text-decoration: underline;
+}
+
+.markdown-body .pdf-deep-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent-blue);
+  background: rgba(var(--accent-blue-rgb), 0.12);
+  border: 1px solid rgba(var(--accent-blue-rgb), 0.30);
+  border-radius: var(--radius-paper-sm);
+  text-decoration: none;
+  vertical-align: baseline;
+}
+
+.markdown-body .pdf-deep-link svg,
+.markdown-body .pdf-deep-link i {
+  stroke: currentColor;
+  flex-shrink: 0;
+}
+
+.markdown-body .notes-table-wrap {
+  overflow-x: auto;
+  margin: 0.55rem 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-paper-md);
+  background: var(--surface-inset);
+}
+
+.markdown-body table.notes-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86em;
+  line-height: 1.5;
+}
+
+.markdown-body table.notes-table th,
+.markdown-body table.notes-table td {
+  padding: 0.42rem 0.65rem;
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown-body table.notes-table th {
+  background: var(--surface-control);
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.markdown-body table.notes-table td {
+  color: var(--text-main);
+}
+
+.markdown-body table.notes-table tbody tr:nth-child(even) {
+  background: var(--surface-inset);
+}
+
+.markdown-body table.notes-table th:last-child,
+.markdown-body table.notes-table td:last-child {
+  border-right: none;
+}
+
+.markdown-body table.notes-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.markdown-body table.notes-table th.align-left,
+.markdown-body table.notes-table td.align-left {
+  text-align: left;
+}
+
+.markdown-body table.notes-table th.align-center,
+.markdown-body table.notes-table td.align-center {
+  text-align: center;
+}
+
+.markdown-body table.notes-table th.align-right,
+.markdown-body table.notes-table td.align-right {
+  text-align: right;
+}
+
+/* Search highlight mark (shared across desktop & mobile snippets/notes) */
+mark.search-hit {
+  background: var(--search-hit-bg);
+  color: var(--text-bright);
+  padding: 0 2px;
+  border-radius: var(--radius-paper-xs);
+}

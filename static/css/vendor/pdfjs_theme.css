@@ -1,0 +1,1723 @@
+/* ==========================================================================
+   Paperdana — PDF.js 테마 주입 시트
+   ==========================================================================
+
+   대상 문서 : static/lib/pdfjs/web/viewer.html (iframe 내부 별도 문서)
+   로드 위치 : viewer.css **뒤** (backend/main.py serve_pdfjs_viewer 가 link 주입)
+   테마 주입 : backend/main.py 가 <html data-pdf-theme="..."> 를 서버 측 치환
+
+   설계 규율
+   ---------
+   1. 업스트림(static/lib/pdfjs/**) 무수정.
+      본 파일은 변수 재정의와 selector override 만 담는다.
+   2. 색은 리터럴로 쓴다.
+      light-dark() 는 color-scheme 에 종속되어 부모 테마를 결정론적으로
+      반영하지 못한다. color-scheme 은 테마 블록에서 별도로 명시한다.
+   3. !important 를 쓰지 않는다.
+      원본의 중복 선언은 모두 "같은 규칙 안"의 재선언이므로 마지막
+      선언만 유효하다. 즉 specificity 로 이길 수 있다 (2-3c 실측 정정).
+   4. 값 출처: static/css/base.css 의 Solarized 토큰.
+      docs/plan/261019-pdfjs_design_integration_execution_plan.md §0-1 참조.
+
+   이 파일은 static/css/vendor/ 하위에 있으므로
+   scripts/check_theme_tokens.py · check_radius_tokens.py 의
+   최상위 glob('*.css') 스캔 대상에서 제외된다 (의도된 배치).
+   ========================================================================== */
+
+
+/* ==========================================================================
+   1. 공통 — 형태·밀도 (테마 무관)
+   ========================================================================== */
+
+:root {
+  /* 형태: 조작 표면은 둥근 결 (shape_radius_system_guide 판별식) */
+  --button-border-radius: var(--radius-control-sm, 6px);
+  --border-radius-small: var(--radius-paper-sm, 4px);
+  --border-radius-medium: var(--radius-paper-md, 6px);
+
+  /* 아이콘 밀도: 원본 0.7 은 흐릿하다. 앱 아이콘은 풀 불투명에 가깝다 */
+  --toolbar-icon-opacity: 0.82;
+  --doorhanger-icon-opacity: 0.9;
+
+  /* 포커스·링크: Solarized Blue (양 테마 공통) */
+  --focus-outline-color: #268bd2;
+  --link-fg-color: #268bd2;
+  --link-hover-fg-color: #1f6fa8;
+
+  /* 2-3b: .toolbarField:focus 가 참조할 토큰.
+     base.css:58 의 --accent-blue 와 같은 값이지만, iframe 은 부모의
+     커스텀 프로퍼티를 상속받지 못하므로 여기서 별도로 공급한다. */
+  --accent-blue: #268bd2;
+  --selection-bg: rgba(38, 139, 210, 0.28);
+
+  /* 2-4: 리더 상단바 높이의 iframe 쪽 사본.
+     base.css 의 --reader-topbar-height 와 값이 같아야 한다.
+     두 문서가 분리되어 자동 상속이 불가능하므로 이 리터럴이 실질값이다.
+     드리프트 방지: scripts/check_pdfjs_theme.py 가 두 파일을 대조한다. */
+  --reader-topbar-height: 34px;
+
+  /* 1-6: 브리지 폴백 토스트가 참조하는 폰트 토큰.
+     iframe 은 부모 문서의 CSS 변수를 상속받지 못하므로
+     (별도 문서이므로 캐스케이드가 끊긴다) 여기서 값을 제공해야
+     var(--font-sans) 가 실제로 해석된다. 값은 base.css:110 과 동일. */
+  --font-sans: 'Pretendard', 'Outfit', -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, sans-serif;
+
+  /* --loading-icon 은 재정의하지 않는다.
+     url() 은 이 시트 기준 상대경로로 해석되므로
+     'images/loading.svg' 는 /static/css/vendor/images/... 로 깨진다.
+     업스트림 기본값(images/loading.svg @ viewer.css)을 그대로 쓴다. */
+}
+
+
+/* ==========================================================================
+   1-b. 숨김 유틸리티 (1-4)
+   --------------------------------------------------------------------------
+   브리지가 secondaryOpenFile 을 감출 때 인라인 style.display 대신
+   이 클래스를 붙인다. JS 로 상태를 바꾸지 않고 클래스로 표현하는 규약.
+
+   !important 를 쓰지 않는 이유: viewer.css 의 .toolbarButton 은
+   (0,1,0) 이므로 ID 를 결합한 (1,1,0) 이면 충분히 이긴다.
+   이 파일 전체가 !important 없이 specificity 만으로 덮는다.
+   ========================================================================== */
+
+#secondaryOpenFile.is-paperdana-hidden {
+  display: none;
+}
+
+
+/* ==========================================================================
+   2. 툴바 높이·아이콘 크기
+   --------------------------------------------------------------------------
+   viewer.css 의 html[data-toolbar-density="compact"|"touch"] 는
+   specificity (0,1,1). :root 는 (0,1,0) 이라 밀도 프리셋 발동 시 진다.
+   따라서 동일 specificity 인 html[data-pdf-theme] 로 맞춘다.
+
+   단, 사용자가 밀도 프리셋을 고른 경우 그 선택을 존중하기 위해
+   :not() 으로 compact/touch 를 제외한다.
+   ========================================================================== */
+
+html[data-pdf-theme]:not([data-toolbar-density="compact"]):not([data-toolbar-density="touch"]) {
+  /* 메모 탭 스트립 실측 34px 과 시각적 연속성 확보.
+     .toolbarButton 은 height:100%; aspect-ratio:1 이므로
+     바 높이 +2px → 버튼 폭 +2px (정사각 버튼 13개 = +26px) */
+  --toolbar-height: 34px;
+}
+
+html[data-pdf-theme] {
+  /* 원본 16px → 앱 아이콘 밀도(13~18px)에 맞춤 */
+  --icon-size: 18px;
+}
+
+
+/* ==========================================================================
+   3. 사이드바 (#viewsManager)
+   --------------------------------------------------------------------------
+   viewer.css 는 --sidebar-bg-color 를 두 곳에서 재선언한다.
+     · #viewsManager (5304) — specificity (1,0,0)
+     · .sidebar      (6274) — specificity (0,1,0)
+   두 선택자는 같은 엘리먼트에 적용되며 #id 가 이긴다.
+   :root 에 정의하면 상속에 밀리므로 반드시 #viewsManager 에 직접 쓴다.
+
+   .sidebar 규칙은 의도적으로 두지 않는다 (중복이며 무효).
+   ========================================================================== */
+
+html[data-pdf-theme="light"] #viewsManager {
+  --sidebar-bg-color: #eee8d5;
+  --sidebar-backdrop-filter: none;
+  --views-text-color: #586e75;
+  --button-bg: rgba(101, 123, 131, 0.08);
+  --button-hover-bg: #e6dfcd;
+  --views-button-border-color: rgba(101, 123, 131, 0.22);
+}
+
+html[data-pdf-theme="dark"] #viewsManager {
+  --sidebar-bg-color: #073642;
+  --sidebar-backdrop-filter: none;
+  --views-text-color: #93a1a1;
+  --button-bg: rgba(147, 161, 161, 0.08);
+  --button-hover-bg: #0d4655;
+  --views-button-border-color: rgba(147, 161, 161, 0.16);
+}
+
+
+/* ==========================================================================
+   4. 개요 트리 (.treeView)
+   --------------------------------------------------------------------------
+   viewer.css:5150 의 .treeView 가 --treeitem-* 를 직접 선언한다.
+   직접 선언은 상속보다 항상 우선하므로 :root 재정의로는 도달하지 못한다.
+   → html[data-pdf-theme] .treeView (specificity 1,1) 로 덮는다.
+   ========================================================================== */
+
+html[data-pdf-theme="light"] .treeView {
+  --treeitem-color: #586e75;
+  --treeitem-hover-color: #073642;
+  --treeitem-selected-color: #073642;
+  --treeitem-selected-bg-color: rgba(42, 161, 152, 0.16);
+}
+
+html[data-pdf-theme="dark"] .treeView {
+  --treeitem-color: #93a1a1;
+  --treeitem-hover-color: #eee8d5;
+  --treeitem-selected-color: #eee8d5;
+  --treeitem-selected-bg-color: rgba(108, 113, 196, 0.24);
+}
+
+
+/* ==========================================================================
+   5. Solarized Light
+   --------------------------------------------------------------------------
+   color-scheme: light 를 반드시 명시한다.
+   viewer.mjs 는 viewerCssTheme 가 1|2 일 때만 color-scheme 을 인라인으로
+   덮어쓴다(기본값 0). 우리가 명시하지 않으면 스크롤바·폼 컨트롤·
+   ::selection 파생 렌더링이 OS 설정을 따라간다.
+   ========================================================================== */
+
+html[data-pdf-theme="light"] {
+  color-scheme: light;
+
+  /* 크롬 표면 */
+  --toolbar-bg-color: #eee8d5;
+  --toolbar-border-color: rgba(101, 123, 131, 0.22);
+  --toolbar-box-shadow: none;
+  --toolbar-border-bottom: 1px solid rgba(101, 123, 131, 0.22);
+  --sidebar-toolbar-bg-color: #e2dbcb;
+  --body-bg-color: #fdf6e3;
+  --main-color: #586e75;
+  --separator-color: rgba(101, 123, 131, 0.22);
+
+  /* 입력 필드 (페이지 번호) */
+  --field-bg-color: #fdf6e3;
+  --field-border-color: rgba(101, 123, 131, 0.30);
+  --field-color: #586e75;
+
+  /* 팝업 (찾기 바 · 보조 툴바) — --doorhanger-hover-color 는 호버 텍스트색 */
+  --doorhanger-bg-color: #eee8d5;
+  --doorhanger-border-color: rgba(101, 123, 131, 0.25);
+  --doorhanger-hover-color: #073642;
+  --doorhanger-separator-color: rgba(101, 123, 131, 0.22);
+
+  /* 버튼 hover */
+  --button-hover-color: #e6dfcd;
+
+  /* 아이콘 3상태 — 기본 / hover / 활성.
+     기본만 바꾸면 hover·활성에서 원본 검정이 튀어나온다. */
+  --toolbar-icon-bg-color: #586e75;
+  --toolbar-icon-hover-bg-color: #073642;
+  --toggled-btn-color: #2aa198;
+  --toggled-btn-bg-color: rgba(42, 161, 152, 0.16);
+  --toggled-hover-active-btn-color: rgba(42, 161, 152, 0.34);
+  --toggled-hover-btn-outline: none;
+
+  /* 확대/축소 드롭다운 */
+  --dropdown-btn-bg-color: #e2dbcb;
+
+  /* 로딩 진행 바 */
+  --progressBar-bg-color: #e2dbcb;
+  --progressBar-color: #268bd2;
+
+  /* 본문 텍스트 */
+  --text-primary-color: #073642;
+
+  /* 스크롤바 (원본 'auto' 는 브라우저 기본색으로 튄다) */
+  --scrollbar-color: rgba(101, 123, 131, 0.45);
+  --scrollbar-bg-color: transparent;
+
+  /* 위험/미일치 시그널 (tokens.css Solarized Light --accent-red) */
+  --pd-danger-color: #dc322f;
+  --pd-danger-soft: rgba(220, 50, 47, 0.14);
+
+  /* 팝업·플로팅 툴바 그림자 */
+  --pd-popup-shadow: 0 6px 20px rgba(7, 54, 66, 0.14), 0 1px 4px rgba(7, 54, 66, 0.08);
+}
+
+
+/* ==========================================================================
+   6. Solarized Dark
+   ========================================================================== */
+
+html[data-pdf-theme="dark"] {
+  /* [v0.8.99] 루트 스킴을 **light 로 명시 고정**한다.
+     CSS Color Adjust 명세상 캔버스 기본색은 루트의 used color-scheme 으로
+     결정된다. 루트 배경이 투명한 상태에서 스킴이 dark 면 브라우저가 캔버스를
+     불투명 검정으로 칠해, iframe 배경 투명화(§6-b)가 무효가 되고 리더 배경이
+     새까매진다.
+
+     v0.8.97 은 여기서 dark 선언을 **지우는** 방식으로 대응했지만 그건 불충분했다.
+     지운 자리를 업스트림 viewer.css:6358 의 `:root { color-scheme: light dark; }`
+     가 그대로 채우기 때문이다. 그 값은 사용자 OS 설정을 따르므로, OS 가 다크인
+     환경에서는 used scheme 이 다시 dark 로 해석되어 증상이 그대로 재현된다.
+     (라이트 테마가 정상이던 이유: 아래 5번 블록이 light 를 **명시**해
+      업스트림 :root 를 specificity 로 이긴다. 즉 "지워서 light" 가 아니라
+      "선언해서 light" 여야 했다.)
+
+     → 라이트 블록과 대칭으로 light 를 명시한다. specificity (0,1,1) 인
+       html[data-pdf-theme] 가 업스트림 :root (0,1,0) 을 이기므로 !important 불필요.
+       실제 dark 렌더링은 body 에서 선언한다(아래 6-c).
+
+     크롬 표면 */
+  color-scheme: light;
+
+  --toolbar-bg-color: #073642;
+  --toolbar-border-color: rgba(147, 161, 161, 0.16);
+  --toolbar-box-shadow: none;
+  --toolbar-border-bottom: 1px solid rgba(147, 161, 161, 0.16);
+  --sidebar-toolbar-bg-color: #0c3e4c;
+  --body-bg-color: #002b36;
+  --main-color: #93a1a1;
+  --separator-color: rgba(147, 161, 161, 0.16);
+
+  /* 입력 필드 */
+  --field-bg-color: rgba(0, 43, 54, 0.65);
+  --field-border-color: rgba(147, 161, 161, 0.22);
+  --field-color: #93a1a1;
+
+  /* 팝업 — --doorhanger-hover-color 는 호버 텍스트색 */
+  --doorhanger-bg-color: #073642;
+  --doorhanger-border-color: rgba(147, 161, 161, 0.22);
+  --doorhanger-hover-color: #eee8d5;
+  --doorhanger-separator-color: rgba(147, 161, 161, 0.16);
+
+  /* 버튼 hover */
+  --button-hover-color: #0d4655;
+
+  /* 아이콘 3상태 */
+  --toolbar-icon-bg-color: #93a1a1;
+  --toolbar-icon-hover-bg-color: #eee8d5;
+  --toggled-btn-color: #9398ec;
+  --toggled-btn-bg-color: rgba(108, 113, 196, 0.28);
+  --toggled-hover-active-btn-color: rgba(108, 113, 196, 0.45);
+  --toggled-hover-btn-outline: none;
+
+  /* 확대/축소 드롭다운 */
+  --dropdown-btn-bg-color: #0c3e4c;
+
+  /* 로딩 진행 바 */
+  --progressBar-bg-color: #0c3e4c;
+  --progressBar-color: #268bd2;
+
+  /* 본문 텍스트 */
+  --text-primary-color: #eee8d5;
+
+  /* 스크롤바 */
+  --scrollbar-color: rgba(147, 161, 161, 0.40);
+  --scrollbar-bg-color: transparent;
+
+  /* 위험/미일치 시그널 (tokens.css Solarized Dark --accent-red) */
+  --pd-danger-color: #ef4444;
+  --pd-danger-soft: rgba(239, 68, 68, 0.14);
+
+  /* 팝업·플로팅 툴바 그림자 */
+  --pd-popup-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+
+/* ==========================================================================
+   6-b. 배경 투명화 — 부모 문서의 배경(색 + 질감)을 통과시킨다
+   --------------------------------------------------------------------------
+   문제: 본 문서는 iframe 안의 **별도 문서**이므로 부모의 커스텀 프로퍼티를
+   상속받지 못한다. 그래서 지금까지 --body-bg-color 로 배경색을 자체 공급했다.
+
+   그런데 그 색은 base.css 의 --bg-primary 와 값이 완전히 같다
+   (light #fdf6e3 / dark #002b36). 즉 이 배경은 부모를 대신 칠하는 대리인일 뿐,
+   정보를 더하지 않는다. 대신 부모 쪽에 깔린 질감 레이어를 **가로막는** 역할을
+   하고 있었다.
+
+   → 여기서 배경을 비우면 부모 .reader-pdf-pane 의 배경(같은 색 + 질감)이
+     그대로 비쳐 보인다. 색 변화는 0 이고, 질감만 새로 얻는다.
+
+   안전 근거 (viewer.css 실측)
+     · body (7099)                       ← 유일하게 배경을 칠하는 곳. 여기만 비운다.
+     · #outerContainer (7158)            배경 없음
+     · #mainContainer  (7165)            배경 없음
+     · #viewerContainer(7183)            배경 없음
+     · .pdfViewer      (6422)            배경 없음 (--page-bg-color: unset)
+     · .pdfViewer .page(6486)            종이 — var(--page-bg-color, #fff). 손대지 않는다.
+     · #viewerContainer.pdfPresentationMode:fullscreen (7132)
+                                         자체적으로 rgb(0 0 0) 을 칠한다.
+                                         프레젠테이션 모드는 불투명 검정 유지(의도).
+
+   specificity: 원본 `body` = (0,0,1) / 본 규칙 = (0,1,2) → !important 불필요.
+   ========================================================================== */
+
+html[data-pdf-theme] body {
+  background-color: transparent;
+}
+
+
+/* ==========================================================================
+   6-c. color-scheme 역할 분담 — 루트(light) / body(dark)
+   --------------------------------------------------------------------------
+   §6-b 로 body 배경을 비웠다. 이때 캔버스(html 바깥 바탕)까지 투명해지려면
+   루트의 used color-scheme 이 dark 가 아니어야 한다. 캔버스 기본색은 루트의
+   스킴으로만 결정되기 때문이다.
+
+   v0.8.97 은 루트에서 dark 를 "지우는" 방식으로 대응했으나, 그 자리를 업스트림
+   viewer.css:6358 의 `:root { color-scheme: light dark; }` 가 채워 OS 다크
+   환경에서 다시 dark 로 해석되었다. 그래서 루트는 6번 블록에서 light 를
+   **명시**하고, dark 렌더링은 여기 body 로 내린다.
+
+   body 이하의 폼 컨트롤·스크롤바·::selection 파생 렌더링은 스킴을 상속받아
+   종전과 동일하게 dark 로 그려진다. body 자신의 배경은 §6-b 가 transparent 로
+   덮으므로 스킴 변경이 색을 되돌리지 않는다.
+
+   specificity: 업스트림에 html/body color-scheme 선언은 없으므로 경쟁 상대가
+   없다. (루트 쪽은 6번 블록이 html[data-pdf-theme] (0,1,1) 로 :root (0,1,0) 을 덮는다.)
+   ========================================================================== */
+
+html[data-pdf-theme="dark"] body {
+  color-scheme: dark;
+}
+
+
+/* ==========================================================================
+   6-d. 서브 테마(Theme Style) 오버라이드
+   --------------------------------------------------------------------------
+   Paperdana 메인 창의 data-theme-style(clean, obsidian, dana) 설정을
+   PDF.js 뷰어의 툴바·사이드바·입력창·버튼 표면에 일치시킨다.
+   미지정 또는 solarized 는 상단의 기본 light / dark 팔레트가 유지된다.
+   ========================================================================== */
+
+/* --- 1. Clean Modern (Light) --- */
+html[data-pdf-theme="light"][data-pdf-style="clean"] {
+  --toolbar-bg-color: #ffffff;
+  --toolbar-border-color: rgba(203, 213, 225, 0.70);
+  --toolbar-border-bottom: 1px solid rgba(203, 213, 225, 0.70);
+  --sidebar-toolbar-bg-color: #f8fafc;
+  --body-bg-color: #f8fafc;
+  --main-color: #1e293b;
+  --separator-color: rgba(203, 213, 225, 0.70);
+
+  --field-bg-color: rgba(241, 245, 249, 0.85);
+  --field-border-color: rgba(203, 213, 225, 0.80);
+  --field-color: #0f172a;
+
+  --doorhanger-bg-color: #ffffff;
+  --doorhanger-border-color: rgba(203, 213, 225, 0.80);
+  --doorhanger-hover-color: #0f172a;
+  --doorhanger-separator-color: rgba(203, 213, 225, 0.70);
+
+  --button-hover-color: #f1f5f9;
+
+  --toolbar-icon-bg-color: #475569;
+  --toolbar-icon-hover-bg-color: #0f172a;
+  --toggled-btn-color: #2563eb;
+  --toggled-btn-bg-color: rgba(37, 99, 235, 0.12);
+  --toggled-hover-active-btn-color: rgba(37, 99, 235, 0.22);
+
+  --dropdown-btn-bg-color: #f1f5f9;
+  --progressBar-bg-color: #e2e8f0;
+  --progressBar-color: #2563eb;
+  --accent-blue: #2563eb;
+  --focus-outline-color: #2563eb;
+  --link-fg-color: #2563eb;
+  --link-hover-fg-color: #1d4ed8;
+  --selection-bg: rgba(37, 99, 235, 0.24);
+  --text-primary-color: #0f172a;
+  --scrollbar-color: rgba(148, 163, 184, 0.50);
+  --pd-danger-color: #dc2626;
+  --pd-danger-soft: rgba(220, 38, 38, 0.12);
+}
+
+html[data-pdf-theme="light"][data-pdf-style="clean"] #viewsManager {
+  --sidebar-bg-color: #f8fafc;
+  --views-text-color: #475569;
+  --button-bg: rgba(15, 23, 42, 0.05);
+  --button-hover-bg: #e2e8f0;
+  --views-button-border-color: rgba(203, 213, 225, 0.80);
+}
+
+html[data-pdf-theme="light"][data-pdf-style="clean"] .treeView {
+  --treeitem-color: #475569;
+  --treeitem-hover-color: #0f172a;
+  --treeitem-selected-color: #0f172a;
+  --treeitem-selected-bg-color: rgba(37, 99, 235, 0.12);
+}
+
+/* --- 2. Obsidian Charcoal (Dark) --- */
+html[data-pdf-theme="dark"][data-pdf-style="obsidian"] {
+  --toolbar-bg-color: #12141c;
+  --toolbar-border-color: rgba(255, 255, 255, 0.08);
+  --toolbar-border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  --sidebar-toolbar-bg-color: #191c28;
+  --body-bg-color: #090a0f;
+  --main-color: #e2e8f0;
+  --separator-color: rgba(255, 255, 255, 0.08);
+
+  --field-bg-color: rgba(9, 10, 15, 0.80);
+  --field-border-color: rgba(255, 255, 255, 0.14);
+  --field-color: #f1f5f9;
+
+  --doorhanger-bg-color: #12141c;
+  --doorhanger-border-color: rgba(255, 255, 255, 0.12);
+  --doorhanger-hover-color: #f8fafc;
+  --doorhanger-separator-color: rgba(255, 255, 255, 0.08);
+
+  --button-hover-color: #1c202e;
+
+  --toolbar-icon-bg-color: #94a3b8;
+  --toolbar-icon-hover-bg-color: #f8fafc;
+  --toggled-btn-color: #60a5fa;
+  --toggled-btn-bg-color: rgba(37, 99, 235, 0.20);
+  --toggled-hover-active-btn-color: rgba(37, 99, 235, 0.32);
+
+  --dropdown-btn-bg-color: #191c28;
+  --progressBar-bg-color: #191c28;
+  --progressBar-color: #2563eb;
+  --accent-blue: #2563eb;
+  --focus-outline-color: #60a5fa;
+  --link-fg-color: #60a5fa;
+  --link-hover-fg-color: #93c5fd;
+  --selection-bg: rgba(37, 99, 235, 0.28);
+  --text-primary-color: #f8fafc;
+  --scrollbar-color: rgba(255, 255, 255, 0.20);
+  --pd-danger-color: #ef4444;
+  --pd-danger-soft: rgba(239, 68, 68, 0.15);
+}
+
+html[data-pdf-theme="dark"][data-pdf-style="obsidian"] #viewsManager {
+  --sidebar-bg-color: #12141c;
+  --views-text-color: #94a3b8;
+  --button-bg: rgba(255, 255, 255, 0.06);
+  --button-hover-bg: #1c202e;
+  --views-button-border-color: rgba(255, 255, 255, 0.10);
+}
+
+html[data-pdf-theme="dark"][data-pdf-style="obsidian"] .treeView {
+  --treeitem-color: #94a3b8;
+  --treeitem-hover-color: #f8fafc;
+  --treeitem-selected-color: #f8fafc;
+  --treeitem-selected-bg-color: rgba(37, 99, 235, 0.24);
+}
+
+/* --- 3. Dana & Pepper (Light) --- */
+html[data-pdf-theme="light"][data-pdf-style="dana"] {
+  --toolbar-bg-color: #f7f3e9;
+  --toolbar-border-color: rgba(222, 214, 195, 0.85);
+  --toolbar-border-bottom: 1px solid rgba(222, 214, 195, 0.85);
+  --sidebar-toolbar-bg-color: #efe9da;
+  --body-bg-color: #fbf9f5;
+  --main-color: #292524;
+  --separator-color: rgba(222, 214, 195, 0.85);
+
+  --field-bg-color: #ffffff;
+  --field-border-color: rgba(222, 214, 195, 0.90);
+  --field-color: #1c1917;
+
+  --doorhanger-bg-color: #f7f3e9;
+  --doorhanger-border-color: rgba(222, 214, 195, 0.90);
+  --doorhanger-hover-color: #1c1917;
+  --doorhanger-separator-color: rgba(222, 214, 195, 0.85);
+
+  --button-hover-color: #efe9da;
+
+  --toolbar-icon-bg-color: #57534e;
+  --toolbar-icon-hover-bg-color: #1c1917;
+  --toggled-btn-color: #9a3412;
+  --toggled-btn-bg-color: rgba(154, 52, 18, 0.14);
+  --toggled-hover-active-btn-color: rgba(154, 52, 18, 0.25);
+
+  --dropdown-btn-bg-color: #efe9da;
+  --progressBar-bg-color: #efe9da;
+  --progressBar-color: #9a3412;
+  --accent-blue: #9a3412;
+  --focus-outline-color: #9a3412;
+  --link-fg-color: #9a3412;
+  --link-hover-fg-color: #7c2d12;
+  --selection-bg: rgba(154, 52, 18, 0.22);
+  --text-primary-color: #1c1917;
+  --scrollbar-color: rgba(120, 113, 108, 0.40);
+  --pd-danger-color: #b91c1c;
+  --pd-danger-soft: rgba(185, 28, 28, 0.12);
+}
+
+html[data-pdf-theme="light"][data-pdf-style="dana"] #viewsManager {
+  --sidebar-bg-color: #f7f3e9;
+  --views-text-color: #57534e;
+  --button-bg: rgba(41, 37, 36, 0.06);
+  --button-hover-bg: #efe9da;
+  --views-button-border-color: rgba(222, 214, 195, 0.85);
+}
+
+html[data-pdf-theme="light"][data-pdf-style="dana"] .treeView {
+  --treeitem-color: #57534e;
+  --treeitem-hover-color: #1c1917;
+  --treeitem-selected-color: #1c1917;
+  --treeitem-selected-bg-color: rgba(154, 52, 18, 0.14);
+}
+
+/* --- 4. Dana & Pepper (Dark) --- */
+html[data-pdf-theme="dark"][data-pdf-style="dana"] {
+  --toolbar-bg-color: #1c1917;
+  --toolbar-border-color: rgba(222, 214, 195, 0.12);
+  --toolbar-border-bottom: 1px solid rgba(222, 214, 195, 0.12);
+  --sidebar-toolbar-bg-color: #26221e;
+  --body-bg-color: #141210;
+  --main-color: #f5f5f4;
+  --separator-color: rgba(222, 214, 195, 0.12);
+
+  --field-bg-color: rgba(20, 18, 16, 0.85);
+  --field-border-color: rgba(222, 214, 195, 0.18);
+  --field-color: #fbf9f5;
+
+  --doorhanger-bg-color: #1c1917;
+  --doorhanger-border-color: rgba(222, 214, 195, 0.16);
+  --doorhanger-hover-color: #fbf9f5;
+  --doorhanger-separator-color: rgba(222, 214, 195, 0.12);
+
+  --button-hover-color: #292420;
+
+  --toolbar-icon-bg-color: #a8a29e;
+  --toolbar-icon-hover-bg-color: #fbf9f5;
+  --toggled-btn-color: #ea580c;
+  --toggled-btn-bg-color: rgba(234, 88, 12, 0.18);
+  --toggled-hover-active-btn-color: rgba(234, 88, 12, 0.30);
+
+  --dropdown-btn-bg-color: #26221e;
+  --progressBar-bg-color: #26221e;
+  --progressBar-color: #ea580c;
+  --accent-blue: #ea580c;
+  --focus-outline-color: #ea580c;
+  --link-fg-color: #ea580c;
+  --link-hover-fg-color: #fb923c;
+  --selection-bg: rgba(234, 88, 12, 0.26);
+  --text-primary-color: #fbf9f5;
+  --scrollbar-color: rgba(255, 255, 255, 0.18);
+  --pd-danger-color: #ef4444;
+  --pd-danger-soft: rgba(239, 68, 68, 0.15);
+}
+
+html[data-pdf-theme="dark"][data-pdf-style="dana"] #viewsManager {
+  --sidebar-bg-color: #1c1917;
+  --views-text-color: #a8a29e;
+  --button-bg: rgba(255, 255, 255, 0.06);
+  --button-hover-bg: #292420;
+  --views-button-border-color: rgba(222, 214, 195, 0.14);
+}
+
+html[data-pdf-theme="dark"][data-pdf-style="dana"] .treeView {
+  --treeitem-color: #a8a29e;
+  --treeitem-hover-color: #fbf9f5;
+  --treeitem-selected-color: #fbf9f5;
+  --treeitem-selected-bg-color: rgba(234, 88, 12, 0.22);
+}
+
+/* --- 5. Dana & Pepper - Latte (Light · Default) --- */
+html[data-pdf-theme="light"][data-pdf-style="latte"] {
+  --toolbar-bg-color: #f7f2eb;
+  --toolbar-border-color: rgba(148, 118, 94, 0.22);
+  --toolbar-border-bottom: 1px solid rgba(148, 118, 94, 0.22);
+  --sidebar-toolbar-bg-color: #efe7dc;
+  --body-bg-color: #fdfbf8;
+  --main-color: #281f1a;
+  --separator-color: rgba(148, 118, 94, 0.22);
+
+  --field-bg-color: #ffffff;
+  --field-border-color: rgba(148, 118, 94, 0.28);
+  --field-color: #281f1a;
+
+  --doorhanger-bg-color: #f7f2eb;
+  --doorhanger-border-color: rgba(148, 118, 94, 0.26);
+  --doorhanger-hover-color: #281f1a;
+  --doorhanger-separator-color: rgba(148, 118, 94, 0.22);
+
+  --button-hover-color: #efe7dc;
+
+  --toolbar-icon-bg-color: #736052;
+  --toolbar-icon-hover-bg-color: #281f1a;
+  --toggled-btn-color: #80573d;
+  --toggled-btn-bg-color: rgba(150, 107, 78, 0.13);
+  --toggled-hover-active-btn-color: rgba(150, 107, 78, 0.22);
+
+  --dropdown-btn-bg-color: #efe7dc;
+  --progressBar-bg-color: #efe7dc;
+  --progressBar-color: #966b4e;
+  --accent-blue: #966b4e;
+  --focus-outline-color: #966b4e;
+  --link-fg-color: #80573d;
+  --link-hover-fg-color: #6b4730;
+  --selection-bg: rgba(150, 107, 78, 0.20);
+  --text-primary-color: #281f1a;
+  --scrollbar-color: rgba(148, 118, 94, 0.36);
+  --pd-danger-color: #b84a42;
+  --pd-danger-soft: rgba(184, 74, 66, 0.12);
+}
+
+html[data-pdf-theme="light"][data-pdf-style="latte"] #viewsManager {
+  --sidebar-bg-color: #f7f2eb;
+  --views-text-color: #736052;
+  --button-bg: rgba(40, 31, 26, 0.055);
+  --button-hover-bg: #efe7dc;
+  --views-button-border-color: rgba(148, 118, 94, 0.22);
+}
+
+html[data-pdf-theme="light"][data-pdf-style="latte"] .treeView {
+  --treeitem-color: #736052;
+  --treeitem-hover-color: #281f1a;
+  --treeitem-selected-color: #281f1a;
+  --treeitem-selected-bg-color: rgba(150, 107, 78, 0.14);
+}
+
+/* --- 6. Dana & Pepper - Latte (Dark · Default) --- */
+html[data-pdf-theme="dark"][data-pdf-style="latte"] {
+  --toolbar-bg-color: #231d1a;
+  --toolbar-border-color: rgba(232, 212, 194, 0.13);
+  --toolbar-border-bottom: 1px solid rgba(232, 212, 194, 0.13);
+  --sidebar-toolbar-bg-color: #2f2723;
+  --body-bg-color: #191513;
+  --main-color: #faf5ef;
+  --separator-color: rgba(232, 212, 194, 0.13);
+
+  --field-bg-color: rgba(25, 21, 19, 0.85);
+  --field-border-color: rgba(232, 212, 194, 0.18);
+  --field-color: #faf5ef;
+
+  --doorhanger-bg-color: #231d1a;
+  --doorhanger-border-color: rgba(232, 212, 194, 0.16);
+  --doorhanger-hover-color: #faf5ef;
+  --doorhanger-separator-color: rgba(232, 212, 194, 0.13);
+
+  --button-hover-color: #302823;
+
+  --toolbar-icon-bg-color: #b3a293;
+  --toolbar-icon-hover-bg-color: #faf5ef;
+  --toggled-btn-color: #e6c5a8;
+  --toggled-btn-bg-color: rgba(214, 174, 142, 0.17);
+  --toggled-hover-active-btn-color: rgba(214, 174, 142, 0.28);
+
+  --dropdown-btn-bg-color: #2f2723;
+  --progressBar-bg-color: #2f2723;
+  --progressBar-color: #b28464;
+  --accent-blue: #b28464;
+  --focus-outline-color: #d1a482;
+  --link-fg-color: #e6c5a8;
+  --link-hover-fg-color: #f0d6be;
+  --selection-bg: rgba(214, 174, 142, 0.24);
+  --text-primary-color: #faf5ef;
+  --scrollbar-color: rgba(232, 212, 194, 0.20);
+  --pd-danger-color: #eb938c;
+  --pd-danger-soft: rgba(235, 147, 140, 0.15);
+}
+
+html[data-pdf-theme="dark"][data-pdf-style="latte"] #viewsManager {
+  --sidebar-bg-color: #231d1a;
+  --views-text-color: #b3a293;
+  --button-bg: rgba(250, 245, 239, 0.06);
+  --button-hover-bg: #302823;
+  --views-button-border-color: rgba(232, 212, 194, 0.15);
+}
+
+html[data-pdf-theme="dark"][data-pdf-style="latte"] .treeView {
+  --treeitem-color: #b3a293;
+  --treeitem-hover-color: #faf5ef;
+  --treeitem-selected-color: #faf5ef;
+  --treeitem-selected-bg-color: rgba(214, 174, 142, 0.20);
+}
+
+
+/* ==========================================================================
+   6-e. 6개 테마 공통 시맨틱 통합 — 주석 편집 툴바 · 댓글 · 다이얼로그 · 사이드바 · 메뉴
+   --------------------------------------------------------------------------
+   업스트림 viewer.css 의 light-dark() 선언이 남아 Firefox 회색/파랑으로 튀던
+   서브 UI 표면을 6개 테마(Solarized/Clean/Obsidian/Dana)의 기존 변수에 매핑한다.
+   종이 본문(.pdfViewer .page) 및 배경 투명화(§6-b)는 그대로 유지한다.
+   ========================================================================== */
+
+html[data-pdf-theme] {
+  --color-accent-primary: var(--accent-blue);
+  --focus-ring-color: var(--focus-outline-color);
+  --button-secondary-fg-color: var(--text-primary-color);
+  --progressBar-blend-color: var(--toggled-btn-bg-color);
+  --button-signature-hover-bg: var(--button-hover-color);
+  --button-signature-active-bg: var(--toggled-btn-bg-color);
+  --sig-card-border: var(--doorhanger-border-color);
+  --sig-card-bg: var(--field-bg-color);
+  --sig-card-nested-bg: var(--sidebar-toolbar-bg-color);
+  --sig-row-color: var(--text-primary-color);
+  --sig-detail-color: var(--toolbar-icon-bg-color);
+  --sig-divider-color: var(--doorhanger-separator-color);
+}
+
+/* 좌측 사이드바 (#viewsManager): 헤더 · 드롭다운 아이콘(Lucide) · 썸네일 선택 링 · 페이지 배지 */
+html[data-pdf-theme] #viewsManager {
+  --views-manager-button-icon: var(--toolbarButton-viewThumbnail-icon);
+  --views-manager-button-arrow-icon: var(--toolbarButton-menuArrow-icon);
+  --views-manager-add-file-button-icon: var(--editorParams-stampAddImage-icon);
+  --current-outline-button-icon: var(--toolbarButton-currentOutlineItem-icon);
+  --menuitem-thumbnailsView-icon: var(--toolbarButton-viewThumbnail-icon);
+  --menuitem-outlinesView-icon: var(--toolbarButton-viewOutline-icon);
+  --menuitem-attachmentsView-icon: var(--toolbarButton-viewAttachments-icon);
+  --menuitem-layersView-icon: var(--toolbarButton-viewLayers-icon);
+  --manage-button-icon: var(--toolbarButton-menuArrow-icon);
+  --close-button-icon: var(--toolbarButton-pdCloseReader-icon);
+  --header-bg: transparent;
+  --header-shadow: none;
+  --sidebar-border-color: var(--doorhanger-border-color);
+  --sidebar-border-radius: var(--radius-control-md, 10px);
+  --status-actions-bg: transparent;
+  --status-undo-bg: var(--toggled-btn-bg-color);
+  --indicator-color: var(--accent-blue);
+  --image-border-width: 2.5px;
+  --image-border-color: var(--toolbar-border-color);
+  --image-hover-border-color: var(--toolbar-icon-bg-color);
+  --image-current-border-color: var(--accent-blue);
+  --image-page-number-bg: var(--sidebar-toolbar-bg-color);
+  --image-current-page-number-fg: #ffffff;
+  --image-shadow: 0 1px 4px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--image-border-color);
+  --image-hover-shadow: 0 2px 8px rgba(0, 0, 0, 0.16), 0 0 0 2px var(--image-hover-border-color);
+  --image-current-shadow: 0 2px 10px rgba(0, 0, 0, 0.18), 0 0 0 2.5px var(--image-current-border-color);
+  --button-focus-border-color: var(--accent-blue);
+  border-radius: var(--radius-control-md, 10px);
+  border: 1px solid var(--doorhanger-border-color);
+  box-shadow: var(--pd-popup-shadow);
+  font-family: var(--font-sans);
+}
+
+html[data-pdf-theme] #viewsManager:has(#outlinesViewMenu.selected) {
+  --views-manager-button-icon: var(--toolbarButton-viewOutline-icon);
+}
+
+html[data-pdf-theme] #viewsManager:has(#attachmentsViewMenu.selected) {
+  --views-manager-button-icon: var(--toolbarButton-viewAttachments-icon);
+}
+
+html[data-pdf-theme] #viewsManager:has(#layersViewMenu.selected) {
+  --views-manager-button-icon: var(--toolbarButton-viewLayers-icon);
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader {
+  background-color: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid var(--toolbar-border-color);
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerTitle {
+  padding-block: 4px;
+  padding-inline: 6px;
+  gap: 4px;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerTitle:not(:has(#viewsManagerHeaderLabel ~ button:not([hidden])))::after {
+  width: 38px;
+  height: 26px;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerTitle #viewsManagerSelector {
+  width: 38px;
+  height: 26px;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerTitle #viewsManagerSelector > button::after {
+  width: 12px;
+  height: 12px;
+  margin-inline-start: 4px;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerTitle #viewsManagerAddFileButton,
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerTitle #viewsManagerCurrentOutlineButton {
+  width: 26px;
+  height: 26px;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader .viewsManagerLabel {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--text-primary-color);
+  text-align: center;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerStatus {
+  border: none;
+  border-top: 1px solid var(--toolbar-border-color);
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerStatus > div {
+  min-height: 36px;
+  padding-inline: 10px;
+  padding-block: 4px;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerStatus .viewsManagerStatusLabel {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--toolbar-icon-bg-color);
+  gap: 6px;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerStatus #viewsManagerStatusAction #actionSelector {
+  height: 24px;
+  min-width: 72px;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerStatus #viewsManagerStatusAction #actionSelector #viewsManagerStatusActionButton {
+  padding: 0 8px 0 10px;
+  gap: 4px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: var(--radius-control-sm, 6px);
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader #viewsManagerStatus #viewsManagerStatusAction #actionSelector #viewsManagerStatusActionButton::after {
+  width: 14px;
+  height: 14px;
+}
+
+html[data-pdf-theme] #viewsManager .thumbnailImageContainer,
+html[data-pdf-theme] #viewsManager .thumbnailImage {
+  border-radius: var(--radius-paper-sm, 4px);
+}
+
+html[data-pdf-theme] #viewsManager .thumbnailSelectionRing,
+html[data-pdf-theme] #viewsManager .thumbnail .pageNumber {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-pdf-theme] .treeView {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+}
+
+html[data-pdf-theme] #viewsManager #attachmentsView {
+  --attachment-color: var(--main-color);
+  --attachment-bg-color: var(--button-hover-color);
+  --attachment-hover-color: var(--text-primary-color);
+}
+
+/* 주석 플로팅 편집 툴바 (형광펜 · 자유텍스트 · 잉크 · 스탬프 선택 시) */
+html[data-pdf-theme] .textLayer .editToolbar,
+html[data-pdf-theme] .annotationEditorLayer .editToolbar {
+  --editor-toolbar-bg-color: var(--doorhanger-bg-color);
+  --editor-toolbar-fg-color: var(--text-primary-color);
+  --editor-toolbar-border-color: var(--doorhanger-border-color);
+  --editor-toolbar-hover-border-color: var(--doorhanger-border-color);
+  --editor-toolbar-hover-bg-color: var(--button-hover-color);
+  --editor-toolbar-hover-fg-color: var(--text-primary-color);
+  --editor-toolbar-shadow: var(--pd-popup-shadow);
+  --editor-toolbar-highlight-image: var(--toolbarButton-editorHighlight-icon);
+  --alt-text-warning-color: var(--accent-blue);
+  border-radius: var(--radius-control-md, 10px);
+  font-family: var(--font-sans);
+}
+
+/* 형광펜 색상 팔레트 선택 링 */
+html[data-pdf-theme] .colorPicker {
+  --selected-outline-color: var(--accent-blue);
+  --swatch-border-color: var(--doorhanger-border-color);
+}
+
+/* PDF 댓글 팝업 · 주석 댓글 버튼 */
+html[data-pdf-theme] .commentPopup {
+  --comment-bg-color: var(--doorhanger-bg-color);
+  --comment-fg-color: var(--text-primary-color);
+  --comment-date-fg-color: var(--toolbar-icon-bg-color);
+  --comment-border-color: var(--doorhanger-border-color);
+  --comment-hover-bg-color: var(--button-hover-color);
+  --comment-active-bg-color: var(--toggled-btn-bg-color);
+  --comment-count-bg-color: var(--toggled-btn-bg-color);
+  --comment-indicator-active-fg-color: var(--accent-blue);
+  --comment-indicator-focus-fg-color: var(--text-primary-color);
+  --button-comment-hover-bg: var(--button-hover-color);
+  --button-comment-active-bg: var(--toggled-btn-bg-color);
+  --divider-color: var(--doorhanger-separator-color);
+  box-shadow: var(--pd-popup-shadow);
+  border-radius: var(--radius-control-md, 10px);
+  font-family: var(--font-sans);
+}
+
+html[data-pdf-theme] :is(.annotationLayer, .annotationEditorLayer) > .annotationCommentButton {
+  --comment-button-fg: var(--text-primary-color);
+  --comment-button-active-bg: var(--accent-blue);
+  --comment-button-focus-border-color: var(--accent-blue);
+}
+
+/* 팝업 메뉴 (사이드바 드롭다운 · 액션 메뉴) */
+html[data-pdf-theme] .popupMenu {
+  --menu-bg: var(--doorhanger-bg-color);
+  --menu-border-color: var(--doorhanger-border-color);
+  --menu-text-color: var(--text-primary-color);
+  --menuitem-border-radius: var(--radius-control-sm, 6px);
+  --menuitem-hover-bg: var(--button-hover-color);
+  --menuitem-active-bg: var(--toggled-btn-bg-color);
+  --menuitem-focus-border-color: var(--accent-blue);
+  padding: 4px;
+  box-shadow: var(--pd-popup-shadow);
+  border-radius: var(--radius-control-md, 10px);
+  font-family: var(--font-sans);
+}
+
+html[data-pdf-theme] .popupMenu > button {
+  height: 28px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--menu-text-color);
+}
+
+/* 다이얼로그 (문서 속성 · 대체 텍스트 · 서명 등) */
+html[data-pdf-theme] .dialog {
+  --dialog-bg-color: var(--doorhanger-bg-color);
+  --dialog-border-color: var(--doorhanger-border-color);
+  --dialog-shadow: var(--pd-popup-shadow);
+  --text-secondary-color: var(--toolbar-icon-bg-color);
+  --separator-color: var(--doorhanger-separator-color);
+  --textarea-bg-color: var(--field-bg-color);
+  --input-text-bg-color: var(--field-bg-color);
+  border-radius: var(--radius-modal, 10px);
+  font-family: var(--font-sans);
+}
+
+/* 주석 삭제 실행취소 배너 (#editorUndoBar) */
+html[data-pdf-theme] #editorUndoBar {
+  --message-bar-bg-color: var(--doorhanger-bg-color);
+  --message-bar-fg-color: var(--text-primary-color);
+  --message-bar-border-color: var(--doorhanger-border-color);
+  --message-bar-icon-color: var(--accent-blue);
+  box-shadow: var(--pd-popup-shadow);
+  border-radius: var(--radius-control-md, 10px);
+  font-family: var(--font-sans);
+}
+
+
+/* ==========================================================================
+   명시적 제외 항목 (근거를 남겨 재논의를 막는다)
+   --------------------------------------------------------------------------
+   --page-bg-color
+     .pdfViewer 가 unset 이고 .pdfViewer .page 의 fallback 이
+     이미 rgb(255 255 255) 이다. 지정해도 무효이며, 지정하지 않아도 흰색이다.
+     종이는 테마와 무관하게 흰색이어야 한다.
+
+   .sidebar { --sidebar-bg-color }
+     #viewsManager 와 같은 엘리먼트이며 #id 가 이긴다. 중복 정의는 무효.
+
+   filter: invert() 기반 페이지 반전
+     보류 항목.
+   ========================================================================== */
+
+
+/* ==========================================================================
+   7. 툴바 형태·서체 (Phase 2-1 ~ 2-3c)
+   --------------------------------------------------------------------------
+   원본 리터럴 위치 (static/lib/pdfjs/web/viewer.css)
+     · .toolbarButton   border-radius: 2px   (7644)  font: message-box (7646)
+     · .toolbarField    border-radius: 2px   (7457)  &:focus #0a84ff  (7468)
+     · .doorHanger      border-radius: 2px   (7249)
+     · .dropdownToolbarButton border-radius: 2px (8191)
+     · #toolbarContainer font: message-box   (8264)
+
+   specificity 설계
+     viewer.css 의 위 규칙은 전부 (0,1,0) 또는 (0,2,0) 이다.
+     html[data-pdf-theme] 를 앞에 붙이면 +1 타입 선택자가 되어
+     (0,2,0) / (0,3,0) 으로 앞선다 → !important 불필요.
+     #pageNumber 는 원본이 ID 선택자이므로 같은 ID 로 맞춘다.
+   ========================================================================== */
+
+/* 2-1: 툴바 버튼 — 조작 표면이므로 둥근 결(Control) */
+html[data-pdf-theme] .toolbarButton {
+  border-radius: var(--radius-control-sm, 6px);
+}
+
+/* 2-2: font 축약 해제.
+   `font: message-box` 는 font-family·size·line-height 를 한 번에 리셋하는
+   축약 선언이다. 개별 속성(font-family / font-size)만 덮으면 축약이
+   남은 속성을 계속 지배하므로, 두 속성을 함께 선언해 축약을 무력화한다. */
+html[data-pdf-theme] #toolbarContainer,
+html[data-pdf-theme] .toolbarButton {
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+/* 2-3: 입력창·드롭다운·도어행어 — 페이지 입력칸과 배율 드롭다운을 동일 규격(24px·6px 라운딩)으로 통일 */
+html[data-pdf-theme] .toolbarField,
+html[data-pdf-theme] .dropdownToolbarButton {
+  border-radius: var(--radius-control-sm, 6px);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+html[data-pdf-theme] #pageNumber {
+  height: 24px;
+  padding: 0 6px;
+  margin: 0;
+  width: 42px;
+  box-sizing: border-box;
+  border-radius: var(--radius-control-sm, 6px);
+  border: 1px solid var(--field-border-color);
+  background-color: var(--field-bg-color);
+  color: var(--field-color);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 22px;
+  text-align: center;
+}
+
+html[data-pdf-theme] #scaleSelectContainer.dropdownToolbarButton {
+  height: 24px;
+  width: 80px;
+  min-width: 76px;
+  margin: 0 2px;
+  box-sizing: border-box;
+  border-radius: var(--radius-control-sm, 6px);
+  border: 1px solid var(--field-border-color);
+  background-color: var(--field-bg-color);
+  overflow: hidden;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+html[data-pdf-theme] #scaleSelectContainer.dropdownToolbarButton:hover {
+  background-color: var(--button-hover-color);
+}
+
+html[data-pdf-theme] #scaleSelectContainer.dropdownToolbarButton:focus-within {
+  border-color: var(--accent-blue);
+}
+
+html[data-pdf-theme] #scaleSelectContainer.dropdownToolbarButton > select {
+  height: 22px;
+  width: 100%;
+  min-width: 0;
+  padding-block: 0;
+  padding-inline: 7px 20px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 22px;
+  color: var(--field-color);
+  background-color: transparent;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+html[data-pdf-theme] #scaleSelectContainer.dropdownToolbarButton > select:is(:hover, :focus-visible) {
+  background-color: transparent;
+  color: var(--text-primary-color);
+}
+
+html[data-pdf-theme] #scaleSelectContainer.dropdownToolbarButton::after {
+  width: 14px;
+  height: 14px;
+  inset-inline-end: 4px;
+}
+
+html[data-pdf-theme] .doorHanger,
+html[data-pdf-theme] .doorHangerRight {
+  border-radius: var(--radius-control-md, 10px);
+  border: 1px solid var(--doorhanger-border-color);
+  box-shadow: var(--pd-popup-shadow);
+  font-family: var(--font-sans);
+  inset-block-start: calc(100% + 6px);
+}
+
+html[data-pdf-theme] .doorHanger {
+  inset-inline-start: 0;
+}
+
+html[data-pdf-theme] .doorHangerRight {
+  inset-inline-end: 0;
+}
+
+html[data-pdf-theme] .doorHanger::before,
+html[data-pdf-theme] .doorHanger::after,
+html[data-pdf-theme] .doorHangerRight::before,
+html[data-pdf-theme] .doorHangerRight::after {
+  display: none;
+  content: none;
+}
+
+/* 2-3-layout: C안 2극 배치 (좌: 사이드바·검색 | 이전/다음·쪽수 | 축소·배율·확대 / 우: 편집·저장·더보기·닫기) */
+html[data-pdf-theme] #toolbarContainer {
+  isolation: isolate;
+}
+
+html[data-pdf-theme] #toolbarContainer #toolbarViewer {
+  position: relative;
+  z-index: 1;
+  justify-content: flex-start;
+  gap: 2px;
+}
+
+html[data-pdf-theme] #toolbarContainer #toolbarViewer .toolbarButtonSpacer {
+  display: none;
+  width: 0;
+}
+
+html[data-pdf-theme] #toolbarViewer .splitToolbarButtonSeparator {
+  display: none;
+}
+
+html[data-pdf-theme] #toolbarContainer #toolbarViewer #toolbarViewerLeft {
+  margin-inline-start: 8px;
+  gap: 2px;
+}
+
+html[data-pdf-theme] #toolbarViewerLeft > .toolbarHorizontalGroup.hiddenSmallView::before,
+html[data-pdf-theme] #toolbarContainer #toolbarViewer #toolbarViewerMiddle::before {
+  content: "";
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  background-color: var(--separator-color);
+  margin-inline: 5px 6px;
+  flex: none;
+  align-self: center;
+}
+
+html[data-pdf-theme] #toolbarContainer #toolbarViewer #toolbarViewerMiddle {
+  gap: 4px;
+}
+
+html[data-pdf-theme] #toolbarViewerMiddle > .toolbarHorizontalGroup {
+  gap: 2px;
+}
+
+html[data-pdf-theme] #toolbarContainer #toolbarViewer #toolbarViewerRight {
+  margin-inline-start: auto;
+  margin-inline-end: 8px;
+  gap: 2px;
+}
+
+/* 2-3-texture: 헤더(#toolbarContainer) 및 좌측 사이드바(#viewsManager)에 앱 사이드바와 동일한 질감 적용 */
+html[data-pdf-theme][data-texture]:not([data-texture="none"]):not([data-texture-chrome="off"]) #toolbarContainer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--bg-texture-image);
+  background-repeat: repeat;
+  background-size: 720px auto;
+  background-position: top left;
+  opacity: calc(var(--bg-texture-opacity, 0) * var(--bg-texture-strength, 1));
+  mix-blend-mode: var(--bg-texture-blend, multiply);
+  transition: opacity 0.25s ease;
+}
+
+html[data-pdf-theme] #viewsManager {
+  isolation: isolate;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerHeader {
+  position: relative;
+  z-index: 2;
+}
+
+html[data-pdf-theme] #viewsManager #viewsManagerContent {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-pdf-theme][data-texture]:not([data-texture="none"]):not([data-texture-chrome="off"]) #viewsManager::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: var(--bg-texture-image);
+  background-repeat: repeat;
+  background-size: 720px auto;
+  background-position: top left;
+  opacity: calc(var(--bg-texture-opacity, 0) * var(--bg-texture-strength, 1));
+  mix-blend-mode: var(--bg-texture-blend, multiply);
+  transition: opacity 0.25s ease;
+}
+
+@media (forced-colors: active) {
+  html[data-pdf-theme][data-texture]:not([data-texture="none"]):not([data-texture-chrome="off"]) #toolbarContainer::before,
+  html[data-pdf-theme][data-texture]:not([data-texture="none"]):not([data-texture-chrome="off"]) #viewsManager::before {
+    display: none;
+  }
+}
+
+/* 2-3a: 툴바 숫자 정렬 · 찾기바 · 보조 메뉴 · 사이드바 시각 마감 */
+html[data-pdf-theme] #pageNumber,
+html[data-pdf-theme] #numPages,
+html[data-pdf-theme] #findResultsCount {
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-pdf-theme] #findbar {
+  width: 306px;
+  min-width: 288px;
+  max-width: calc(100vw - 24px);
+  min-height: 0;
+  height: auto;
+  padding: 9px 10px;
+  background-color: var(--doorhanger-bg-color);
+  border: 1px solid var(--doorhanger-border-color);
+  border-radius: var(--radius-control-md, 10px);
+  box-shadow: var(--pd-popup-shadow);
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 5px;
+  font-family: var(--font-sans);
+}
+
+html[data-pdf-theme] #findbar > * {
+  height: auto;
+  padding: 0;
+}
+
+html[data-pdf-theme] #findbar #findInputContainer {
+  flex: 1 0 100%;
+  margin-inline-start: 0;
+  justify-content: flex-start;
+  gap: 4px;
+  align-items: center;
+}
+
+html[data-pdf-theme] #findbar #findInputContainer .loadingInput {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+html[data-pdf-theme] #findbar #findInputContainer #findInput {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border-radius: var(--radius-control-sm, 6px);
+  border: 1px solid var(--field-border-color);
+  background-color: var(--field-bg-color);
+  color: var(--field-color);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 26px;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+html[data-pdf-theme] #findbar #findInputContainer #findInput:focus {
+  border-color: var(--accent-blue);
+}
+
+html[data-pdf-theme] #findbar #findInputContainer #findInput[data-status="notFound"] {
+  background-color: var(--pd-danger-soft);
+  border-color: var(--pd-danger-color);
+}
+
+html[data-pdf-theme] #findbar #findInputContainer > .toolbarHorizontalGroup {
+  gap: 2px;
+  flex: none;
+}
+
+html[data-pdf-theme] #findbar #findInputContainer #findPreviousButton,
+html[data-pdf-theme] #findbar #findInputContainer #findNextButton {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-control-sm, 6px);
+}
+
+html[data-pdf-theme] #findbar #findbarOptionsOneContainer,
+html[data-pdf-theme] #findbar #findbarOptionsTwoContainer {
+  display: contents;
+}
+
+html[data-pdf-theme] #findbar .toggleButton.toolbarLabel {
+  height: 24px;
+  min-width: 0;
+  padding: 0 8px;
+  margin: 0;
+  border-radius: var(--radius-control-sm, 6px);
+  border: 1px solid var(--doorhanger-border-color);
+  background-color: var(--field-bg-color);
+  color: var(--toolbar-icon-bg-color);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  flex-direction: row;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+html[data-pdf-theme] #findbar .toggleButton.toolbarLabel > label {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+html[data-pdf-theme] #findbar .toggleButton.toolbarLabel:hover {
+  border-color: var(--accent-blue);
+  background-color: var(--button-hover-color);
+  color: var(--text-primary-color);
+}
+
+html[data-pdf-theme] #findbar .toggleButton.toolbarLabel:has(> input:checked) {
+  background-color: var(--toggled-btn-bg-color);
+  border-color: var(--accent-blue);
+  color: var(--toggled-btn-color);
+}
+
+html[data-pdf-theme] #findbar #findbarMessageContainer {
+  flex: 1 0 100%;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--doorhanger-separator-color);
+}
+
+html[data-pdf-theme] #findbar #findbarMessageContainer #findResultsCount {
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--toolbar-icon-bg-color);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+html[data-pdf-theme] #findbar #findbarMessageContainer #findMsg {
+  min-height: 0;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  color: var(--toolbar-icon-bg-color);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+html[data-pdf-theme] #findbar #findbarMessageContainer #findMsg[data-status="notFound"] {
+  color: var(--pd-danger-color);
+  font-weight: 600;
+}
+
+html[data-pdf-theme] #findbar.wrapContainers {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+html[data-pdf-theme] #findbar.wrapContainers #findbarMessageContainer {
+  flex-flow: row wrap;
+  align-items: center;
+}
+
+html[data-pdf-theme] #findbar.wrapContainers #findbarMessageContainer #findResultsCount {
+  height: auto;
+}
+
+html[data-pdf-theme] #findbar.wrapContainers #findbarMessageContainer #findMsg {
+  min-height: 0;
+}
+
+html[data-pdf-theme] #secondaryToolbar {
+  padding: 4px;
+}
+
+html[data-pdf-theme] #secondaryToolbar .toolbarButton {
+  border-radius: var(--radius-control-sm, 6px);
+}
+
+html[data-pdf-theme] #viewsManagerContent,
+html[data-pdf-theme] #viewerContainer {
+  scrollbar-width: thin;
+}
+
+/* Phase 3 (안 C 정식): 우측 플로팅 메모장 도킹 시 원본 #toolbarContainer 는 전체 폭 유지,
+   #viewerContainer 만 우측 인셋(--pd-reader-right-inset)으로 비켜나 PDF 본문·스크롤바 겹침 방지 */
+html[data-pdf-theme] #viewerContainer:not(.pdfPresentationMode) {
+  inset-inline-end: var(--pd-reader-right-inset, 0px);
+  transition-property: inset-inline-start, inset-inline-end;
+}
+
+html[data-pdf-theme][data-pd-resizing="1"] #viewerContainer:not(.pdfPresentationMode) {
+  transition: none;
+}
+
+/* 우측 메모장 열림 시 툴바 우측 드롭다운(더보기·하이라이트/펜 팔레트 등)이 카드 뒤로 가리지 않게 배치 */
+html[data-pdf-theme] #toolbarContainer .doorHangerRight {
+  position: fixed;
+  inset-block-start: calc(var(--toolbar-height, 34px) + 6px);
+  inset-inline-end: calc(var(--pd-reader-right-inset, 0px) + 8px);
+}
+
+html[data-pdf-theme] #viewsManager .thumbnailImage {
+  border-radius: var(--radius-paper-sm, 4px);
+}
+
+/* 2-3d: 미저장 주석 저장 버튼 강조 (paperdana_bridge.js 가 is-paperdana-dirty 토글) */
+html[data-pdf-theme] #downloadButton {
+  position: relative;
+  transition: background-color 0.16s ease;
+}
+
+html[data-pdf-theme] #downloadButton.is-paperdana-dirty {
+  background-color: var(--toggled-btn-bg-color);
+  --toolbar-icon-bg-color: var(--accent-blue);
+  --toolbar-icon-hover-bg-color: var(--accent-blue);
+}
+
+html[data-pdf-theme] #downloadButton.is-paperdana-dirty:hover {
+  background-color: var(--toggled-hover-active-btn-color);
+}
+
+html[data-pdf-theme] #downloadButton.is-paperdana-dirty::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: var(--accent-blue);
+  box-shadow: 0 0 0 1.5px var(--toolbar-bg-color);
+  pointer-events: none;
+}
+
+html[data-pdf-theme] #downloadButton.is-paperdana-saving {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* 2-3b: 입력창 포커스 색 — 원본 #0a84ff(비-Solarized)를 앱 Blue 로.
+   원본은 .toolbarField:focus (0,2,0). ID 를 결합해 (1,1,0) 으로 이긴다. */
+html[data-pdf-theme] #pageNumber:focus,
+html[data-pdf-theme] .toolbarField:focus {
+  border-color: var(--accent-blue);
+}
+
+/* 2-3c: 텍스트 선택 색.
+   ---------------------------------------------------------------------
+   실측 결과 선택 하이라이트는 두 경로로 그려진다.
+
+   (a) selectionRendering 비활성 (backdrop-filter 미지원 브라우저)
+       → 브라우저 기본 ::selection 이 보인다.
+         원본 viewer.css:759-763 은 background 를 같은 규칙 안에서
+         2회 선언하며 마지막 선언만 유효하다. 따라서 !important 없이
+         specificity 로 이긴다.
+
+   (b) selectionRendering 활성 (Chromium/Edge 기본값)
+       → viewer.mjs 가 .textLayer 에 selectionRendering 을 붙이고,
+         원본은 ::selection 을 transparent 로 만든 뒤
+         .canvasWrapper .selection div (viewer.css:6460-6468,
+         background: rgb(0 90 255 / 0.22)) 로 사각형을 칠한다.
+         즉 ::selection 만 덮으면 화면에는 아무 변화가 없다.
+         실제 색은 (b) 규칙이 결정한다.
+
+   두 경로를 모두 덮어 브라우저·설정에 무관하게 같은 색이 나오게 한다. */
+html[data-pdf-theme] .textLayer ::selection {
+  background: var(--selection-bg, rgba(38, 139, 210, 0.28));
+  color: transparent;
+}
+
+html[data-pdf-theme] .textLayer ::-moz-selection {
+  background: var(--selection-bg, rgba(38, 139, 210, 0.28));
+  color: transparent;
+}
+
+/* (b) 경로 — 실제로 화면에 보이는 사각형.
+   원본 (0,2,0) 이므로 html[data-pdf-theme] 결합 (0,3,0) 으로 이긴다.
+   background 단축 속성으로 써야 원본의 background: rgb(...) 를 확실히 덮는다. */
+html[data-pdf-theme] .canvasWrapper .selection {
+  background: var(--selection-bg, rgba(38, 139, 210, 0.28));
+}
+
+
+/* ==========================================================================
+   8. 모바일 임베드 — 이중 툴바 제거 (Phase 2-9)
+   --------------------------------------------------------------------------
+   mobile.html 은 자체 상단바 .pdf-viewer-bar (48px) 를 그린 뒤
+   그 아래에 이 viewer 를 iframe 으로 넣는다 (mobile.html:143-152).
+   PDF.js 툴바까지 두면 바가 두 줄로 쌓여 세로 공간을 82px 잃는다.
+
+   data-pdf-embed 는 backend/main.py 가 paperdana_embed=mobile 쿼리를
+   화이트리스트로 검증한 뒤에만 <html> 에 주입한다.
+   데스크톱 리더는 이 속성이 없으므로 툴바가 그대로 남는다.
+
+   숨기는 대상은 viewer.html:50 의 .toolbar 래퍼다.
+   #toolbarContainer 만 숨기면 .toolbar 의 높이 예약이 남는다.
+   ========================================================================== */
+
+html[data-pdf-embed="mobile"]:not([data-mobile-toolbar="open"]) .toolbar {
+  display: none;
+}
+
+/* 열람자(upload_pdf 권한 없음): PDF.js 주석 편집 도구 및 서버 덮어쓰기 저장 버튼 숨김 */
+html[data-pdf-readonly="1"] #editorModeButtons,
+html[data-pdf-readonly="1"] #editorModeSeparator,
+html[data-pdf-readonly="1"] #downloadButton,
+html[data-pdf-readonly="1"] #secondaryDownload {
+  display: none;
+}
+
+/* 툴바가 사라진 만큼 뷰어 영역이 위로 올라와야 한다.
+   원본 #viewerContainer 는 #mainContainer 안에서 flex:1 이므로
+   .toolbar 가 display:none 이 되면 자동으로 전체 높이를 차지한다.
+   별도 height 보정은 두지 않는다 (원본 레이아웃이 이미 처리). */
+
+
+/* ==========================================================================
+   9. 툴바 아이콘 — Lucide 형태로 교체 (Phase 3-1 / 3-2 / 3-4)
+   --------------------------------------------------------------------------
+   자동 생성 블록. 직접 편집하지 말고 재생성할 것:
+     .venv\Scripts\python.exe scripts/build_icons.py --export-pdfjs-mask
+   scripts/check_pdfjs_theme.py 가 build_icons.build_pdfjs_mask_decls() 를
+   재호출해 아래 문자열과 1:1 대조하므로, 손으로 고치면 검사에서 걸린다.
+
+   원본 (viewer.css:6988-7014) 은 images/toolbarButton-*.svg 를 참조한다.
+   교체 대상 10종:
+     [주 툴바]
+     download      -> lucide save
+     zoomIn        -> lucide zoom-in
+     zoomOut       -> lucide zoom-out
+     search        -> lucide search          (#viewFindButton, 찾기 바)
+     viewThumbnail -> lucide layout-grid     (좌측 사이드바)
+     [편집 툴바]
+     editorHighlight -> lucide highlighter   (#editorHighlightButton)
+     editorFreeText  -> lucide type          (#editorFreeTextButton)
+     editorInk       -> lucide pencil        (#editorInkButton)
+     editorStamp     -> lucide image         (#editorStampButton)
+     print           -> lucide printer       (#printButton, #secondaryPrint)
+
+   editorStamp 는 --secondaryToolbarButton-imageAltTextSettings-icon 이
+   var() 로 참조하므로 보조 툴바 '대체 텍스트' 항목까지 함께 바뀐다 (의도된 결과).
+   print 는 #printButton 과 #secondaryPrint 가 같은 변수를 공유한다.
+
+   왜 stroke 를 유지하는가
+     PDF.js 툴바 버튼은 mask-image 로만 그려지고, mask-mode 초기값
+     match-source + <image> 소스에서는 **알파 채널**이 사용된다.
+     Lucide 는 fill="none" 도형만 정의하므로 stroke 를 끄면 마스크가 비어
+     아이콘이 사라진다. 기하학적 stroke→fill 변환은 별도 라이브러리가 필요해
+     도입하지 않았다. stroke='black' 은 알파 1.0 을 보장할 뿐 색은 쓰이지 않는다.
+
+   특이도
+     원본 선언은 :root (0,1,0) 이다. html[data-pdf-theme] (0,1,1) 이 이긴다.
+     !important 는 쓰지 않는다.
+   ========================================================================== */
+
+html[data-pdf-theme] {
+  --editorParams-stampAddImage-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 5h6'/%3E%3Cpath d='M19 2v6'/%3E%3Cpath d='M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3C/svg%3E");
+  --findbarButton-next-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --findbarButton-previous-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 15-6-6-6 6'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-documentProperties-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16v-4'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-firstPage-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3h14'/%3E%3Cpath d='m18 13-6-6-6 6'/%3E%3Cpath d='M12 7v14'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-handTool-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2'/%3E%3Cpath d='M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2'/%3E%3Cpath d='M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8'/%3E%3Cpath d='M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-lastPage-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 17V3'/%3E%3Cpath d='m6 11 6 6 6-6'/%3E%3Cpath d='M19 21H5'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-rotateCcw-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/%3E%3Cpath d='M3 3v5h5'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-rotateCw-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8'/%3E%3Cpath d='M21 3v5h-5'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-scrollHorizontal-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3v18'/%3E%3Crect width='12' height='18' x='6' y='3' rx='2'/%3E%3Cpath d='M22 3v18'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-scrollPage-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='12' height='20' x='6' y='2' rx='2'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-scrollVertical-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 2h18'/%3E%3Crect width='18' height='12' x='3' y='6' rx='2'/%3E%3Cpath d='M3 22h18'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-scrollWrapped-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='7' height='7' x='3' y='3' rx='1'/%3E%3Crect width='7' height='7' x='14' y='3' rx='1'/%3E%3Crect width='7' height='7' x='14' y='14' rx='1'/%3E%3Crect width='7' height='7' x='3' y='14' rx='1'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-selectTool-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1'/%3E%3Cpath d='M7 22h1a4 4 0 0 0 4-4'/%3E%3Cpath d='M7 2h1a4 4 0 0 1 4 4'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-spreadEven-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v16'/%3E%3Cpath d='M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z'/%3E%3Cg stroke-width='1.6'%3E%3Cpath d='M8.6 14.2H5.4c0-3.2 3.2-2.4 3.2-4.8 0-1.2-1.6-2-3.2-.8'/%3E%3Cpath d='M15.8 8.4c1.3-.85 2.8-.1 2.8 1.1a1.55 1.55 0 0 1-1.6 1.5'/%3E%3Cpath d='M17 11a1.65 1.65 0 0 1 1.65 1.65c0 1.4-1.65 2.3-3.25 1.15'/%3E%3C/g%3E%3C/svg%3E");
+  --secondaryToolbarButton-spreadNone-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z'/%3E%3Cpath d='M14 2v5a1 1 0 0 0 1 1h5'/%3E%3C/svg%3E");
+  --secondaryToolbarButton-spreadOdd-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v16'/%3E%3Cpath d='M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z'/%3E%3Cg stroke-width='1.6'%3E%3Cpath d='M5.9 9.3 7.4 7.8v6.4'/%3E%3Cpath d='M18.6 14.2h-3.2c0-3.2 3.2-2.4 3.2-4.8 0-1.2-1.6-2-3.2-.8'/%3E%3C/g%3E%3C/svg%3E");
+  --toolbarButton-bookmark-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
+  --toolbarButton-currentOutlineItem-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='2' x2='5' y1='12' y2='12'/%3E%3Cline x1='19' x2='22' y1='12' y2='12'/%3E%3Cline x1='12' x2='12' y1='2' y2='5'/%3E%3Cline x1='12' x2='12' y1='19' y2='22'/%3E%3Ccircle cx='12' cy='12' r='7'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+  --toolbarButton-download-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z'/%3E%3Cpath d='M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7'/%3E%3Cpath d='M7 3v4a1 1 0 0 0 1 1h7'/%3E%3C/svg%3E");
+  --toolbarButton-editorComment-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z'/%3E%3Cpath d='M7 11h10'/%3E%3Cpath d='M7 15h6'/%3E%3Cpath d='M7 7h8'/%3E%3C/svg%3E");
+  --toolbarButton-editorFreeText-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v16'/%3E%3Cpath d='M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2'/%3E%3Cpath d='M9 20h6'/%3E%3C/svg%3E");
+  --toolbarButton-editorHighlight-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 11-6 6v3h9l3-3'/%3E%3Cpath d='m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4'/%3E%3C/svg%3E");
+  --toolbarButton-editorInk-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z'/%3E%3Cpath d='m15 5 4 4'/%3E%3C/svg%3E");
+  --toolbarButton-editorSignature-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21 17-2.156-1.868A.5.5 0 0 0 18 15.5v.5a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1c0-2.545-3.991-3.97-8.5-4a1 1 0 0 0 0 5c4.153 0 4.745-11.295 5.708-13.5a2.5 2.5 0 1 1 3.31 3.284'/%3E%3Cpath d='M3 21h18'/%3E%3C/svg%3E");
+  --toolbarButton-editorStamp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E");
+  --toolbarButton-menuArrow-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --toolbarButton-openFile-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2'/%3E%3C/svg%3E");
+  --toolbarButton-pageDown-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --toolbarButton-pageUp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 15-6-6-6 6'/%3E%3C/svg%3E");
+  --toolbarButton-pdCloseReader-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E");
+  --toolbarButton-pdReaderNotes-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2v4'/%3E%3Cpath d='M12 2v4'/%3E%3Cpath d='M16 2v4'/%3E%3Crect width='16' height='18' x='4' y='4' rx='2'/%3E%3Cpath d='M8 10h6'/%3E%3Cpath d='M8 14h8'/%3E%3Cpath d='M8 18h5'/%3E%3C/svg%3E");
+  --toolbarButton-presentationMode-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3h20'/%3E%3Cpath d='M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3'/%3E%3Cpath d='m7 21 5-5 5 5'/%3E%3C/svg%3E");
+  --toolbarButton-print-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2'/%3E%3Cpath d='M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6'/%3E%3Crect x='6' y='14' width='12' height='8' rx='1'/%3E%3C/svg%3E");
+  --toolbarButton-search-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21 21-4.34-4.34'/%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3C/svg%3E");
+  --toolbarButton-secondaryToolbarToggle-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='1'/%3E%3Ccircle cx='19' cy='12' r='1'/%3E%3Ccircle cx='5' cy='12' r='1'/%3E%3C/svg%3E");
+  --toolbarButton-signaturePropertiesError-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/%3E%3Cpath d='M12 8v4'/%3E%3Cpath d='M12 16h.01'/%3E%3C/svg%3E");
+  --toolbarButton-signaturePropertiesVerified-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E");
+  --toolbarButton-viewAttachments-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551'/%3E%3C/svg%3E");
+  --toolbarButton-viewLayers-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 13.74a2 2 0 0 1-2 0L2.5 8.87a1 1 0 0 1 0-1.74L11 2.26a2 2 0 0 1 2 0l8.5 4.87a1 1 0 0 1 0 1.74z'/%3E%3Cpath d='m20 14.285 1.5.845a1 1 0 0 1 0 1.74L13 21.74a2 2 0 0 1-2 0l-8.5-4.87a1 1 0 0 1 0-1.74l1.5-.845'/%3E%3C/svg%3E");
+  --toolbarButton-viewOutline-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5h13'/%3E%3Cpath d='M13 12h8'/%3E%3Cpath d='M13 19h8'/%3E%3Cpath d='M3 10a2 2 0 0 0 2 2h3'/%3E%3Cpath d='M3 5v12a2 2 0 0 0 2 2h3'/%3E%3C/svg%3E");
+  --toolbarButton-viewThumbnail-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='7' height='7' x='3' y='3' rx='1'/%3E%3Crect width='7' height='7' x='14' y='3' rx='1'/%3E%3Crect width='7' height='7' x='14' y='14' rx='1'/%3E%3Crect width='7' height='7' x='3' y='14' rx='1'/%3E%3C/svg%3E");
+  --toolbarButton-viewsManagerToggle-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M9 3v18'/%3E%3C/svg%3E");
+  --toolbarButton-zoomIn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cline x1='21' x2='16.65' y1='21' y2='16.65'/%3E%3Cline x1='11' x2='11' y1='8' y2='14'/%3E%3Cline x1='8' x2='14' y1='11' y2='11'/%3E%3C/svg%3E");
+  --toolbarButton-zoomOut-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cline x1='21' x2='16.65' y1='21' y2='16.65'/%3E%3Cline x1='8' x2='14' y1='11' y2='11'/%3E%3C/svg%3E");
+}
+
+html[data-pdf-theme] #pdReaderNotesToggleBtn::before {
+  -webkit-mask-image: var(--toolbarButton-pdReaderNotes-icon);
+  mask-image: var(--toolbarButton-pdReaderNotes-icon);
+}
+
+html[data-pdf-theme] #pdReaderCloseBtn::before {
+  -webkit-mask-image: var(--toolbarButton-pdCloseReader-icon);
+  mask-image: var(--toolbarButton-pdCloseReader-icon);
+}
+
+html[data-pdf-theme] #toolbarViewerRight #pdReaderCloseBtn:hover,
+html[data-pdf-theme] #toolbarViewerRight #pdReaderCloseBtn:focus-visible {
+  background-color: var(--pd-danger-color);
+  --button-hover-color: var(--pd-danger-color);
+  --toolbar-icon-hover-bg-color: white;
+  --toolbar-icon-bg-color: white;
+}
+
+/* ==========================================================================
+   검색어 강조색 (v0.10.1)
+   PDF.js 기본값(나머지 일치 = 보라, 지금 가리키는 곳 = 초록)을 Paperdana 의
+   검색 강조색(호박색, --warning-amber #f59e0b)으로 맞춘다. 인스펙터 스니펫의
+   <mark class="search-hit"> 와 같은 계열이다.
+   - 나머지 일치: 옅은 호박색
+   - 지금 가리키는 곳: 진한 호박색 + 얇은 테두리
+   원본 선언은 .textLayer .highlight (0,2,0) 이다. html[data-pdf-theme] 를 붙여 이긴다.
+   이 시트는 iframe 안이라 앱의 --highlight-amber 토큰을 읽지 못한다. 앱(base.css)의
+   --highlight-amber 를 바꾸면 아래 245 158 11 / 217 119 6 값도 함께 바꾼다 (v0.10.2).
+   ========================================================================== */
+html[data-pdf-theme] .textLayer .highlight {
+  --highlight-bg-color: rgb(245 158 11 / 0.28);
+  --highlight-selected-bg-color: rgb(245 158 11 / 0.6);
+}
+
+html[data-pdf-theme] .textLayer .highlight.selected {
+  box-shadow: 0 0 0 1px rgb(217 119 6 / 0.85);
+}
+
+/* ==========================================================================
+   주석 정밀 좌표(rect) 포커스 링 (v0.12.31)
+   주석 목록에서 항목 클릭 시 해당 쪽의 정확한 위치로 중앙 스크롤하고
+   은은한 프라이머리 블루 포커스 링을 잠시 표시한 뒤 사라진다.
+   ========================================================================== */
+@keyframes pdAnnotFocusPulse {
+  0% {
+    opacity: 0;
+    transform: translate(-5px, -4px) scale(0.985);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-5px, -4px) scale(1);
+  }
+  72% {
+    opacity: 0.92;
+    transform: translate(-5px, -4px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-5px, -4px) scale(1);
+  }
+}
+
+.pd-annot-focus-ring {
+  position: absolute;
+  pointer-events: none;
+  z-index: 40;
+  box-sizing: content-box;
+  padding: 4px 5px;
+  border: 2px solid var(--accent-blue, #268bd2);
+  background: color-mix(in srgb, var(--accent-blue, #268bd2) 14%, transparent);
+  border-radius: 4px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue, #268bd2) 22%, transparent);
+  transform: translate(-5px, -4px);
+  animation: pdAnnotFocusPulse 1.75s ease-out forwards;
+}

@@ -1,0 +1,625 @@
+/**
+ * Paperdana Mobile WebApp — Dedicated Full-Page Search View (#mobileSearchView)
+ * Features:
+ *   · Collection-linked search banner ([○○ 안에서 검색 중 ×]) with 1-tap dismiss
+ *   · One-tap prefix chips (저자:, 연도:, 학술지:, 본문:, 주석:, 메모:, 유형:)
+ *   · Recent searches (localStorage) + Multi-marker AND/OR + Scope toggle
+ *   · Live snippet-direct result cards via GET /api/papers + GET /api/fulltext/passages
+ */
+(function (global) {
+  'use strict';
+
+  const M = global.MobileApp;
+  const {
+    state,
+    el,
+    escapeHtml,
+    iconHtml,
+    refreshIcons,
+    getMemoSearchTerms,
+    getReaderHighlightTerms,
+    isMemoHit,
+    formatAuthorDisplay,
+    formatYearDisplay,
+    formatCardVenue,
+    renderCollectionIconHtml,
+    findCollectionById,
+    setSearchScope,
+    readRecentSearches,
+    addRecentSearch,
+    removeRecentSearch,
+    clearRecentSearches,
+  } = M;
+
+  let searchDebounceTimer = null;
+  let searchAbortController = null;
+  let searchSeq = 0;
+
+  function clearSearchDebounce() {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+  }
+
+  function abortOngoingSearch() {
+    clearSearchDebounce();
+    if (searchAbortController) {
+      searchAbortController.abort();
+      searchAbortController = null;
+    }
+  }
+
+  function hasActiveSearchFilter() {
+    return Boolean((state.searchQuery || '').trim()) || (state.selectedMarkers && state.selectedMarkers.size > 0);
+  }
+
+  function syncSearchCollectionContext(opts = {}) {
+    if (opts.preserveCollection === false) {
+      state.searchCollectionId = null;
+      state.searchCollectionName = '';
+      state.searchCollectionIcon = '';
+      renderSearchCollectionBanner();
+      return;
+    }
+
+    if (state.activeCollectionId !== null && Number(state.activeCollectionId) > 0) {
+      const colKey = String(state.activeCollectionId);
+      if (state.searchCollectionDismissedKey !== colKey) {
+        const colObj = findCollectionById(state.activeCollectionId);
+        state.searchCollectionId = Number(state.activeCollectionId);
+        state.searchCollectionName = state.activeCollectionName || (colObj && colObj.name) || '컬렉션';
+        state.searchCollectionIcon = state.activeCollectionIcon || (colObj && colObj.icon) || 'folder-open';
+      } else {
+        state.searchCollectionId = null;
+        state.searchCollectionName = '';
+        state.searchCollectionIcon = '';
+      }
+    } else {
+      state.searchCollectionId = null;
+      state.searchCollectionName = '';
+      state.searchCollectionIcon = '';
+    }
+    renderSearchCollectionBanner();
+  }
+
+  function renderSearchCollectionBanner() {
+    if (!el.mobileSearchCollectionBanner) return;
+    if (state.searchCollectionId && Number(state.searchCollectionId) > 0) {
+      if (el.mobileSearchCollectionIcon) {
+        el.mobileSearchCollectionIcon.innerHTML = renderCollectionIconHtml(state.searchCollectionIcon || 'folder-open', 14);
+      }
+      if (el.mobileSearchCollectionText) {
+        el.mobileSearchCollectionText.textContent = `${state.searchCollectionName || '컬렉션'} 안에서 검색 중`;
+      }
+      el.mobileSearchCollectionBanner.classList.remove('hidden');
+      refreshIcons(el.mobileSearchCollectionBanner);
+    } else {
+      el.mobileSearchCollectionBanner.classList.add('hidden');
+    }
+  }
+
+  function renderRecentSearches() {
+    if (!el.mobileRecentSearches) return;
+    if (hasActiveSearchFilter()) {
+      el.mobileRecentSearches.classList.add('hidden');
+      el.mobileRecentSearches.innerHTML = '';
+      return;
+    }
+
+    const recent = readRecentSearches();
+    el.mobileRecentSearches.classList.remove('hidden');
+    if (recent.length === 0) {
+      el.mobileRecentSearches.innerHTML = `
+        <div class="search-empty-guide">
+          ${iconHtml('search', 'width="28" height="28" class="search-guide-icon"')}
+          <p class="search-guide-title">최근 검색어가 없습니다</p>
+        </div>
+      `;
+      refreshIcons(el.mobileRecentSearches);
+      return;
+    }
+
+    const itemsHtml = recent.map(term => `
+      <div class="recent-search-item">
+        <button type="button" class="recent-search-trigger" data-recent-query="${escapeHtml(term)}">
+          ${iconHtml('history', 'width="14" height="14"')}
+          <span>${escapeHtml(term)}</span>
+        </button>
+        <button type="button" class="recent-search-remove" data-remove-recent="${escapeHtml(term)}" aria-label="최근 검색어 삭제">
+          ${iconHtml('x', 'width="13" height="13"')}
+        </button>
+      </div>
+    `).join('');
+
+    el.mobileRecentSearches.innerHTML = `
+      <div class="recent-searches-header">
+        <span class="recent-searches-title">최근 검색어</span>
+        <button type="button" class="recent-searches-clear" id="btnClearAllRecentSearches">전체 지우기</button>
+      </div>
+      <div class="recent-searches-list">${itemsHtml}</div>
+    `;
+    refreshIcons(el.mobileRecentSearches);
+  }
+
+  function buildSearchQueryParams(trimmedQuery) {
+    const params = new URLSearchParams();
+    if (trimmedQuery) {
+      params.set('search', trimmedQuery);
+      params.set('search_scope', state.searchScope || 'all');
+    }
+    if (state.sortBy) {
+      params.set('sort', state.sortBy);
+    }
+    const markers = Array.from(state.selectedMarkers || []);
+    if (markers.length > 0) {
+      params.set('markers', markers.join(','));
+      params.set('marker_mode', state.markerMode || 'and');
+    }
+    if (state.searchCollectionId && Number(state.searchCollectionId) > 0) {
+      params.set('collection_id', String(state.searchCollectionId));
+      const incSub = state.settings?.include_subcollections !== false;
+      params.set('include_subcollections', incSub ? 'true' : 'false');
+    }
+    const hMode = typeof M.getEffectiveHiddenMode === 'function' ? M.getEffectiveHiddenMode() : 'off';
+    if (hMode === 'only') params.set('only_hidden', 'true');
+    else if (hMode === 'show') params.set('include_hidden', 'true');
+    return params;
+  }
+
+  function shouldFetchPassages(trimmedQuery) {
+    if (!trimmedQuery) return false;
+    if (state.searchScope === 'all') return true;
+    return /(?:^|\s)(?:body|본문|annot|주석|memo|메모|notes?|n):/i.test(trimmedQuery);
+  }
+
+  function renderSearchResultCardHtml(paper) {
+    const title = escapeHtml(paper.title || paper.filename || '제목 없음');
+    const author = formatAuthorDisplay(paper.authors);
+    const year = formatYearDisplay(paper.year);
+    const journalText = escapeHtml(formatCardVenue(paper));
+    const statusBadgesHtml = typeof M.buildStatusBadgesHtml === 'function' ? M.buildStatusBadgesHtml(paper) : '';
+    const customMarkersHtml = typeof M.buildCustomMarkersHtml === 'function' ? M.buildCustomMarkersHtml(paper) : '';
+    const sysIndicatorsHtml = typeof M.buildSystemIndicatorsHtml === 'function' ? M.buildSystemIndicatorsHtml(paper) : '';
+    const extraCls = `${paper.is_missing ? ' card-missing' : ''}${paper.is_hidden ? ' card-hidden' : ''}`;
+
+    const passage = state.searchPassagesMap ? state.searchPassagesMap.get(Number(paper.id)) : null;
+    const hits = (passage && Array.isArray(passage.hits)) ? passage.hits.slice(0, 3) : [];
+    const hlTerms = getReaderHighlightTerms(state.searchQuery || '');
+
+    let snippetsHtml = '';
+    if (hits.length > 0 && typeof M.renderHitSegmentsHtml === 'function') {
+      const rowsHtml = hits.map(h => {
+        const source = h.source || h.kind || 'body';
+        const isMemo = source === 'memo';
+        const isAnnot = source === 'annot';
+        const pageNum = parseInt(h.page, 10) || 1;
+        const pageDisp = escapeHtml(h.logical_page || String(pageNum));
+        const snippetHtml = M.renderHitSegmentsHtml(h.segments, h.snippet || '', hlTerms);
+        const pageLabelHtml = isMemo
+          ? `${iconHtml('notepad-text', 'width="11" height="11"')}<span>메모</span>`
+          : (isAnnot
+            ? `<span class="ft-annot-dot"></span><span>${pageDisp}쪽</span>`
+            : `<span>${pageDisp}쪽</span>`);
+        return `
+          <button type="button" class="search-snippet-item${h.same_page === false ? ' is-split' : ''}" data-snippet-paper-id="${paper.id}" data-hit-source="${escapeHtml(source)}" data-hit-page="${pageNum}">
+            <span class="sheet-hit-page${isAnnot ? ' is-annot' : ''}${isMemo ? ' is-memo' : ''}">${pageLabelHtml}</span>
+            <span class="sheet-hit-snippet">${snippetHtml}</span>
+          </button>
+        `;
+      }).join('');
+
+      const moreHtml = passage && passage.more
+        ? `<button type="button" class="search-snippet-more-btn" data-snippet-more-id="${paper.id}">일치 내용 더보기</button>`
+        : '';
+
+      snippetsHtml = `<div class="search-result-snippets">${rowsHtml}${moreHtml}</div>`;
+    }
+
+    return `
+      <article class="search-result-card${extraCls}" data-search-card-id="${paper.id}">
+        <div class="search-result-main" data-paper-id="${paper.id}" role="button" tabindex="0">
+          <div class="list-row-top">
+            <div class="list-title-left">
+              ${statusBadgesHtml ? `<div class="list-col-status">${statusBadgesHtml}</div>` : ''}
+              <div class="list-col-title">
+                <span class="list-title-text">${title}</span>
+              </div>
+            </div>
+            ${customMarkersHtml ? `<div class="list-title-right"><div class="list-col-markers">${customMarkersHtml}</div></div>` : ''}
+          </div>
+          <div class="list-row-bottom">
+            <div class="list-meta-left">
+              <span class="list-col-author">${author}</span>
+              <span class="list-meta-sep">•</span>
+              <span class="list-col-year">${year}</span>
+              ${journalText ? `<span class="list-meta-sep">•</span><span class="list-col-journal">${journalText}</span>` : ''}
+            </div>
+            ${sysIndicatorsHtml ? `<div class="list-meta-right"><div class="card-system-indicators">${sysIndicatorsHtml}</div></div>` : ''}
+          </div>
+        </div>
+        ${snippetsHtml}
+      </article>
+    `;
+  }
+
+  function renderMobileSearchResults() {
+    if (!el.mobileSearchResults) return;
+    if (typeof M.updateSearchActiveDot === 'function') M.updateSearchActiveDot();
+
+    if (!hasActiveSearchFilter()) {
+      el.mobileSearchResults.innerHTML = '';
+      if (el.mobileSearchStatusRow) el.mobileSearchStatusRow.classList.add('hidden');
+      if (el.mobileSearchEmpty) el.mobileSearchEmpty.classList.add('hidden');
+      renderRecentSearches();
+      return;
+    }
+
+    if (el.mobileRecentSearches) {
+      el.mobileRecentSearches.classList.add('hidden');
+      el.mobileRecentSearches.innerHTML = '';
+    }
+
+    const papers = Array.isArray(state.serverSearchPapers) ? state.serverSearchPapers : [];
+
+    // Highlight memo filter chip if any matching paper has a notes hit
+    const memoTerms = getMemoSearchTerms(state.searchQuery);
+    const anyMemoHit = Boolean((state.searchQuery || '').trim())
+      && papers.some(p => Boolean(p.notes_hit || (memoTerms.length > 0 && isMemoHit(p, memoTerms))));
+    if (el.markerChipBar) {
+      const memoChip = el.markerChipBar.querySelector('.marker-chip[data-marker="memo"]');
+      if (memoChip) memoChip.classList.toggle('is-hit', anyMemoHit);
+    }
+
+    if (el.mobileSearchStatusRow) {
+      el.mobileSearchStatusRow.classList.remove('hidden');
+      if (el.mobileSearchStatusCount) el.mobileSearchStatusCount.textContent = `${papers.length}편`;
+    }
+
+    if (papers.length === 0) {
+      el.mobileSearchResults.innerHTML = '';
+      if (el.mobileSearchEmpty) el.mobileSearchEmpty.classList.remove('hidden');
+      return;
+    }
+
+    if (el.mobileSearchEmpty) el.mobileSearchEmpty.classList.add('hidden');
+    el.mobileSearchResults.innerHTML = papers.map(renderSearchResultCardHtml).join('');
+    refreshIcons(el.mobileSearchResults);
+  }
+
+  async function runMobileServerSearch(rawQuery, opts = {}) {
+    const trimmed = String(rawQuery !== undefined ? rawQuery : (state.searchQuery || '')).trim();
+    state.searchQuery = trimmed;
+    const hasFilter = hasActiveSearchFilter();
+
+    if (typeof M.updateSearchActiveDot === 'function') M.updateSearchActiveDot();
+
+    if (!hasFilter) {
+      abortOngoingSearch();
+      state.serverSearchPapers = null;
+      state.serverSearchQuery = '';
+      state.serverSearchScope = state.searchScope;
+      state.serverSearchSort = '';
+      state.searchPassagesMap = new Map();
+      if (el.mobileSearchLoading) el.mobileSearchLoading.classList.add('hidden');
+      renderMobileSearchResults();
+      return;
+    }
+
+    if (searchAbortController) {
+      searchAbortController.abort();
+    }
+    const controller = new AbortController();
+    searchAbortController = controller;
+    const mySeq = ++searchSeq;
+
+    if (el.mobileSearchLoading) el.mobileSearchLoading.classList.remove('hidden');
+    if (el.mobileSearchEmpty) el.mobileSearchEmpty.classList.add('hidden');
+    if (el.mobileSearchStatusRow) {
+      el.mobileSearchStatusRow.classList.remove('hidden');
+      if (el.mobileSearchStatusCount) el.mobileSearchStatusCount.textContent = '검색 중...';
+    }
+
+    const params = buildSearchQueryParams(trimmed);
+    const papersParams = new URLSearchParams(params.toString());
+    papersParams.set('summary', 'true');
+    const papersUrl = `/api/papers?${papersParams.toString()}`;
+
+    const wantPassages = shouldFetchPassages(trimmed);
+    let passagesPromise = Promise.resolve(null);
+    if (wantPassages) {
+      const passagesParams = new URLSearchParams(params.toString());
+      passagesParams.set('offset', '0');
+      passagesParams.set('limit', '30');
+      passagesPromise = fetch(`/api/fulltext/passages?${passagesParams.toString()}`, { signal: controller.signal })
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null);
+    }
+
+    try {
+      const [papersRes, passagesData] = await Promise.all([
+        fetch(papersUrl, { signal: controller.signal }),
+        passagesPromise,
+      ]);
+      if (mySeq !== searchSeq) return;
+      if (!papersRes.ok) throw new Error('응답 오류: ' + papersRes.status);
+      const data = await papersRes.json();
+      if (mySeq !== searchSeq) return;
+
+      state.serverSearchPapers = data.papers || [];
+      state.serverSearchQuery = trimmed;
+      state.serverSearchScope = state.searchScope;
+      state.serverSearchSort = state.sortBy;
+
+      const nextMap = new Map();
+      if (passagesData && Array.isArray(passagesData.items)) {
+        passagesData.items.forEach(item => {
+          const pid = Number(item.paper_id || (item.paper && item.paper.id) || 0);
+          if (pid > 0) nextMap.set(pid, item);
+        });
+      }
+      state.searchPassagesMap = nextMap;
+
+      if (trimmed && (opts.saveRecent || state.serverSearchPapers.length > 0)) {
+        addRecentSearch(trimmed);
+      }
+      renderMobileSearchResults();
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      console.warn('Mobile search failed:', e);
+      if (mySeq !== searchSeq) return;
+      state.serverSearchPapers = [];
+      state.searchPassagesMap = new Map();
+      renderMobileSearchResults();
+    } finally {
+      if (searchAbortController === controller && el.mobileSearchLoading) {
+        el.mobileSearchLoading.classList.add('hidden');
+      }
+    }
+  }
+
+  function scheduleSearch(val) {
+    clearSearchDebounce();
+    state.searchQuery = val;
+    if (typeof M.updateSearchActiveDot === 'function') M.updateSearchActiveDot();
+    searchDebounceTimer = setTimeout(() => {
+      runMobileServerSearch(val);
+    }, 280);
+  }
+
+  function openMobileSearchView(opts = {}) {
+    if (typeof M.closeMobileSettingsView === 'function') {
+      M.closeMobileSettingsView();
+    }
+    if (el.feedContainer) el.feedContainer.classList.add('hidden');
+    if (el.mobileSearchView) el.mobileSearchView.classList.remove('hidden');
+
+    state.currentTab = 'search';
+    syncSearchCollectionContext(opts);
+    if (typeof M.updateBottomNavTabs === 'function') M.updateBottomNavTabs();
+    if (typeof M.updateSearchScopeUI === 'function') M.updateSearchScopeUI();
+    if (typeof M.updateMarkerChipsUI === 'function') M.updateMarkerChipsUI();
+
+    if (typeof opts.query === 'string') {
+      const cleanQ = opts.query.trim();
+      state.searchQuery = cleanQ;
+      if (el.mobileSearchInput) el.mobileSearchInput.value = cleanQ;
+      if (el.btnClearSearchInput) el.btnClearSearchInput.classList.toggle('hidden', !cleanQ);
+      runMobileServerSearch(cleanQ, { saveRecent: Boolean(cleanQ) });
+    } else if (hasActiveSearchFilter()) {
+      if (el.mobileSearchInput) el.mobileSearchInput.value = state.searchQuery || '';
+      if (el.btnClearSearchInput) el.btnClearSearchInput.classList.toggle('hidden', !state.searchQuery);
+      runMobileServerSearch(state.searchQuery || '');
+    } else {
+      if (el.mobileSearchInput) el.mobileSearchInput.value = '';
+      if (el.btnClearSearchInput) el.btnClearSearchInput.classList.add('hidden');
+      renderMobileSearchResults();
+      if (opts.autoFocus !== false && el.mobileSearchInput) {
+        setTimeout(() => {
+          try { el.mobileSearchInput.focus(); } catch (_) {}
+        }, 60);
+      }
+    }
+    global.scrollTo(0, 0);
+  }
+
+  function closeMobileSearchView() {
+    if (el.mobileSearchView) el.mobileSearchView.classList.add('hidden');
+    if (el.feedContainer) el.feedContainer.classList.remove('hidden');
+  }
+
+  function insertSearchPrefix(prefix) {
+    if (!el.mobileSearchInput || !prefix) return;
+    const input = el.mobileSearchInput;
+    const cur = input.value || '';
+    const start = typeof input.selectionStart === 'number' ? input.selectionStart : cur.length;
+    const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : cur.length;
+    const before = cur.slice(0, start);
+    const after = cur.slice(end);
+    const needSpace = before.length > 0 && !/\s$/.test(before);
+    const insertStr = (needSpace ? ' ' : '') + prefix;
+    const nextVal = before + insertStr + after;
+    input.value = nextVal;
+    const nextPos = before.length + insertStr.length;
+    if (el.btnClearSearchInput) el.btnClearSearchInput.classList.toggle('hidden', !nextVal);
+    input.focus();
+    try { input.setSelectionRange(nextPos, nextPos); } catch (_) {}
+    state.searchQuery = nextVal;
+    if (typeof M.updateSearchActiveDot === 'function') M.updateSearchActiveDot();
+  }
+
+  function bindSearchEvents() {
+    if (el.btnClearSearchCollection) {
+      el.btnClearSearchCollection.addEventListener('click', () => {
+        if (state.searchCollectionId) {
+          state.searchCollectionDismissedKey = String(state.searchCollectionId);
+        }
+        state.searchCollectionId = null;
+        state.searchCollectionName = '';
+        state.searchCollectionIcon = '';
+        renderSearchCollectionBanner();
+        if (hasActiveSearchFilter()) {
+          runMobileServerSearch(state.searchQuery);
+        }
+      });
+    }
+
+    if (el.mobileSearchInput) {
+      el.mobileSearchInput.addEventListener('input', (e) => {
+        const val = e.target.value;
+        if (el.btnClearSearchInput) el.btnClearSearchInput.classList.toggle('hidden', !val);
+        scheduleSearch(val);
+      });
+      el.mobileSearchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          clearSearchDebounce();
+          const val = el.mobileSearchInput.value.trim();
+          runMobileServerSearch(val, { saveRecent: Boolean(val) });
+          el.mobileSearchInput.blur();
+        }
+      });
+    }
+
+    if (el.btnClearSearchInput) {
+      el.btnClearSearchInput.addEventListener('click', () => {
+        clearSearchDebounce();
+        if (el.mobileSearchInput) el.mobileSearchInput.value = '';
+        el.btnClearSearchInput.classList.add('hidden');
+        state.searchQuery = '';
+        runMobileServerSearch('');
+        if (el.mobileSearchInput) el.mobileSearchInput.focus();
+      });
+    }
+
+    if (el.mobileSearchScopeSeg) {
+      el.mobileSearchScopeSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-scope]');
+        if (!btn) return;
+        const nextScope = btn.dataset.scope;
+        if (nextScope === state.searchScope) return;
+        setSearchScope(nextScope);
+        if (typeof M.updateSearchScopeUI === 'function') M.updateSearchScopeUI();
+        if (hasActiveSearchFilter()) {
+          runMobileServerSearch(state.searchQuery);
+        }
+      });
+    }
+
+    if (el.btnResetAllFilters) {
+      el.btnResetAllFilters.addEventListener('click', () => {
+        clearSearchDebounce();
+        state.searchQuery = '';
+        state.selectedMarkers.clear();
+        state.markerMode = 'and';
+        if (el.mobileSearchInput) el.mobileSearchInput.value = '';
+        if (el.btnClearSearchInput) el.btnClearSearchInput.classList.add('hidden');
+        if (typeof M.updateMarkerChipsUI === 'function') M.updateMarkerChipsUI();
+        runMobileServerSearch('');
+      });
+    }
+
+    if (el.searchPrefixBar) {
+      el.searchPrefixBar.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-prefix]');
+        if (!chip) return;
+        insertSearchPrefix(chip.dataset.prefix);
+      });
+    }
+
+    if (el.markerChipBar) {
+      el.markerChipBar.addEventListener('click', (e) => {
+        const modeBtn = e.target.closest('.filter-mode-toggle [data-mode]');
+        if (modeBtn) {
+          state.markerMode = modeBtn.dataset.mode === 'or' ? 'or' : 'and';
+          if (typeof M.updateMarkerChipsUI === 'function') M.updateMarkerChipsUI();
+          runMobileServerSearch(state.searchQuery);
+          return;
+        }
+        const chip = e.target.closest('.marker-chip');
+        if (!chip) return;
+        const marker = chip.dataset.marker;
+        if (!marker) return;
+        if (state.selectedMarkers.has(marker)) {
+          state.selectedMarkers.delete(marker);
+        } else {
+          state.selectedMarkers.add(marker);
+        }
+        if (typeof M.updateMarkerChipsUI === 'function') M.updateMarkerChipsUI();
+        runMobileServerSearch(state.searchQuery);
+      });
+    }
+
+    if (el.mobileRecentSearches) {
+      el.mobileRecentSearches.addEventListener('click', (e) => {
+        const clearAllBtn = e.target.closest('#btnClearAllRecentSearches');
+        if (clearAllBtn) {
+          clearRecentSearches();
+          renderRecentSearches();
+          return;
+        }
+        const removeBtn = e.target.closest('[data-remove-recent]');
+        if (removeBtn) {
+          e.stopPropagation();
+          removeRecentSearch(removeBtn.dataset.removeRecent);
+          renderRecentSearches();
+          return;
+        }
+        const triggerBtn = e.target.closest('[data-recent-query]');
+        if (triggerBtn) {
+          const q = triggerBtn.dataset.recentQuery || '';
+          if (el.mobileSearchInput) el.mobileSearchInput.value = q;
+          if (el.btnClearSearchInput) el.btnClearSearchInput.classList.toggle('hidden', !q);
+          runMobileServerSearch(q, { saveRecent: true });
+        }
+      });
+    }
+
+    if (el.mobileSearchResults) {
+      el.mobileSearchResults.addEventListener('click', (e) => {
+        const snippetBtn = e.target.closest('.search-snippet-item');
+        if (snippetBtn) {
+          e.stopPropagation();
+          const pid = parseInt(snippetBtn.dataset.snippetPaperId || '0', 10);
+          const src = snippetBtn.dataset.hitSource || 'body';
+          const page = parseInt(snippetBtn.dataset.hitPage || '1', 10) || 1;
+          if (!pid) return;
+          if (src === 'memo') {
+            M.openMobileDetailView(pid);
+            return;
+          }
+          const paper = M.findMobilePaper(pid);
+          const displayTitle = (paper && (paper.title || paper.filename)) || 'PDF 열람';
+          const hlTerms = getReaderHighlightTerms(state.searchQuery || '');
+          M.openPdfViewer(pid, displayTitle, { page, search: hlTerms });
+          return;
+        }
+
+        const moreBtn = e.target.closest('.search-snippet-more-btn');
+        if (moreBtn) {
+          e.stopPropagation();
+          const pid = parseInt(moreBtn.dataset.snippetMoreId || '0', 10);
+          if (pid) M.openPaperDetailSheet(pid);
+          return;
+        }
+
+        const mainCard = e.target.closest('.search-result-main[data-paper-id]');
+        if (mainCard) {
+          const pid = parseInt(mainCard.dataset.paperId || '0', 10);
+          if (pid) M.openPaperDetailSheet(pid);
+        }
+      });
+    }
+  }
+
+  Object.assign(M, {
+    clearSearchDebounce,
+    abortOngoingSearch,
+    scheduleSearch,
+    runMobileServerSearch,
+    openMobileSearchView,
+    closeMobileSearchView,
+    renderMobileSearchResults,
+    bindSearchEvents,
+  });
+})(window);

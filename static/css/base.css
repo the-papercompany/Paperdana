@@ -1,0 +1,523 @@
+/* Paperdana - Desktop Base (Layout Tokens, Reset, Body, Light Component Overrides)
+   공통 색상·서브테마·타이포·곡률·표면·텍스처 토큰은 static/css/tokens.css 가 단일 진실원(SSOT)이다. */
+
+:root {
+  /* Layout Sizing Tokens (Desktop Only) */
+  --topbar-height: 64px;
+
+  /* Page Container Tokens (서가/상세/설정 공통 여백) */
+  --page-gutter: 2rem;
+  --page-bottom-gutter: 3rem;
+
+  /* 상세 보기 본문 최대 폭 — 기본값(보통) */
+  --content-max-width: 1000px;
+
+  /* 서가 리스트형 최대 폭 */
+  --list-max-width: calc(600px + var(--page-gutter) * 2);
+
+  /* 서가 리스트형 행 높이 및 간격 */
+  --list-row-height: 44px;
+  --list-row-gap: 0.35rem;
+  --list-row-font-size: 0.88rem;
+
+  /* 리더 상단바 높이 (2-4, scripts/check_pdfjs_theme.py 동기화 대상) */
+  --reader-topbar-height: 34px;
+
+  /* 데스크톱 WebView2 커스텀 타이틀바 높이 (일반 브라우저는 0px) */
+  --titlebar-h: 0px;
+  --wv-zoom: 1;
+
+  /* 하단 워크스페이스 바 계층: 탭 바 개별 높이 + 2층 이상 확장 바 합산 높이 */
+  --workspace-tabbar-h: 34px;
+  --workspace-bottom-extra-h: 0px;
+  --workspace-bottom-bars-h: calc(var(--workspace-tabbar-h) + var(--workspace-bottom-extra-h));
+}
+
+html[data-desktop-titlebar="on"] {
+  --titlebar-h: calc(34px / var(--wv-zoom, 1));
+}
+
+/* 상세 보기 본문 최대 폭 — 4단계 (기기별 설정, localStorage 소유)
+   ----------------------------------------------------------------------------
+   :root[data-content-width] 속성만 JS 가 바꾸고, 실제 px 은 이 블록들이 소유한다.
+   layout.css 의 .detail-page-container 는 var(--content-max-width) 한 줄만 참조한다.
+   - narrow: 좌 하한 360 + gap 40 + 우 320 = 720 에 좌우 여백 2*page-gutter 를 더한다.
+             컨테이너 쿼리는 content-box 기준이므로 여백을 더해야 2단(720px)이 유지된다.
+             --page-gutter 를 참조하므로 여백 토큰이 바뀌면 자동 추종한다.
+   - full  : 상한 없음. 컨테이너 쿼리는 실제 내용 폭으로 계속 판정되므로
+             2단/멀티컬럼 분기는 그대로 동작한다.
+   ※ 기본 :root 에는 1000px(보통)이 정의되어 있고, 아래 블록은 그 값을 덮어쓴다. */
+:root[data-content-width="narrow"] { --content-max-width: calc(720px + var(--page-gutter) * 2); }
+:root[data-content-width="medium"] { --content-max-width: 1000px; }
+:root[data-content-width="wide"]   { --content-max-width: 1200px; }
+:root[data-content-width="full"]   { --content-max-width: none; }
+
+/* 서가 리스트형 최대 폭 — 4단계 (기기별 설정, localStorage 소유) */
+:root[data-list-width="narrow"] { --list-max-width: calc(450px + var(--page-gutter) * 2); }
+:root[data-list-width="medium"] { --list-max-width: calc(600px + var(--page-gutter) * 2); }
+:root[data-list-width="wide"]   { --list-max-width: calc(750px + var(--page-gutter) * 2); }
+:root[data-list-width="full"]   { --list-max-width: none; }
+
+/* 서가 리스트형 2줄 컴팩트 행 높이, 상하 패딩 및 줄간격 — 4단계 (기기별 설정, localStorage 소유) */
+:root[data-list-height="small"]  {
+  --list-row-height: 42px;
+  --list-row-gap: 0.18rem;
+  --list-row-pad-v: 0.28rem;
+  --list-row-pad-h: 0.85rem;
+  --list-row-gap-inner: 0.15rem;
+  --list-title-size: 0.88rem;
+  --list-meta-size: 0.78rem;
+  --list-row-font-size: 0.82rem;
+  --sheet-row-height: 32px;
+  --sheet-font-size: 0.80rem;
+}
+:root[data-list-height="medium"] {
+  --list-row-height: 52px;
+  --list-row-gap: 0.32rem;
+  --list-row-pad-v: 0.42rem;
+  --list-row-pad-h: 1rem;
+  --list-row-gap-inner: 0.24rem;
+  --list-title-size: 0.94rem;
+  --list-meta-size: 0.82rem;
+  --list-row-font-size: 0.88rem;
+  --sheet-row-height: 40px;
+  --sheet-font-size: 0.84rem;
+}
+:root[data-list-height="large"]  {
+  --list-row-height: 62px;
+  --list-row-gap: 0.48rem;
+  --list-row-pad-v: 0.58rem;
+  --list-row-pad-h: 1.15rem;
+  --list-row-gap-inner: 0.34rem;
+  --list-title-size: 1.00rem;
+  --list-meta-size: 0.85rem;
+  --list-row-font-size: 0.92rem;
+  --sheet-row-height: 48px;
+  --sheet-font-size: 0.88rem;
+}
+:root[data-list-height="xlarge"] {
+  --list-row-height: 74px;
+  --list-row-gap: 0.65rem;
+  --list-row-pad-v: 0.78rem;
+  --list-row-pad-h: 1.30rem;
+  --list-row-gap-inner: 0.45rem;
+  --list-title-size: 1.08rem;
+  --list-meta-size: 0.89rem;
+  --list-row-font-size: 0.96rem;
+  --sheet-row-height: 56px;
+  --sheet-font-size: 0.92rem;
+}
+
+/* 미니 사이드바 레일 폭 및 버튼/아이콘 크기 — 4단계 (기기별 설정, localStorage 소유, 기본 46px 보통 / 버튼 md) */
+:root { --rail-w: 46px; --rail-btn: 34px; --rail-pad: 4px; --rail-divider-w: 32px; --rail-icon: 16px; --rail-icon-stroke: 2; --rail-icon-img: 20px; --addon-launcher-tile: 36px; --sidebar-right-full-w: 380px; --sidebar-left-w: 270px; --sidebar-right-w: 54px; }
+html[data-mini-rail="narrow"] { --rail-w: 32px; --rail-btn: 28px; --rail-pad: 2px; --rail-divider-w: 20px; }
+html[data-mini-rail="wide"]   { --rail-w: 58px; --rail-btn: 34px; --rail-pad: 4px; --rail-divider-w: 38px; }
+html[data-mini-rail-btn="sm"] {
+  --rail-btn: 28px;
+  --rail-icon: 14px;
+  --rail-icon-stroke: 2.1;
+  --rail-icon-img: 18px;
+  --addon-launcher-tile: 30px;
+}
+html[data-mini-rail-btn="lg"]:not([data-mini-rail="narrow"]) {
+  --rail-btn: 38px;
+  --rail-icon: 20px;
+  --rail-icon-stroke: 1.8;
+  --rail-icon-img: 26px;
+  --addon-launcher-tile: 40px;
+}
+html[data-mini-rail-btn="xl"][data-mini-rail="wide"] {
+  --rail-btn: 46px;
+  --rail-icon: 24px;
+  --rail-icon-stroke: 1.65;
+  --rail-icon-img: 32px;
+  --addon-launcher-tile: 46px;
+}
+
+/* 공통 테마·서브테마·텍스처 토큰은 static/css/tokens.css 로 분리됨 */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+/* Global Slim Scrollbar Styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius-chip);
+  transition: background 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+button,
+input,
+select,
+textarea,
+code,
+kbd,
+pre,
+samp {
+  font-family: inherit;
+}
+
+i[data-lucide] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+
+input::placeholder,
+textarea::placeholder {
+  font-style: normal;
+}
+
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  /* body::before 의 mix-blend-mode 가 배경 그라디언트와 합성되도록
+     자체 스태킹 컨텍스트를 만든다. 이 줄이 없으면 질감이 본문 위에 얹힌다. */
+  isolation: isolate;
+  background-image:
+    radial-gradient(circle at 15% 10%, var(--radial-gradient-1) 0%, transparent 40%),
+    radial-gradient(circle at 85% 60%, var(--radial-gradient-2) 0%, transparent 45%);
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* ==========================================================================
+   Background Texture Layer (DECO, v0.8.21)
+   --------------------------------------------------------------------------
+   목적: 단색 배경 위에 종이/직물 질감을 은은하게 얹는다.
+   원칙:
+     - "제3의 테마"가 아니라 직교 축이다. html[data-texture] 값이 'none' 이 아니면 켜진다.
+       (프리셋 이름을 열거하지 않으므로 재질을 추가해도 이 규칙은 그대로다)
+     - 단일 고정 레이어(position: fixed)로 스크롤 재페인트를 피한다.
+     - 카드/모달/입력창은 불투명 토큰(--card-bg 등)을 쓰므로 질감이 비치지 않는다.
+     - PDF.js iframe 내부는 별도 문서이므로 구조적으로 격리된다 (의도).
+   z-index: -1 은 body 의 스태킹 컨텍스트 안에서 배경 위·본문 아래를 의미한다.
+   ========================================================================== */
+/* 적용 표면(적용 범위) — html[data-texture-<표면>="off"] 는 해당 표면만 끈다.
+   기본값은 "모두 켜짐"이고 꺼진 표면만 속성이 생기므로, 아무것도 안 끄면
+   선택자는 종전과 완전히 동일하다 (기존 사용자 무영향).
+   표면: bg(배경) / chrome(상단·사이드바) / floating(플로팅 요소) */
+[data-texture]:not([data-texture="none"]):not([data-texture-bg="off"]) body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--bg-texture-image);
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center;
+  opacity: calc(var(--bg-texture-opacity) * var(--bg-texture-strength));
+  mix-blend-mode: var(--bg-texture-blend);
+  transition: opacity 0.25s ease;
+}
+
+/* 고대비 모드에서는 장식용 질감이 오히려 방해가 되므로 끈다. */
+@media (forced-colors: active) {
+  [data-texture]:not([data-texture="none"]):not([data-texture-bg="off"]) body::before {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   Solarized Light Theme Overrides & Refinements
+   ========================================================================== */
+[data-theme="light"] .paper-card {
+  background: var(--card-bg);
+  border: none;
+  box-shadow: var(--shadow-card);
+}
+
+[data-theme="light"] .paper-card:hover {
+  background: var(--card-hover);
+  border-color: transparent;
+  box-shadow: var(--shadow-hover);
+}
+
+[data-theme="light"] .search-bar {
+  background: var(--input-bg);
+  border-color: var(--border-subtle);
+}
+
+[data-theme="light"] .search-bar input {
+  color: var(--text-main);
+}
+
+[data-theme="light"] .search-bar.has-query input {
+  background: var(--input-bg) !important;
+  border-color: var(--accent-blue) !important;
+  box-shadow: 0 0 0 3px rgba(var(--accent-blue-rgb), 0.2), 0 2px 8px rgba(var(--accent-blue-rgb), 0.15) !important;
+  color: var(--text-bright) !important;
+}
+
+[data-theme="light"] .search-bar.has-query .search-icon {
+  color: var(--accent-blue) !important;
+  filter: none !important;
+}
+
+[data-theme="light"] .clear-btn {
+  background: var(--chip-hover-bg);
+  border-color: var(--border-subtle);
+  color: var(--text-main);
+}
+
+[data-theme="light"] .clear-btn:hover {
+  background: var(--accent-red);
+  color: #fff;
+  border-color: var(--accent-red);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent-red) 40%, transparent);
+}
+
+[data-theme="light"] .marker-chip:hover {
+  background: var(--chip-hover-bg);
+  color: var(--text-bright);
+}
+
+[data-theme="light"] .marker-chips-group {
+  background: var(--capsule-bg);
+  border: none;
+}
+
+[data-theme="light"] .stats-banner {
+  background: var(--capsule-bg);
+  border-color: var(--border-subtle);
+}
+
+[data-theme="light"] .modal-content {
+  background: var(--modal-bg);
+  border-color: var(--border-subtle);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.25);
+}
+
+[data-theme="light"] .form-control {
+  background: var(--input-bg);
+  color: var(--text-main);
+  border-color: var(--border-subtle);
+}
+
+
+[data-theme="light"] .settings-select {
+  background-color: var(--surface-control);
+  border-color: rgba(0, 0, 0, 0.12);
+  color: var(--text-main);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23586e75' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat !important;
+  background-position: right 0.85rem center !important;
+  background-size: 14px !important;
+}
+
+[data-theme="light"] .settings-select:hover {
+  background-color: rgba(0, 0, 0, 0.07);
+  border-color: rgba(0, 0, 0, 0.2);
+}
+
+[data-theme="light"] .settings-row.settings-sub-row {
+  background: transparent;
+}
+
+
+[data-theme="light"] .detail-metadata-card {
+  background: var(--card-bg);
+  border-color: var(--border-subtle);
+}
+
+[data-theme="light"] .detail-abstract-box,
+[data-theme="light"] .detail-notes-box {
+  background: var(--card-bg);
+  border-color: var(--border-subtle);
+}
+
+[data-theme="light"] .notes-rendered-content {
+  background: var(--input-bg);
+  color: var(--text-main);
+  border-color: var(--border-subtle);
+}
+
+
+
+[data-theme="light"] .filter-mode-toggle .btn-mode {
+  color: var(--text-muted);
+}
+
+[data-theme="light"] .filter-mode-toggle .btn-mode:hover {
+  color: var(--text-bright);
+  background: var(--chip-hover-bg);
+}
+
+[data-theme="light"] .filter-mode-toggle .btn-mode.active {
+  background: var(--accent-gradient);
+  background-origin: border-box;
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 0 8px rgba(var(--accent-blue-rgb), 0.35);
+}
+
+[data-theme="light"] .search-modular-capsule.capsule-reset-btn:hover {
+  background: var(--btn-danger-bg);
+  border-color: var(--btn-danger-border);
+}
+
+[data-theme="light"] .search-modular-capsule.capsule-reset-btn:hover .btn-fab-filter-reset {
+  color: var(--accent-red);
+}
+
+
+/* Solarized Light: Marker Filter All Button */
+[data-theme="light"] .marker-chip-all {
+  background: var(--capsule-bg);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+
+[data-theme="light"] .marker-chip-all:hover {
+  background: var(--card-bg);
+  color: var(--text-bright);
+}
+
+[data-theme="light"] .marker-chip-all.active {
+  background: var(--card-bg);
+  color: var(--text-bright);
+  border-color: var(--accent-blue);
+  box-shadow: var(--shadow-card);
+  font-weight: 600;
+}
+
+/* Solarized Light: Unified FAB */
+[data-theme="light"] .fab-trigger-btn {
+  background: var(--capsule-bg);
+  border: none;
+  color: var(--text-muted);
+  box-shadow: var(--shadow-floating-capsule);
+}
+
+[data-theme="light"] .fab-trigger-btn:hover {
+  background: var(--bg-primary);
+  color: var(--accent-blue);
+  box-shadow: var(--shadow-floating-capsule-hover);
+}
+
+[data-theme="light"] .fab-icon-close {
+  color: var(--text-muted);
+}
+
+[data-theme="light"] .fab-trigger-btn:hover .fab-icon-close {
+  color: var(--accent-blue);
+}
+
+[data-theme="light"] .quick-view-capsule,
+[data-theme="light"] .quick-sort-capsule,
+[data-theme="light"] .search-modular-capsule,
+[data-theme="light"] .search-unified-capsule,
+[data-theme="light"] .col-mini-header-popover {
+  background: var(--capsule-bg);
+  border: none;
+  box-shadow: var(--shadow-floating-capsule);
+}
+
+[data-theme="light"] .search-modular-capsule .filter-mode-toggle .btn-mode {
+  color: var(--text-muted) !important;
+}
+
+[data-theme="light"] .search-modular-capsule .filter-mode-toggle .btn-mode:hover {
+  color: var(--text-bright) !important;
+  background: var(--chip-hover-bg) !important;
+}
+
+[data-theme="light"] .search-modular-capsule .filter-mode-toggle .btn-mode.active {
+  background: var(--accent-gradient) !important;
+  color: #fff !important;
+}
+
+[data-theme="light"] .btn-fab-icon,
+[data-theme="light"] .btn-fab-pill,
+[data-theme="light"] .btn-fab-sort {
+  color: var(--text-muted);
+}
+
+[data-theme="light"] .btn-fab-icon:hover,
+[data-theme="light"] .btn-fab-pill:hover,
+[data-theme="light"] .btn-fab-sort:hover {
+  color: var(--text-bright);
+  background: var(--chip-hover-bg);
+}
+
+[data-theme="light"] .btn-fab-icon.active,
+[data-theme="light"] .btn-fab-sort.active {
+  background: var(--accent-gradient);
+  background-origin: border-box;
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 0 8px rgba(var(--accent-blue-rgb), 0.35);
+}
+
+[data-theme="light"] .btn-fab-pill.active {
+  background: var(--accent-secondary-soft);
+  color: var(--accent-secondary);
+  border-color: var(--accent-secondary-border);
+  box-shadow: 0 0 8px var(--accent-secondary-glow);
+}
+
+[data-theme="light"] .fab-group-icon {
+  color: var(--text-muted);
+}
+
+[data-theme="light"] .fab-divider,
+[data-theme="light"] .fabar-divider {
+  border-color: var(--border-subtle);
+  background: transparent;
+}
+
+
+[data-theme="light"] .path-display-card {
+  background: var(--card-bg);
+  border-color: var(--border-subtle);
+}
+
+[data-theme="light"] .path-code-row code {
+  background: var(--surface-control);
+  border-color: var(--border-subtle);
+  color: var(--accent-blue);
+}
+
+/* ==========================================================================
+   Typography Utility Classes
+   ========================================================================== */
+
+/* [모노 계층 폐기 — v0.8.106]
+   `.font-mono` 유틸리티는 제거했다. 마크업 16곳이 이 클래스를 참조하고
+   있었으나 전부 파일명·경로·해시 표시용이었고, 모노 고정폭이 정보를
+   더해주지 않았다. 해당 요소들은 이제 부모의 `--font-sans` 를 상속한다.
+   (클래스 속성은 마크업에서도 함께 제거했으므로 잔여 참조는 없다.) */
+
+/* Collection max depth limit UI */
+.col-context-item.disabled {
+  opacity: 0.35 !important;
+  cursor: not-allowed !important;
+}
+

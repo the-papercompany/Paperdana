@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "addons": {
+    "ocr": { "source": "official", "repo": "the-papercompany/Paperdana" },
+    "citemap": { "source": "official", "repo": "the-papercompany/Paperdana" },
+    "shelfstats": { "source": "official", "repo": "the-papercompany/Paperdana" },
+    "crossread": { "source": "official", "repo": "the-papercompany/Paperdana" },
+    "metaeditplus": { "source": "official", "repo": "the-papercompany/Paperdana" }
+  }
+}

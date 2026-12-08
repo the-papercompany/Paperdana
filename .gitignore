@@ -1,0 +1,37 @@
+# Virtual Environment & Portable Engine
+.venv/
+venv/
+ENV/
+Paperdana.exe
+uv.exe
+uvw.exe
+uvx.exe
+*.zip
+
+# Runtime logs, PIDs, and ports
+*.log
+*.log.*
+*.port
+*.pid
+temp_extract/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Host configuration & local data
+host_config/
+/data/
+library/
+.paperdana.lock
+*.db
+*.sqlite3
+papers/*.pdf
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

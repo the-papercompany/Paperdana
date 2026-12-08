@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#fdfbf8">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Paperdana">
+  <title>Paperdana</title>
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <script src="/static/js/boot/mobile_head_boot.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <!-- Self-Hosted Web Fonts (100% Offline / Local-first: Outfit, Pretendard, Noto Serif KR, Paperlogy) -->
+  <link rel="stylesheet" href="/static/css/fonts.css?v={{VERSION}}&b={{BUILD}}">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{VERSION}}&b={{BUILD}}">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
+  <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{VERSION}}&b={{BUILD}}">
+  <link rel="stylesheet" href="/static/css/markdown.css?v={{VERSION}}&b={{BUILD}}">
+  <link rel="stylesheet" href="/static/css/mobile.css?v={{VERSION}}&b={{BUILD}}">
+</head>
+<body>
+  <!-- 상단 슬림 헤더 -->
+  <header id="mobileHeader" class="mobile-header">
+    <div class="header-left">
+      <div id="btnLogoHome" class="header-logo-home" role="button" tabindex="0" aria-label="전체 글">
+        <img class="mob-brand-icon brand-symbol-img" src="/static/favicon.svg?v={{VERSION}}&b={{BUILD}}" alt="" width="26" height="26">
+      </div>
+      <button type="button" id="btnHeaderVault" class="header-vault-chip" aria-label="서재 전환">
+        <span id="headerVaultName" class="header-vault-name">서재</span>
+        <i data-lucide="chevron-down" width="13" height="13"></i>
+      </button>
+    </div>
+    <div class="header-right">
+      <button type="button" id="mobileRolePill" class="mobile-role-pill" hidden aria-label="원격 접속 권한"></button>
+      <button type="button" id="btnOpenUpload" class="icon-btn" aria-label="새 PDF 추가">
+        <i data-lucide="file-plus-corner" width="18" height="18"></i>
+      </button>
+      <button type="button" id="btnToggleViewMode" class="icon-btn" aria-label="보기 방식">
+        <i data-lucide="layout-grid" class="view-icon" width="18" height="18"></i>
+      </button>
+      <button type="button" id="btnOpenSort" class="icon-btn" aria-label="정렬">
+        <i data-lucide="arrow-down-narrow-wide" width="18" height="18"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- 당겨서 새로고침 인디케이터 -->
+  <div id="pullRefreshIndicator" class="pull-refresh-indicator" aria-hidden="true">
+    <div class="pull-refresh-pill">
+      <i data-lucide="rotate-cw" width="15" height="15" class="pull-refresh-icon"></i>
+      <span id="pullRefreshLabel" class="pull-refresh-label">당겨서 새로고침</span>
+    </div>
+  </div>
+
+  <!-- 메인 피드 컨테이너 (전체 글 · 미분류 · 컬렉션) -->
+  <main id="mobileFeedContainer" class="feed-container">
+    <div id="mobileReadonlyBanner" class="mobile-readonly-banner hidden" role="status">
+      <i data-lucide="lock" width="14" height="14"></i>
+      <span id="mobileReadonlyBannerText">현재 서재는 다른 컴퓨터에서 사용 중이어서 읽기 전용으로 열려 있습니다.</span>
+    </div>
+
+    <!-- 피드 상단 슬림 스코프 바 (전체 글 탭: 전체 · 최근 읽음 · 숨긴 글 + 우측 편수 / 컬렉션 활성 시 개별 아이콘 칩) -->
+    <div id="shelfScopeBar" class="shelf-scope-bar">
+      <div class="shelf-scope-scroll">
+        <div id="activeCollectionChipWrap" class="active-collection-chip-wrap hidden">
+          <span id="activeCollectionChip" class="active-collection-chip">
+            <span id="activeCollectionChipIcon" class="active-collection-chip-icon"></span>
+            <span id="activeCollectionChipName" class="active-collection-chip-name"></span>
+            <button type="button" id="btnClearActiveCollection" class="active-collection-clear-btn" aria-label="컬렉션 필터 해제">
+              <i data-lucide="x" width="12" height="12"></i>
+            </button>
+          </span>
+        </div>
+        <div id="shelfScopeChips" class="shelf-scope-chips" role="tablist" aria-label="전체 글 보기 범위">
+          <button type="button" class="shelf-scope-chip active" data-shelf-scope="all" role="tab" aria-selected="true">
+            <span>전체</span>
+          </button>
+          <button type="button" class="shelf-scope-chip" data-shelf-scope="recent_read" role="tab" aria-selected="false">
+            <i data-lucide="clock-3" width="13" height="13"></i>
+            <span>최근 읽음</span>
+          </button>
+        </div>
+      </div>
+      <span id="shelfScopeCount" class="shelf-scope-count"></span>
+    </div>
+
+    <div id="feedStatusBanner" class="feed-status-banner">
+      <span id="feedStatusTitle" class="status-title">전체 글</span>
+      <span id="feedStatusCount" class="status-count">로딩 중...</span>
+    </div>
+
+    <div id="paperFeed" class="paper-feed view-grid"></div>
+
+    <div id="feedSentinel" class="feed-sentinel">
+      <div id="feedLoadingSpinner" class="feed-spinner hidden">
+        <i data-lucide="rotate-cw" class="spin-icon"></i>
+      </div>
+    </div>
+
+    <div id="emptyFeedView" class="empty-feed-view hidden">
+      <i data-lucide="library" class="empty-icon"></i>
+      <p id="emptyFeedText" class="empty-text">해당하는 조건의 글이 없습니다</p>
+    </div>
+  </main>
+
+  <!-- 전용 풀페이지 검색 뷰 -->
+  <section id="mobileSearchView" class="mobile-search-view hidden" aria-label="검색">
+    <div class="mobile-search-sticky">
+      <!-- 직전 컬렉션 연동 배너 (원탭 해제) -->
+      <div id="mobileSearchCollectionBanner" class="search-collection-banner hidden">
+        <div class="search-collection-banner-left">
+          <span id="mobileSearchCollectionIcon" class="search-collection-banner-icon"></span>
+          <span id="mobileSearchCollectionText" class="search-collection-banner-text"></span>
+        </div>
+        <button type="button" id="btnClearSearchCollection" class="search-collection-clear-btn" aria-label="전체 서재로 검색 범위 넓히기">
+          <i data-lucide="x" width="14" height="14"></i>
+        </button>
+      </div>
+
+      <div class="search-input-row">
+        <div class="search-input-wrapper">
+          <i data-lucide="search" class="input-search-icon"></i>
+          <input type="search" id="mobileSearchInput" placeholder="검색" autocomplete="off">
+          <button type="button" id="btnClearSearchInput" class="clear-btn hidden" aria-label="검색어 지우기">
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+        <div id="mobileSearchScopeSeg" class="mobile-search-scope-seg" role="group" aria-label="검색 범위">
+          <button type="button" class="scope-seg-btn" data-scope="meta" aria-label="서지만 검색">
+            <i data-lucide="text-off" width="15" height="15"></i>
+          </button>
+          <button type="button" class="scope-seg-btn active" data-scope="all" aria-label="본문도 검색">
+            <i data-lucide="text-search" width="15" height="15"></i>
+          </button>
+        </div>
+        <button type="button" id="btnResetAllFilters" class="reset-filter-btn" aria-label="초기화">
+          <i data-lucide="search-x"></i>
+        </button>
+      </div>
+
+      <!-- 원탭 접두어 칩 바 -->
+      <div id="searchPrefixBar" class="search-prefix-bar" aria-label="검색 접두어">
+        <button type="button" class="search-prefix-chip" data-prefix="저자:">저자:</button>
+        <button type="button" class="search-prefix-chip" data-prefix="연도:">연도:</button>
+        <button type="button" class="search-prefix-chip" data-prefix="학술지:">학술지:</button>
+        <button type="button" class="search-prefix-chip" data-prefix="본문:">본문:</button>
+        <button type="button" class="search-prefix-chip" data-prefix="주석:">주석:</button>
+        <button type="button" class="search-prefix-chip" data-prefix="메모:">메모:</button>
+        <button type="button" class="search-prefix-chip" data-prefix="유형:">유형:</button>
+      </div>
+
+      <!-- 마커 필터 칩 바 (데스크톱 .filter-mode-toggle + .marker-chip 계승) -->
+      <div class="marker-chip-bar" id="markerChipBar">
+        <div id="mobileFilterModeToggle" class="filter-mode-toggle" role="group" aria-label="마커 결합 방식">
+          <button type="button" class="btn-mode active" data-mode="and">AND</button>
+          <button type="button" class="btn-mode" data-mode="or">OR</button>
+        </div>
+        <div class="marker-chip-divider"></div>
+        <button type="button" class="marker-chip" data-marker="star"><span class="chip-icon"><i data-lucide="star" class="chip-marker-icon star"></i></span><span class="chip-text"></span></button>
+        <button type="button" class="marker-chip" data-marker="heart"><span class="chip-icon"><i data-lucide="heart" class="chip-marker-icon heart"></i></span><span class="chip-text"></span></button>
+        <button type="button" class="marker-chip" data-marker="circle"><span class="chip-icon"><i data-lucide="circle" class="chip-marker-icon circle"></i></span><span class="chip-text"></span></button>
+        <button type="button" class="marker-chip" data-marker="cross"><span class="chip-icon"><i data-lucide="x" class="chip-marker-icon cross"></i></span><span class="chip-text"></span></button>
+        <button type="button" class="marker-chip" data-marker="check"><span class="chip-icon"><i data-lucide="check" class="chip-marker-icon check"></i></span><span class="chip-text"></span></button>
+        <div class="marker-chip-divider"></div>
+        <button type="button" class="marker-chip" data-marker="memo"><span class="chip-icon"><i data-lucide="notepad-text" class="chip-marker-icon memo"></i></span><span class="chip-text"></span></button>
+        <button type="button" class="marker-chip" data-marker="attachment"><span class="chip-icon"><i data-lucide="paperclip" class="chip-marker-icon attachment"></i></span><span class="chip-text"></span></button>
+        <button type="button" class="marker-chip" data-marker="missing"><span class="chip-icon"><i data-lucide="triangle-alert" class="chip-marker-icon missing"></i></span><span class="chip-text"></span></button>
+      </div>
+    </div>
+
+    <div class="mobile-search-body">
+      <div id="mobileRecentSearches" class="mobile-recent-searches"></div>
+
+      <div id="mobileSearchStatusRow" class="feed-status-banner hidden">
+        <span id="mobileSearchStatusTitle" class="status-title">검색 결과</span>
+        <span class="search-status-right">
+          <span id="mobileSearchLoading" class="feed-spinner hidden" aria-hidden="true">
+            <i data-lucide="rotate-cw" width="13" height="13" class="spin-icon"></i>
+          </span>
+          <span id="mobileSearchStatusCount" class="status-count"></span>
+        </span>
+      </div>
+
+      <div id="mobileSearchResults" class="mobile-search-results"></div>
+
+      <div id="mobileSearchEmpty" class="empty-feed-view hidden">
+        <i data-lucide="search" class="empty-icon"></i>
+        <p class="empty-text">해당하는 조건의 글이 없습니다</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 모바일 전용 설정 페이지 (데스크톱 .settings-tab-fabar 캡슐 탭바 계승) -->
+  <section id="mobileSettingsView" class="mobile-settings-view hidden" data-version="{{VERSION}}" data-build="{{BUILD}}" aria-label="설정">
+    <div class="mobile-settings-tabs-wrap">
+      <div class="mobile-settings-tabs" id="mobileSettingsTabs" role="tablist" aria-label="설정 카테고리">
+        <button type="button" class="mob-settings-tab active" data-settings-tab="display" role="tab" aria-selected="true">
+          <i data-lucide="monitor" width="14" height="14"></i>
+          <span>화면 보기</span>
+        </button>
+        <button type="button" class="mob-settings-tab" data-settings-tab="vault" role="tab" aria-selected="false">
+          <i data-lucide="scale" width="14" height="14"></i>
+          <span>서재 규칙</span>
+        </button>
+        <button type="button" class="mob-settings-tab" data-settings-tab="guide" role="tab" aria-selected="false">
+          <i data-lucide="circle-question-mark" width="14" height="14"></i>
+          <span>안내</span>
+        </button>
+        <button type="button" class="mob-settings-tab" data-settings-tab="credits" role="tab" aria-selected="false">
+          <i data-lucide="origami" width="14" height="14"></i>
+          <span>만든 이</span>
+        </button>
+      </div>
+    </div>
+    <div id="mobileSettingsContent" class="mobile-settings-content"></div>
+  </section>
+
+  <!-- 2단계: 풀스크린 슬라이드 글 상세 뷰 -->
+  <section id="paperDetailViewMobile" class="mobile-detail-view closed" aria-hidden="true">
+    <header class="mobile-detail-header">
+      <button type="button" id="btnBackFromMobileDetail" class="icon-btn" aria-label="서재로 돌아가기">
+        <i data-lucide="arrow-left" width="19" height="19"></i>
+      </button>
+      <span class="mobile-detail-header-title">글 상세</span>
+      <div class="mobile-detail-header-actions">
+        <button type="button" id="btnMobileDetailReadPdf" class="detail-header-pdf-btn">
+          <i data-lucide="book-open-text" width="14" height="14"></i>
+          <span>바로 읽기</span>
+        </button>
+        <button type="button" id="btnMobileDetailEditMeta" class="icon-btn" aria-label="서지정보 수정">
+          <i data-lucide="square-pen" width="18" height="18"></i>
+        </button>
+        <button type="button" id="btnMobileDetailMore" class="icon-btn" aria-label="더보기">
+          <i data-lucide="ellipsis-vertical" width="18" height="18"></i>
+        </button>
+      </div>
+    </header>
+    <div id="mobileDetailBody" class="mobile-detail-body"></div>
+  </section>
+
+  <!-- 2-1단계: 풀스크린 서지정보 수정 뷰 (#editMetaModal 모바일 계승) -->
+  <section id="mobileEditMetaView" class="mobile-detail-view mobile-edit-meta-view closed" aria-hidden="true">
+    <header class="mobile-detail-header">
+      <button type="button" id="btnBackFromMobileEditMeta" class="icon-btn" aria-label="취소">
+        <i data-lucide="arrow-left" width="19" height="19"></i>
+      </button>
+      <span class="mobile-detail-header-title">서지정보 수정</span>
+      <button type="button" id="btnSaveMobileEditMetaTop" class="detail-header-pdf-btn">저장</button>
+    </header>
+    <div id="mobileEditMetaBody" class="mobile-detail-body"></div>
+  </section>
+
+  <!-- 하단 5개 고정 탭 바 (전체 글 → 미분류 → 컬렉션 → 검색 → 설정) -->
+  <nav id="bottomNav" class="bottom-nav">
+    <button type="button" class="nav-btn active" data-tab="all" id="navBtnAll">
+      <i data-lucide="library"></i>
+      <span>전체 글</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="uncategorized" id="navBtnUncat">
+      <i data-lucide="bookmark-off"></i>
+      <span>미분류</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="collection" id="navBtnCol">
+      <i data-lucide="bookmark"></i>
+      <span>컬렉션</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="search" id="navBtnSearch">
+      <span class="nav-icon-wrap">
+        <i data-lucide="search"></i>
+        <span id="searchActiveDot" class="indicator-dot hidden"></span>
+      </span>
+      <span>검색</span>
+    </button>
+    <button type="button" class="nav-btn" data-tab="settings" id="navBtnSettings">
+      <i data-lucide="settings"></i>
+      <span>설정</span>
+    </button>
+  </nav>
+
+  <!-- 1단계: 바텀시트 모달 -->
+  <div id="bottomSheetModal" class="bottom-sheet-modal closed" aria-hidden="true">
+    <div id="sheetBackdrop" class="sheet-backdrop"></div>
+    <div class="sheet-container" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="sheet-grabber-wrap">
+        <div class="sheet-grabber"></div>
+      </div>
+      <div class="sheet-header" id="sheetHeader">
+        <h3 id="sheetTitle" class="sheet-title">글 요약</h3>
+        <button type="button" id="btnCloseSheet" class="icon-btn close-sheet-btn" aria-label="닫기">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div id="sheetBody" class="sheet-body"></div>
+      <div id="sheetFooter" class="sheet-footer hidden"></div>
+    </div>
+  </div>
+
+  <!-- 전체화면 모바일 PDF 뷰어 모달 -->
+  <div id="pdfViewerModal" class="pdf-viewer-modal closed" aria-hidden="true">
+    <div class="pdf-viewer-bar">
+      <button type="button" id="btnClosePdf" class="icon-btn pdf-bar-btn" aria-label="닫기">
+        <i data-lucide="arrow-left"></i>
+      </button>
+      <div id="pdfViewerTitle" class="pdf-viewer-title"><span class="pdf-viewer-title-text">PDF 열람</span></div>
+      <div class="pdf-bar-right-actions">
+        <button type="button" id="btnTogglePdfToolbar" class="icon-btn pdf-bar-btn" aria-label="도구 바 펼치기" aria-pressed="false">
+          <i data-lucide="square-chevron-down" width="18" height="18"></i>
+        </button>
+      </div>
+    </div>
+    <iframe id="pdfViewerIframe" class="pdf-viewer-iframe" src="about:blank"></iframe>
+
+    <div id="mobileReaderUnsavedModal" class="bottom-sheet-modal closed mobile-reader-unsaved-modal" aria-hidden="true">
+      <div class="sheet-backdrop" id="mobileReaderUnsavedBackdrop"></div>
+      <div class="sheet-container mobile-reader-unsaved-sheet" role="dialog" aria-modal="true" aria-labelledby="mobileReaderUnsavedTitle">
+        <div class="sheet-header">
+          <h3 id="mobileReaderUnsavedTitle" class="sheet-title mobile-auth-title">
+            <i data-lucide="circle-alert" width="18" height="18"></i>
+            저장되지 않은 변경사항
+          </h3>
+          <button type="button" class="icon-btn close-sheet-btn" id="btnCloseMobileReaderUnsaved" aria-label="취소">
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+        <div class="sheet-body mobile-reader-unsaved-body">
+          <p class="mobile-reader-unsaved-desc">PDF 주석 및 형광펜 편집 내용이 아직 저장되지 않았습니다.</p>
+          <div class="mobile-reader-unsaved-actions">
+            <button type="button" class="btn btn-primary" id="btnMobileSaveAndCloseReader">저장하고 닫기</button>
+            <button type="button" class="btn btn-secondary btn-danger-outline" id="btnMobileDiscardReader">저장하지 않고 닫기</button>
+            <button type="button" class="btn btn-secondary" id="btnMobileCancelCloseReader">취소</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="mobileReaderConflictModal" class="bottom-sheet-modal closed mobile-reader-conflict-modal" aria-hidden="true">
+      <div class="sheet-backdrop" id="mobileReaderConflictBackdrop"></div>
+      <div class="sheet-container mobile-reader-unsaved-sheet" role="dialog" aria-modal="true" aria-labelledby="mobileReaderConflictTitle">
+        <div class="sheet-header">
+          <h3 id="mobileReaderConflictTitle" class="sheet-title mobile-auth-title">
+            <i data-lucide="triangle-alert" width="18" height="18"></i>
+            PDF 주석 저장 충돌
+          </h3>
+          <button type="button" class="icon-btn close-sheet-btn" id="btnCloseMobileReaderConflict" aria-label="닫기">
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+        <div class="sheet-body mobile-reader-unsaved-body">
+          <p class="mobile-reader-unsaved-desc">다른 창이나 기기에서 이 파일이 먼저 수정되었습니다.</p>
+          <div class="mobile-reader-unsaved-actions">
+            <button type="button" class="btn btn-primary" id="btnMobileConflictReload">최신본 다시 열기</button>
+            <button type="button" class="btn btn-secondary btn-danger-outline" id="btnMobileConflictOverwrite">내 주석으로 덮어쓰기</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin / Remote Access Authentication Modal -->
+  <div class="bottom-sheet-modal closed" id="adminAuthModal" aria-hidden="true">
+    <div class="sheet-backdrop" id="adminAuthBackdrop"></div>
+    <div class="sheet-container mobile-auth-sheet" role="dialog" aria-modal="true" aria-labelledby="adminAuthModalTitle">
+      <div class="sheet-header">
+        <h3 class="sheet-title mobile-auth-title" id="adminAuthModalTitle">
+          <i data-lucide="lock" width="18" height="18"></i>
+          원격 접속 인증
+        </h3>
+        <button type="button" class="icon-btn close-sheet-btn" id="btnCloseAdminAuthModal" aria-label="닫기">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="sheet-body mobile-auth-body">
+        <p class="mobile-auth-desc" id="adminAuthModalDesc"></p>
+        <div class="mobile-auth-field">
+          <label for="inputAdminAuthPassword" class="mobile-auth-label">접속 키</label>
+          <div class="mobile-auth-input-wrap">
+            <input type="password" id="inputAdminAuthPassword" class="form-input">
+            <button type="button" class="icon-btn mobile-auth-toggle-btn" id="btnToggleAdminAuthPassword" aria-label="접속 키 표시/숨김">
+              <i data-lucide="eye" width="16" height="16"></i>
+            </button>
+          </div>
+        </div>
+        <div id="adminAuthErrorFeedback" class="mobile-auth-error">
+          접속 키가 올바르지 않습니다.
+        </div>
+        <div class="mobile-auth-actions">
+          <button type="button" class="btn btn-secondary" id="btnCancelAdminAuth">취소</button>
+          <button type="button" class="btn btn-primary" id="btnSubmitAdminAuth">인증 및 진행</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 스크립트 로드 -->
+  <script defer src="/static/js/lucide.bundle.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/icons.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/core/paperdana_core.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/modules/notes_toolbar.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/mobile/mobile_state.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/mobile/mobile_feed.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/mobile/mobile_search.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/mobile/mobile_sheets.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/mobile/mobile_settings.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/mobile/mobile_detail.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/mobile/mobile_reader.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/mobile/mobile_app.js?v={{VERSION}}&b={{BUILD}}"></script>
+</body>
+</html>

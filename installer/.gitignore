@@ -1,0 +1,6 @@
+# 빌드 산출물 (GitHub Actions 러너/로컬 빌드에서 생성)
+dist/
+bin/
+.cache/
+__pycache__/
+*.pyc

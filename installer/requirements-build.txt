@@ -1,0 +1,8 @@
+# Paperdana 설치 파일 빌드 전용 의존성 (빌드 머신 Python 환경)
+# 빌더가 import하는 서드파티 모듈만 포함. 런타임 패키지(app/requirements.txt)와 무관하다.
+# 공개 빌드에서 동일한 바이트를 재현하려면 이 pin을 그대로 유지한다.
+# fonttools WOFF2 디코더(브랜드 워드마크·Pretendard UI 폰트 렌더링)에 brotli 이 필수다.
+brotli==1.2.1
+fonttools==4.68.0
+Pillow==11.3.0
+pymupdf==1.28.2
