@@ -249,7 +249,7 @@ def ensure_webview2_sdk() -> Path:
     print(f"[*] Downloading Microsoft.Web.WebView2 ({WEBVIEW2_NUGET_VERSION}) for offline installer cache...")
     urllib.request.urlretrieve(WEBVIEW2_NUGET_URL, nupkg_path)
     try:
-        actual_sha = _sha256_file(nupkg_path)
+        actual_sha = hashlib.sha256(nupkg_path.read_bytes()).hexdigest()
         if actual_sha.lower() != WEBVIEW2_NUGET_SHA256.lower():
             raise RuntimeError(
                 f"WebView2 SDK SHA-256 불일치: 기대={WEBVIEW2_NUGET_SHA256}, 실제={actual_sha} "
