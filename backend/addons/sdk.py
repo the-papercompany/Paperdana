@@ -294,6 +294,22 @@ def cancel_running_jobs_for_library(
     return cancelled
 
 
+def has_running_jobs_for_library(library_id: str) -> bool:
+    """특정 서재에서 현재 실행 중인 애드온 백그라운드 작업이 있는지 반환한다."""
+    lid = str(library_id or "").strip()
+    if not lid:
+        return False
+    with _jobs_lock:
+        for mine in _jobs.values():
+            for job in mine.values():
+                if job.get("status") != "running":
+                    continue
+                job_lib = str((job.get("meta") or {}).get("library_id") or "").strip()
+                if job_lib == lid:
+                    return True
+    return False
+
+
 def list_all_running_jobs() -> List[Dict[str, Any]]:
     """현재 실행 중인 모든 추가 기능 백그라운드 작업 목록을 반환한다."""
     running: List[Dict[str, Any]] = []
@@ -321,29 +337,65 @@ class _Jobs:
     def _public(job: Dict[str, Any]) -> Dict[str, Any]:
         return {k: v for k, v in job.items() if not k.startswith("_")}
 
+    @staticmethod
+    def _current_lib_id() -> str:
+        try:
+            from backend.config import get_or_create_library_id, is_library_setup_completed
+            return get_or_create_library_id() if is_library_setup_completed() else ""
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _matches_lib(job: Dict[str, Any], lib_id: str) -> bool:
+        if not lib_id:
+            return True
+        job_lib = str((job.get("meta") or {}).get("library_id") or "").strip()
+        return (not job_lib) or (job_lib == lib_id)
+
     def get(self, job_id: str) -> Optional[Dict[str, Any]]:
+        cur_lib = self._current_lib_id()
         with _jobs_lock:
             job = self._mine().get(job_id)
+            if job and not self._matches_lib(job, cur_lib):
+                return None
             return self._public(job) if job else None
 
     def running(self, **meta: Any) -> Optional[Dict[str, Any]]:
+        cur_lib = "" if "library_id" in meta else self._current_lib_id()
         with _jobs_lock:
             for job in self._mine().values():
-                if job["status"] == "running" and all(job["meta"].get(k) == v for k, v in meta.items()):
+                if (
+                    job["status"] == "running"
+                    and self._matches_lib(job, cur_lib)
+                    and all(job["meta"].get(k) == v for k, v in meta.items())
+                ):
                     return self._public(job)
         return None
 
     def latest(self, **meta: Any) -> Optional[Dict[str, Any]]:
         """meta 가 모두 같은 가장 최근 작업 (예: latest(paper_id=3))"""
+        cur_lib = "" if "library_id" in meta else self._current_lib_id()
         with _jobs_lock:
-            found = [j for j in self._mine().values() if all(j["meta"].get(k) == v for k, v in meta.items())]
+            found = [
+                j for j in self._mine().values()
+                if self._matches_lib(j, cur_lib) and all(j["meta"].get(k) == v for k, v in meta.items())
+            ]
             return self._public(max(found, key=lambda j: (j["started_at"], j.get("_seq", 0)))) if found else None
 
     def cancel(self, job_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """실행 중인 작업에 중지 요청 플래그(_cancel)를 세운다."""
+        cur_lib = self._current_lib_id()
         with _jobs_lock:
             mine = self._mine()
-            target = mine.get(job_id) if job_id else next((j for j in mine.values() if j["status"] == "running"), None)
+            if job_id:
+                target = mine.get(job_id)
+                if target and not self._matches_lib(target, cur_lib):
+                    return None
+            else:
+                target = next(
+                    (j for j in mine.values() if j["status"] == "running" and self._matches_lib(j, cur_lib)),
+                    None,
+                )
             if not target:
                 return None
             if target["status"] == "running":
@@ -366,23 +418,28 @@ class _Jobs:
                 job["updated_at"] = time.time()
 
     def start(self, fn: Callable[..., Any], *args: Any, meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """fn(progress, *args) 를 배경에서 돌린다. progress(현재, 전체, 말). 이미 도는 작업이 있으면 ValueError."""
-        from backend import config as _config
-        from backend.config import PathSnapshot, get_library_context, get_or_create_library_id, live_snapshot
-        from backend.db.connection import is_library_read_only
+        """fn(progress, *args) 를 배경에서 돌린다. progress(현재, 전체, 말). 같은 서재에 이미 도는 작업이 있으면 ValueError."""
+        from backend.config import get_or_create_library_id
+        from backend.library_runtime import current_runtime, runtime_manager, use_library_runtime
 
-        snap = PathSnapshot.from_context(get_library_context())
+        captured_rt = current_runtime()
+        snap = captured_rt.snapshot
         job_meta = dict(meta or {})
         if not job_meta.get("library_id"):
             try:
-                job_meta["library_id"] = snap.library_id or get_or_create_library_id(snap.root)
+                job_meta["library_id"] = captured_rt.library_id or snap.library_id or get_or_create_library_id(snap.root)
             except Exception as e:
                 self._sdk.logger.debug("[Sdk.jobs] library_id meta resolution skipped: %s", e)
+        target_lib_id = str(job_meta.get("library_id") or "").strip()
 
         global _job_seq
         with _jobs_lock:
             mine = self._mine()
-            if any(j["status"] == "running" for j in mine.values()):
+            if any(
+                j["status"] == "running"
+                and (not target_lib_id or not str((j.get("meta") or {}).get("library_id") or "").strip() or str((j.get("meta") or {}).get("library_id") or "").strip() == target_lib_id)
+                for j in mine.values()
+            ):
                 raise ValueError("이미 도는 작업이 있습니다. 끝난 뒤에 시작해 주세요.")
             _job_seq += 1
             job_id = uuid.uuid4().hex[:12]
@@ -399,30 +456,30 @@ class _Jobs:
         def progress(cur: int, total: int, msg: str = "") -> None:
             if self.is_cancelled(job_id):
                 raise JobCancelledError("사용자가 변환을 중지했습니다.")
-            if is_library_read_only() or live_snapshot().root.resolve() != snap.root.resolve():
+            if captured_rt.read_only or not runtime_manager.is_mounted(captured_rt.root):
                 self.cancel(job_id)
-                raise JobCancelledError("서재가 전환되었거나 읽기 전용 상태로 변경되어 작업을 중지했습니다.")
+                raise JobCancelledError("서재가 언마운트되었거나 읽기 전용 상태로 변경되어 작업을 중지했습니다.")
             self._update(job_id, current=int(cur), total=int(total), message=str(msg or ""))
 
         def run() -> None:
-            token = _config._request_snapshot.set(snap)
-            try:
-                result = fn(progress, *args)
-                if self.is_cancelled(job_id):
-                    self._update(job_id, status="cancelled", error="변환이 중지되었습니다.", message="중지됨")
-                else:
-                    self._update(job_id, status="done", result=result, message="완료")
-            except JobCancelledError as e:
-                log.info("작업 중지됨: %s", e)
-                self._update(job_id, status="cancelled", error=sanitize_error_message(e)[:500] or "변환이 중지되었습니다.", message="중지됨")
-            except Exception as e:  # 실패는 작업 상태로 알린다
-                log.warning("작업 실패: %s", e)
-                self._update(job_id, status="failed", error=sanitize_error_message(e)[:500], message="실패")
-            finally:
-                _config._request_snapshot.reset(token)
+            with use_library_runtime(captured_rt):
+                try:
+                    result = fn(progress, *args)
+                    if self.is_cancelled(job_id):
+                        self._update(job_id, status="cancelled", error="변환이 중지되었습니다.", message="중지됨")
+                    else:
+                        self._update(job_id, status="done", result=result, message="완료")
+                except JobCancelledError as e:
+                    log.info("작업 중지됨: %s", e)
+                    self._update(job_id, status="cancelled", error=sanitize_error_message(e)[:500] or "변환이 중지되었습니다.", message="중지됨")
+                except Exception as e:  # 실패는 작업 상태로 알린다
+                    log.warning("작업 실패: %s", e)
+                    self._update(job_id, status="failed", error=sanitize_error_message(e)[:500], message="실패")
 
+        with _jobs_lock:
+            created_pub = self._public(mine[job_id])
         threading.Thread(target=run, name=f"PaperdanaAddonJob-{self._sdk.id}-{job_id}", daemon=True).start()
-        return self.get(job_id)  # type: ignore[return-value]
+        return created_pub
 
 
 # ── 통로 ─────────────────────────────────────────────────────────────────────

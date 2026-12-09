@@ -69,7 +69,7 @@
   bottom: calc(var(--workspace-bottom-bars-h, 34px) + 0.65rem);
   transform: translateX(-50%);
   pointer-events: auto;
-  transition: left 0.22s var(--ease-sidebar), opacity 0.18s ease;
+  transition: opacity 0.16s ease;
 }
 
 /* 왼쪽 펼침 FAB (2단계 미니레일 시 레일 오른쪽 옆) */
@@ -77,7 +77,7 @@
   left: calc(var(--rail-w) + 0.65rem);
   bottom: calc(var(--workspace-bottom-bars-h, 34px) + 0.65rem);
   pointer-events: auto;
-  transition: left 0.22s var(--ease-sidebar), opacity 0.18s ease;
+  transition: opacity 0.16s ease;
 }
 
 /* ==========================================================================
@@ -104,7 +104,7 @@
   align-items: center;
   z-index: 1210;
   pointer-events: none;
-  transition: right 0.22s var(--ease-sidebar);
+  transition: opacity 0.16s ease;
 }
 
 body:has(.app-sidebar-right.sidebar-expanded) .search-filter-fab,
@@ -661,6 +661,7 @@ body:has(.app-sidebar-right.sidebar-expanded) .search-filter-fab,
   height: 100%;
   padding: 0;
   overflow-y: auto;
+  overscroll-behavior-y: none;
   scrollbar-gutter: stable;
   box-sizing: border-box;
 }
@@ -1221,7 +1222,7 @@ html[data-tabbar-hidden="on"] .tabbar-restore-fab {
   bottom: calc(var(--workspace-bottom-extra-h, 0px) + 10px);
   right: calc(var(--rail-w) + 0.65rem);
   pointer-events: auto;
-  transition: right 0.22s var(--ease-sidebar), opacity 0.18s ease;
+  transition: opacity 0.16s ease;
 }
 
 .tabbar-restore-fab[hidden] {
@@ -2134,7 +2135,8 @@ html[data-tabbar-hidden="on"]:has(#appSidebarRight[data-right-sidebar-stage="3"]
   height: 100%;
   position: relative;
   top: 0;
-  transition: var(--transition-sidebar);
+  /* 사이드바 레이아웃 폭은 즉시 1회 스냅해 중앙 뷰(PDF·한글·서가·애드온)의 매 프레임 리플로우 원천 차단 */
+  transition: border-color 0.16s ease;
   z-index: 20;
 }
 
@@ -2830,6 +2832,25 @@ html[data-mini-rail="narrow"] .brand-mini-icon {
   stroke: #ffffff;
 }
 
+/* 미니 레일 S(narrow: 32px, 내부 가용 폭 28px): 트랙(1px 보더 + 1px 패딩 = 4px) + 24px 버튼 = 28px 정밀 맞춤 */
+html[data-mini-rail="narrow"] .app-sidebar.sidebar-mini .mini-sidebar-nav-group {
+  padding: 1px;
+}
+
+html[data-mini-rail="narrow"] .app-sidebar.sidebar-mini .mini-sidebar-nav-group .btn-sidebar-mini-footer-btn {
+  width: 24px;
+  min-width: 24px;
+  max-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  max-height: 24px;
+}
+
+html[data-mini-rail="narrow"] .app-sidebar.sidebar-mini .mini-sidebar-nav-group .btn-sidebar-mini-footer-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
 .app-sidebar.sidebar-mini #btnMiniSidebarCollapseToHidden {
   width: min(var(--rail-btn), 32px);
   min-width: 28px;
@@ -2870,10 +2891,7 @@ html[data-mini-rail="narrow"] .brand-mini-icon {
   height: 100%;
   position: relative;
   top: 0;
-  transition: width 0.22s var(--ease-sidebar),
-    min-width 0.22s var(--ease-sidebar),
-    max-width 0.22s var(--ease-sidebar),
-    border-color 0.22s ease;
+  transition: border-color 0.16s ease;
   z-index: 20;
   box-sizing: border-box;
 }
@@ -2960,11 +2978,8 @@ body:has(#appSidebarRight.sidebar-hidden) { --sidebar-right-w: 0px; }
   display: flex;
   flex-direction: row;
   z-index: 15;
-  transition: width 0.22s var(--ease-sidebar),
-    min-width 0.22s var(--ease-sidebar),
-    max-width 0.22s var(--ease-sidebar),
-    padding-left 0.22s var(--ease-sidebar),
-    padding-right 0.22s var(--ease-sidebar);
+  /* 도크 폭은 즉시 1회 스냅, 시각적 부드러움은 내부 .sidebar-right-full의 GPU transform/opacity 슬라이드만 사용 */
+  transition: none;
 }
 
 .right-panel-dock.is-expanded {
@@ -2998,7 +3013,7 @@ body:has(#appSidebarRight.sidebar-hidden) { --sidebar-right-w: 0px; }
   overflow: hidden;
   opacity: 1;
   transform: translateX(0);
-  transition: opacity 0.2s var(--ease-sidebar), transform 0.22s var(--ease-sidebar);
+  transition: opacity 0.18s var(--ease-sidebar), transform 0.2s var(--ease-sidebar);
 }
 
 .right-panel-dock .sidebar-right-full > * {
@@ -3069,26 +3084,44 @@ body:has(#appSidebarRight.sidebar-hidden) { --sidebar-right-w: 0px; }
   display: none;
 }
 
+.right-panel-dock .sidebar-right-header {
+  padding: 0;
+}
+
 .right-panel-dock .sidebar-right-header-title {
-  padding-left: 0.15rem;
+  padding: 0;
 }
 
 .right-panel-dock .sidebar-right-footer-utilities {
   display: none;
 }
 
-/* 인스펙터 헤더 우측 정렬 내비게이션 (< 3 / 42 >) */
-#sidebarRightHeaderTitle:has(.inspector-header-nav) {
+/* 인스펙터 헤더 좌·우 2분할 정렬 (푸터 좌·우 끝선과 0px 일치: 좌 [×/←] · 우 현재 문맥/내비게이션) */
+#sidebarRightHeaderTitle:has(.inspector-header-nav),
+#sidebarRightHeaderTitle:has(.addon-header-nav),
+#sidebarRightHeaderTitle:has(.ft-header-title) {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  padding-right: 0.15rem;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding: 0;
+  min-width: 0;
 }
 
 .inspector-header-nav {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.inspector-header-label {
+  margin-left: auto;
+  padding-right: 0.25rem;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .btn-inspector-nav {
@@ -3901,14 +3934,14 @@ body.is-right-sidebar-collapse-armed .right-panel-dock .sidebar-right-full {
   .right-panel-dock.is-expanded {
     position: fixed;
     top: var(--titlebar-h, 0px);
-    bottom: 0;
+    bottom: var(--workspace-bottom-bars-h, 34px);
     right: var(--rail-w);
-    height: calc(100vh - var(--titlebar-h, 0px));
-    height: calc(100dvh - var(--titlebar-h, 0px));
+    height: calc(100vh - var(--titlebar-h, 0px) - var(--workspace-bottom-bars-h, 34px));
+    height: calc(100dvh - var(--titlebar-h, 0px) - var(--workspace-bottom-bars-h, 34px));
     width: min(calc(var(--sidebar-right-full-w, 380px) - var(--rail-w)), calc(92vw - var(--rail-w))) !important;
     min-width: 0 !important;
     max-width: min(calc(var(--sidebar-right-full-w, 380px) - var(--rail-w)), calc(92vw - var(--rail-w))) !important;
-    padding: 8px;
+    padding: 10px 10px 10px 6px;
     z-index: 1250;
   }
 
@@ -5697,12 +5730,12 @@ aside.app-sidebar-right .btn-sidebar-right-action.drag-over-warning .addon-icon-
 @media (max-width: 1024px) {
   :root[data-app-view="reader"] .right-panel-dock.is-expanded {
     position: fixed;
-    top: var(--titlebar-h, 0px);
-    bottom: 0;
+    top: calc(var(--titlebar-h, 0px) + var(--reader-topbar-height, 34px));
+    bottom: var(--workspace-bottom-bars-h, 34px);
     right: var(--rail-w);
-    height: calc(100vh - var(--titlebar-h, 0px));
-    height: calc(100dvh - var(--titlebar-h, 0px));
-    padding: 8px;
+    height: calc(100vh - var(--titlebar-h, 0px) - var(--reader-topbar-height, 34px) - var(--workspace-bottom-bars-h, 34px));
+    height: calc(100dvh - var(--titlebar-h, 0px) - var(--reader-topbar-height, 34px) - var(--workspace-bottom-bars-h, 34px));
+    padding: 8px 10px 10px 6px;
     pointer-events: auto;
     z-index: 1250;
   }
@@ -5785,6 +5818,7 @@ html:fullscreen #appSidebar {
   min-height: 0;
   height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: none;
   scrollbar-gutter: stable;
   box-sizing: border-box;
 }
@@ -6575,6 +6609,20 @@ html:fullscreen #appSidebar {
   box-sizing: border-box !important;
 }
 
+/* 애드온 화면 전용 컨테이너 (카드형 와이드 1120px / 리스트형 상단 도킹바와 동일한 664px 축 정렬) */
+#addonsView > .view-scroll-viewport > .addons-page-container {
+  max-width: 1120px;
+  gap: 1rem;
+}
+
+#addonsView > .view-scroll-viewport > .addons-page-container.is-view-list {
+  max-width: 664px;
+}
+
+#addonsView .settings-tab-panel {
+  max-width: none !important;
+}
+
 .settings-tab-panel {
   display: none;
 }
@@ -6661,6 +6709,7 @@ html:fullscreen #appSidebar {
   max-width: 100%;
   gap: 6px;
   padding: 4px 8px 4px 4px;
+  overflow: hidden;
 }
 
 .addon-page-bar-slot {
@@ -6670,6 +6719,13 @@ html:fullscreen #appSidebar {
   align-items: center;
   gap: 0.35rem;
   padding: 0 0.25rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.addon-page-bar-slot::-webkit-scrollbar {
+  display: none;
 }
 
 .btn-addon-page-util {
@@ -6708,7 +6764,8 @@ html:fullscreen #appSidebar {
   align-items: center;
   gap: 0.45rem;
   min-width: 0;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  max-width: 180px;
   padding: 0 0.2rem;
 }
 
@@ -8268,7 +8325,7 @@ html:not([data-texture]) #rowTextureStrength {
   transform: translateX(50%);
   justify-content: flex-end;
   pointer-events: none;
-  transition: right 0.22s var(--ease-sidebar), opacity 0.18s ease;
+  transition: opacity 0.16s ease;
 }
 
 /* 오른쪽 펼침 FAB (2단계 미니레일 시 레일 왼쪽 옆) */
@@ -8277,7 +8334,7 @@ html:not([data-texture]) #rowTextureStrength {
   bottom: calc(var(--workspace-bottom-bars-h, 34px) + 0.65rem);
   justify-content: flex-end;
   pointer-events: auto;
-  transition: right 0.22s var(--ease-sidebar), opacity 0.18s ease;
+  transition: opacity 0.16s ease;
 }
 
 /* 우측 완전 숨김 시 우측 상단 검색 FAB */
@@ -8287,7 +8344,7 @@ html:not([data-texture]) #rowTextureStrength {
   transform: translateX(50%);
   justify-content: center;
   pointer-events: auto;
-  transition: top 0.22s var(--ease-sidebar), right 0.22s var(--ease-sidebar), opacity 0.18s ease;
+  transition: opacity 0.16s ease;
 }
 
 .right-hidden-search-fab:has(.fab-trigger-btn.open),
@@ -9804,14 +9861,15 @@ mark.search-hit {
   padding: 0.4rem 0.25rem 1.5rem 0.25rem;
 }
 
-/* 사이드바 머리 띠 가운데 칸 (v0.10.1): "검색어 · n편". 논문을 고른 상태면 눌러서 검색 결과로 */
+/* 사이드바 머리 띠 우측 문맥 ("검색어 · n편" / "검색어 · 이 논문 n곳") */
 .ft-header-title {
   display: inline-flex;
   align-items: baseline;
   gap: 0.3rem;
+  margin-left: auto;
   max-width: 100%;
   min-width: 0;
-  padding: 0.2rem 0.4rem;
+  padding: 0.2rem 0.35rem;
   border: none;
   background: transparent;
   border-radius: var(--radius-control-sm);
@@ -10652,6 +10710,7 @@ html[data-can-edit-biblio="0"] #btnFabarEditMeta,
 html[data-can-edit-biblio="0"] #btnFabarRenameFile,
 html[data-can-edit-biblio="0"] #btnFabarManageColls,
 html[data-can-edit-biblio="0"] #btnFabarMarker,
+html[data-can-edit-biblio="0"] #floatingActionBar .fabar-dropdown-wrap,
 html[data-can-edit-biblio="0"] #btnOpenEdit,
 html[data-can-edit-biblio="0"] #btnOpenSmartRename,
 html[data-can-edit-biblio="0"] #btnRescanMetadata,
@@ -10690,6 +10749,7 @@ html[data-can-permanent-delete="0"] #btnAttachmentDelete,
 html[data-can-permanent-delete="0"] .trash-item-actions [data-action="permanent-delete-trash"],
 html[data-can-permanent-delete="0"] [data-addon-perm-delete-action],
 html[data-can-run-write-addons="0"] [data-addon-write-action],
+html[data-can-export-library="0"] .fabar-download-combo-wrap,
 html[data-can-export-library="0"] #btnDetailActionDownload,
 html[data-can-export-library="0"] #btnDetailActionSheet,
 html[data-can-export-library="0"] #btnDetailActionBundle,
@@ -10704,6 +10764,11 @@ html[data-can-export-library="0"] #cardContextMenu [data-action="bulk-download-p
 html[data-can-export-library="0"] .trash-item-actions [data-action="bundle-trash"],
 html[data-can-export-library="0"] [data-addon-export-action] {
   display: none;
+}
+
+/* 권한/조건 숨김으로 고립·중복된 메뉴·도킹 바 구분선 자동 제거 */
+[data-divider-pruned="1"] {
+  display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

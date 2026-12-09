@@ -3,6 +3,7 @@
   "name": "겹쳐 읽기",
   "version": "0.0.6",
   "description": "서재의 여러 글에서 똑같이 실린 구절을 찾습니다.",
+  "categories": ["analysis", "reading"],
   "icon": "icon.svg",
   "author": "페이퍼컴퍼니",
   "license": "AGPL-3.0",

@@ -3,6 +3,7 @@
   "name": "서지정보 수정 플러스",
   "version": "0.1.6",
   "description": "흐트러진 서지정보를 규칙으로 진단하고 정돈합니다.",
+  "categories": ["editing", "organize"],
   "icon": "icon.svg",
   "author": "페이퍼컴퍼니",
   "license": "AGPL-3.0",

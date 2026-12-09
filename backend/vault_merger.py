@@ -26,7 +26,7 @@ from typing import Dict, Any, List, Optional, Set, Tuple
 
 from backend.config import (
     APP_DIR, DATA_DIR, PAPERS_DIR, ATTACHMENTS_DIR, THUMBNAILS_DIR,
-    LIBRARY_ROOT, LIBRARY_WRITE_LOCK, load_config, resolve_library_path, to_relative_posix,
+    LIBRARY_ROOT, load_config, resolve_library_path, to_relative_posix,
     DEFAULT_LIBRARIES_DIR, scan_libraries_in_dir, resolve_and_sync_library_id,
     get_library_name_from_path, get_library_path_by_id
 )
@@ -275,7 +275,8 @@ def merge_vault(
 
     source_name = get_library_name_from_path(source_vault_root)
 
-    with LIBRARY_WRITE_LOCK:
+    from backend.library_runtime import acquire_ordered_library_locks
+    with acquire_ordered_library_locks(source_vault_root, target_vault_root):
         if is_library_read_only():
             raise RuntimeError("현재 대상 서재가 읽기 전용 모드로 잠겨 있어 병합을 진행할 수 없습니다.")
 

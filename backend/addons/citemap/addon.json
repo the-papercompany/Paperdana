@@ -3,6 +3,7 @@
   "name": "인용 지도",
   "version": "0.0.6",
   "description": "서로 인용한 서재 안의 글들을 찾아, 선행-후속 연구의 관계로 보여 줍니다.",
+  "categories": ["citation", "analysis"],
   "icon": "icon.svg",
   "author": "페이퍼컴퍼니",
   "license": "AGPL-3.0",

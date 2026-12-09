@@ -71,7 +71,7 @@
     const el = $('sidebarRightHeaderTitle');
     if (!el || typeof state === 'undefined' || state.currentView !== 'help') return;
     el.removeAttribute('data-tooltip');
-    el.innerHTML = `<span class="ssp-header-title">${esc(tocLabel())}</span>`;
+    el.innerHTML = `<div class="addon-header-nav"><button type="button" class="addon-header-icon-btn is-close" data-inspector-collapse="1" data-tooltip="인스펙터 접기" data-tooltip-pos="bottom" aria-label="인스펙터 접기">${icon('x', 15)}</button></div><span class="ssp-header-title">${esc(tocLabel())}</span>`;
   }
 
   function sections() {
@@ -282,6 +282,18 @@
     return valid;
   }
 
+  function getClientErrorLogExcerpt() {
+    if (global.PaperdanaErrorLog && typeof global.PaperdanaErrorLog.format === 'function') {
+      return global.PaperdanaErrorLog.format(25);
+    }
+    return '';
+  }
+
+  function hasAnyErrorLogSupport(diag) {
+    const d = diag || {};
+    return Boolean(d.can_include_log || getClientErrorLogExcerpt());
+  }
+
   function formatDiagnosticsSummary(diag, includeLog) {
     const d = diag || {};
     const ver = d.version || (typeof state !== 'undefined' && state.appVersion) || '?';
@@ -295,10 +307,24 @@
       `설치 방식: ${chLabel}`,
       `실행 환경: ${osText} / ${shellText}`,
     ];
-    if (includeLog && d.can_include_log) {
-      lines.push('');
-      lines.push('[최근 오류 로그 발췌]');
-      lines.push(d.log_excerpt ? d.log_excerpt : '(기록된 오류 로그 없음)');
+    if (includeLog && hasAnyErrorLogSupport(d)) {
+      const serverLog = (d.can_include_log && d.log_excerpt) ? String(d.log_excerpt).trim() : '';
+      const clientLog = getClientErrorLogExcerpt();
+      if (serverLog) {
+        lines.push('');
+        lines.push('[서버 최근 오류 로그]');
+        lines.push(serverLog);
+      }
+      if (clientLog) {
+        lines.push('');
+        lines.push('[화면 최근 오류 · 경고]');
+        lines.push(clientLog);
+      }
+      if (!serverLog && !clientLog) {
+        lines.push('');
+        lines.push('[최근 오류 로그 발췌]');
+        lines.push('(기록된 오류 로그 없음)');
+      }
     }
     return lines.join('\n');
   }
@@ -308,12 +334,13 @@
     const logRow = $('feedbackIncludeLogRow');
     const logChk = $('feedbackIncludeLogCheckbox');
     const d = feedbackDiagCache || {};
+    const canShowLog = hasAnyErrorLogSupport(d);
     if (logRow) {
-      logRow.hidden = !d.can_include_log;
-      if (!d.can_include_log && logChk) logChk.checked = false;
+      logRow.hidden = !canShowLog;
+      if (!canShowLog && logChk) logChk.checked = false;
     }
     if (previewEl) {
-      const includeLog = Boolean(logChk && logChk.checked && d.can_include_log);
+      const includeLog = Boolean(logChk && logChk.checked && canShowLog);
       previewEl.textContent = formatDiagnosticsSummary(d, includeLog);
     }
   }
@@ -511,13 +538,30 @@
     const copyBtn = $('btnCopyFeedbackDiagnostics');
     if (copyBtn) {
       copyBtn.addEventListener('click', async () => {
-        const includeLog = Boolean(logChk && logChk.checked && feedbackDiagCache && feedbackDiagCache.can_include_log);
+        const includeLog = Boolean(logChk && logChk.checked && hasAnyErrorLogSupport(feedbackDiagCache));
         const text = formatDiagnosticsSummary(feedbackDiagCache, includeLog);
+        let copied = false;
         try {
-          await navigator.clipboard.writeText(text);
-          if (typeof global.showToast === 'function') global.showToast('진단 정보를 복사했습니다.', 'success');
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(text);
+            copied = true;
+          }
         } catch (_) {
-          if (typeof global.showToast === 'function') global.showToast('클립보드 복사에 실패했습니다.', 'error');
+          copied = false;
+        }
+        if (!copied) {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
+          document.body.removeChild(ta);
+        }
+        if (typeof global.showToast === 'function') {
+          global.showToast(copied ? '진단 정보를 복사했습니다.' : '클립보드 복사에 실패했습니다.', copied ? 'success' : 'error');
         }
       });
     }
@@ -556,7 +600,8 @@
         setFeedbackStatus('');
 
         try {
-          const includeLog = Boolean(logChk && logChk.checked && feedbackDiagCache && feedbackDiagCache.can_include_log);
+          const includeLog = Boolean(logChk && logChk.checked && hasAnyErrorLogSupport(feedbackDiagCache));
+          const clientLogExcerpt = includeLog ? getClientErrorLogExcerpt() : '';
           const res = await fetch('/api/system/feedback', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -566,6 +611,7 @@
               contact_email: contactEmail,
               include_log: includeLog,
               is_webview: Boolean(window.__PAPERDANA_DESKTOP_SHELL__),
+              client_log_excerpt: clientLogExcerpt,
             }),
           });
           const data = await res.json().catch(() => ({}));
@@ -706,7 +752,8 @@
     }
   }
 
-  function openHelpFeedbackSection() {
+  function openHelpFeedbackSection(opts) {
+    const o = (opts && typeof opts === 'object') ? opts : {};
     openHelpView('credits');
     if (activePanel()?.id !== 'panelHelpCredits') {
       switchHelpTab('panelHelpCredits', true);
@@ -715,6 +762,16 @@
     const header = $('helpFeedbackHeader');
     if (sec) sec.classList.add('is-expanded');
     if (header) header.setAttribute('aria-expanded', 'true');
+    if (o.category) {
+      const seg = $('feedbackCategorySegment');
+      const targetBtn = seg ? seg.querySelector(`.btn-segment[data-category="${o.category}"]`) : null;
+      if (targetBtn) targetBtn.click();
+    }
+    if (o.includeLog) {
+      const logChk = $('feedbackIncludeLogCheckbox');
+      if (logChk) logChk.checked = true;
+    }
+    loadFeedbackDiagnostics();
     requestAnimationFrame(() => {
       const vp = scrollViewport();
       if (sec && vp) {

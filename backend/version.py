@@ -3,8 +3,8 @@ Paperdana single source of truth for versioning.
 Follows Semantic Versioning: MAJOR.MINOR.PATCH
 """
 
-__version__ = "0.17.2"
-__build__ = "261208.1928"
+__version__ = "0.17.3"
+__build__ = "261210.0415"
 
 __status__ = "alpha"  # "alpha" | "beta" | "rc" | "stable"
 
@@ -23,7 +23,8 @@ __repo_url__ = "https://github.com/the-papercompany/Paperdana"
 # 개발(dev) 작업 중에는 빈 튜플 () 로 두고, 퍼블릭 릴리즈 직전에만 작성한다.
 # 앱 내 업데이트 확인 화면과 GitHub Releases 본문이 이 항목을 단일 진실원으로 공유한다.
 __release_notes__ = (
-    "원격 접근 및 권한 설정 화면 통합",
-    "추가 기능 연동 및 화면 사용성 개선",
-    "공식 저장소 이전 및 전반적 안정화",
+    "다중 서재 동시 열람 및 서재별 원격 공유 지원",
+    "애드온 화면 개편 및 서지 검색 강조 추가",
+    "메모 편집기·PDF 리더·우클릭 메뉴 사용성 개선",
+    "전반적 버그 수정 및 안정화",
 )

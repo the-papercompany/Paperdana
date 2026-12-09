@@ -22,9 +22,10 @@ import threading
 import urllib.error
 import urllib.request
 import uuid
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 from backend.server_config import (
     IO_ERROR_FLAG_KEY,
@@ -253,21 +254,102 @@ def mask_diagnostic_log(raw_text: str, max_lines: int = 40, max_chars: int = 300
     return masked
 
 
-def read_masked_error_log_excerpt(runtime_dir: Path, max_lines: int = 40, max_chars: int = 3000) -> str:
-    """Read tail of paperdana_error.log in runtime_dir with PII masking."""
+_RUNTIME_LOG_LOCK = threading.Lock()
+_RUNTIME_LOG_BUFFER: "deque[str]" = deque(maxlen=80)
+_RUNTIME_LOG_HANDLER: "logging.Handler | None" = None
+
+
+class _RuntimeErrorLogHandler(logging.Handler):
+    """Capture recent WARNING/ERROR server logs into a bounded in-memory ring buffer."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            ts = datetime.fromtimestamp(record.created).strftime("%H:%M:%S")
+            msg = record.getMessage().replace("\r\n", " ").replace("\n", " ").strip()
+            if len(msg) > 400:
+                msg = msg[:397] + "..."
+            exc_tail = ""
+            if record.exc_info and record.exc_info[0] is not None:
+                exc_cls = getattr(record.exc_info[0], "__name__", "Error")
+                exc_val = str(record.exc_info[1] or "").strip().splitlines()
+                exc_msg = exc_val[0][:200] if exc_val else ""
+                if exc_cls not in msg and exc_msg not in msg:
+                    exc_tail = f" ({exc_cls}: {exc_msg})" if exc_msg else f" ({exc_cls})"
+            line = f"[{ts} {record.levelname} {record.name}] {msg}{exc_tail}"
+            with _RUNTIME_LOG_LOCK:
+                _RUNTIME_LOG_BUFFER.append(line)
+        except Exception:
+            pass
+
+
+def install_runtime_error_log_capture() -> None:
+    """Attach the bounded WARNING+ ring-buffer handler to the root logger (idempotent)."""
+    global _RUNTIME_LOG_HANDLER
+    root_logger = logging.getLogger()
+    with _RUNTIME_LOG_LOCK:
+        if _RUNTIME_LOG_HANDLER is None:
+            _RUNTIME_LOG_HANDLER = _RuntimeErrorLogHandler()
+        if _RUNTIME_LOG_HANDLER not in root_logger.handlers:
+            root_logger.addHandler(_RUNTIME_LOG_HANDLER)
+
+
+def get_runtime_error_log_lines() -> List[str]:
+    """Return a snapshot of captured in-memory WARNING/ERROR log lines."""
+    with _RUNTIME_LOG_LOCK:
+        return list(_RUNTIME_LOG_BUFFER)
+
+
+def clear_runtime_error_log_buffer() -> None:
+    """Clear the in-memory runtime error log buffer (primarily for tests)."""
+    with _RUNTIME_LOG_LOCK:
+        _RUNTIME_LOG_BUFFER.clear()
+
+
+def read_masked_error_log_excerpt(
+    runtime_dir: Path,
+    max_lines: int = 40,
+    max_chars: int = 3000,
+    include_runtime: bool = False,
+) -> str:
+    """Read tail of paperdana_error.log (and optionally in-memory WARNING+ logs) with PII masking."""
+    file_raw = ""
     log_path = runtime_dir / "paperdana_error.log"
-    if not log_path.is_file():
-        return ""
-    try:
-        size = log_path.stat().st_size
-        read_bytes = min(size, 32768)
-        with log_path.open("rb") as f:
-            if size > read_bytes:
-                f.seek(size - read_bytes)
-            raw = f.read(read_bytes).decode("utf-8", errors="replace")
-        return mask_diagnostic_log(raw, max_lines=max_lines, max_chars=max_chars)
-    except OSError:
-        return ""
+    if log_path.is_file():
+        try:
+            size = log_path.stat().st_size
+            read_bytes = min(size, 32768)
+            with log_path.open("rb") as f:
+                if size > read_bytes:
+                    f.seek(size - read_bytes)
+                raw = f.read(read_bytes).decode("utf-8", errors="replace")
+            if raw.strip():
+                file_raw = raw
+        except OSError:
+            pass
+
+    rt_raw = ""
+    if include_runtime:
+        rt_lines = get_runtime_error_log_lines()
+        if rt_lines:
+            rt_raw = "\n".join(rt_lines)
+
+    if file_raw and rt_raw:
+        # 파일 크래시 로그와 런타임 경고 로그가 공존할 때 한쪽이 다른 쪽을 밀어내지 않도록 예산을 분배한다.
+        half_lines = max(1, max_lines // 2)
+        half_chars = max(200, (max_chars - 4) // 2)
+        part_file = mask_diagnostic_log(file_raw, max_lines=half_lines, max_chars=half_chars)
+        part_rt = mask_diagnostic_log(rt_raw, max_lines=max_lines - half_lines, max_chars=max_chars - len(part_file) - 2)
+        combined = f"{part_file}\n{part_rt}".strip()
+        return combined[:max_chars]
+
+    if file_raw:
+        return mask_diagnostic_log(file_raw, max_lines=max_lines, max_chars=max_chars)
+    if rt_raw:
+        return mask_diagnostic_log(rt_raw, max_lines=max_lines, max_chars=max_chars)
+    return ""
 
 
 def submit_feedback_report(payload: Dict[str, Any], timeout: float = 8.0) -> Tuple[int, Dict[str, Any]]:

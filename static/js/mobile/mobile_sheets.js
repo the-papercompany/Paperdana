@@ -502,10 +502,29 @@
     hydrateInspectorSheetAsync(paper, seq);
   }
 
-  async function switchVault(path) {
+  async function switchVault(path, explicitLibId = '') {
     try {
       const targetStr = String(path || '').trim();
       const isLibId = targetStr.startsWith('lib_');
+      const resolvedId = String(explicitLibId || (isLibId ? targetStr : '')).trim();
+      const isLocalHost = state.isLocalHost !== false;
+      const inAccessible = (state.libraries || []).some(l => l && l.id && l.id === resolvedId);
+
+      // 원격 접속(열람자/편집자/관리자 포함)에서는 서버 기본 서재를 바꾸지 않고 이 창/기기의 서재만 전환
+      if (resolvedId && !isLocalHost && inAccessible) {
+        state.activeLibraryId = resolvedId;
+        state.activeLibraryPath = '';
+        if (Core && typeof Core.setStoredActiveLibraryId === 'function') {
+          Core.setStoredActiveLibraryId(resolvedId, '');
+        } else {
+          try { sessionStorage.setItem('paperdana_tab_lib_id', resolvedId); } catch (_) {}
+          try { localStorage.setItem('paperdana_active_lib_id', resolvedId); } catch (_) {}
+        }
+        closeBottomSheet();
+        global.location.reload();
+        return;
+      }
+
       const switchOpts = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -534,11 +553,16 @@
         return;
       }
       const data = await res.json().catch(() => ({}));
-      if (data && data.current) {
-        state.activeLibraryId = data.current.id || '';
-        state.activeLibraryPath = data.current.path || path;
-        try { localStorage.setItem('paperdana_active_lib_id', state.activeLibraryId); } catch (_) {}
-        try { localStorage.setItem('paperdana_active_lib_path', state.activeLibraryPath); } catch (_) {}
+      const switchedLib = (data && (data.library || data.current)) || null;
+      if (switchedLib) {
+        state.activeLibraryId = switchedLib.id || '';
+        state.activeLibraryPath = switchedLib.path || path;
+        if (Core && typeof Core.setStoredActiveLibraryId === 'function') {
+          Core.setStoredActiveLibraryId(state.activeLibraryId, state.activeLibraryPath);
+        } else {
+          try { localStorage.setItem('paperdana_active_lib_id', state.activeLibraryId); } catch (_) {}
+          try { localStorage.setItem('paperdana_active_lib_path', state.activeLibraryPath); } catch (_) {}
+        }
       }
       closeBottomSheet();
       global.location.reload();
@@ -578,7 +602,9 @@
   }
 
   function openVaultSheet() {
-    if (typeof Core.hasCapability === 'function' && !Core.hasCapability('system_admin')) {
+    const canAdmin = !(typeof Core.hasCapability === 'function' && !Core.hasCapability('system_admin'));
+    const canMultiSwitch = Boolean(state.multiLibraryEnabled) || (Array.isArray(state.libraries) && state.libraries.length >= 2);
+    if (!canAdmin && !canMultiSwitch) {
       return;
     }
     const currPath = state.currentLibrary ? state.currentLibrary.path : '';
@@ -608,7 +634,7 @@
     el.sheetBody.querySelectorAll('[data-action="switch-vault"]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const pathOrId = btn.dataset.path || btn.dataset.id || '';
-        await switchVault(pathOrId);
+        await switchVault(pathOrId, btn.dataset.id || '');
       });
     });
   }

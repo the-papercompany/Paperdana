@@ -115,8 +115,8 @@ html[data-theme="dark"] {
   --z-modal-backdrop: 2400;
   --z-modal: 2500;
   --z-popover: 3000;
-  --z-tooltip: 4000;
   --z-toast: 5000;
+  --z-tooltip: 5500;
 
   /* Navigation & Action Semantics */
   --nav-active-bg: var(--accent-secondary-soft);

@@ -782,8 +782,13 @@ input, textarea, select, button {
   opacity: 0.9;
 }
 
-.sys-chip.chip-bodyhit {
+.sys-chip.chip-bodyhit,
+.sys-chip.chip-metahit {
   color: var(--highlight-amber);
+}
+
+.sys-chip.chip-metahit {
+  cursor: pointer;
 }
 
 .marker-tag-icon {
@@ -1912,11 +1917,14 @@ input, textarea, select, button {
   overflow-wrap: anywhere;
 }
 
-.sheet-hit-snippet mark.search-hit {
+.sheet-hit-snippet mark.search-hit,
+.search-result-card mark.search-hit,
+.detail-body-scroll mark.search-hit {
   background: var(--search-hit-bg);
-  color: var(--text-bright);
+  color: var(--search-hit-fg, var(--text-bright));
   border-radius: var(--radius-paper-xs);
-  padding: 0 2px;
+  padding: 0 0.14em;
+  font-weight: inherit;
 }
 
 .sheet-hits-more-btn {
@@ -2965,6 +2973,7 @@ html[data-can-edit-notes="0"] .md-toolbar-host-mobile {
   display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
+  max-width: 100%;
   gap: 2px;
   padding: 2px;
   background: var(--surface-control);
@@ -2972,6 +2981,14 @@ html[data-can-edit-notes="0"] .md-toolbar-host-mobile {
   border-radius: var(--radius-control-sm);
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.md-toolbar-host-mobile .md-toolbar-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+  flex-shrink: 0;
 }
 
 .md-toolbar-host-mobile .md-mini-toolbar::-webkit-scrollbar {
@@ -4170,12 +4187,12 @@ html[data-can-soft-delete="0"] #btnActionMoveToTrash,
 html[data-can-export-library="0"] #btnDetailDownloadPdf,
 html[data-can-export-library="0"] #btnActionDownloadPdf,
 html[data-can-export-library="0"] .detail-att-dl-btn[data-att-download],
-html[data-can-system-admin="0"] #btnHeaderVault svg,
-html[data-can-system-admin="0"] #btnHeaderVault [data-lucide="chevron-down"] {
+html[data-can-system-admin="0"]:not([data-multi-library="1"]) #btnHeaderVault svg,
+html[data-can-system-admin="0"]:not([data-multi-library="1"]) #btnHeaderVault [data-lucide="chevron-down"] {
   display: none;
 }
 
-html[data-can-system-admin="0"] #btnHeaderVault {
+html[data-can-system-admin="0"]:not([data-multi-library="1"]) #btnHeaderVault {
   pointer-events: none;
   cursor: default;
 }

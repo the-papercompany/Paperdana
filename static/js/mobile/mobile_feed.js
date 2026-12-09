@@ -6,6 +6,7 @@
 
   const M = global.MobileApp;
   const {
+    Core,
     state,
     el,
     escapeHtml,
@@ -194,16 +195,32 @@
       if (!res.ok) return;
       const data = await res.json();
       state.currentLibrary = data.current;
+      state.isLocalHost = data.is_local !== false;
+      state.multiLibraryEnabled = Boolean(data.multi_library_enabled);
+      state.noSharedLibrary = Boolean(data.no_shared_library);
+      try {
+        document.documentElement.setAttribute('data-multi-library', state.multiLibraryEnabled ? '1' : '0');
+      } catch (_) {}
       if (data.current) {
         state.activeLibraryId = data.current.id || '';
         state.activeLibraryPath = data.current.path || '';
-        try { localStorage.setItem('paperdana_active_lib_id', data.current.id || ''); } catch (_) {}
-        try { localStorage.setItem('paperdana_active_lib_path', data.current.path || ''); } catch (_) {}
+        if (Core && typeof Core.setStoredActiveLibraryId === 'function') {
+          Core.setStoredActiveLibraryId(data.current.id || '', data.current.path || '');
+        } else {
+          try { localStorage.setItem('paperdana_active_lib_id', data.current.id || ''); } catch (_) {}
+          try { localStorage.setItem('paperdana_active_lib_path', data.current.path || ''); } catch (_) {}
+        }
+      } else if (data.no_shared_library && typeof M.showMobileToast === 'function') {
+        M.showMobileToast('현재 원격으로 공유된 서재가 없습니다.', 'info');
       }
-      state.libraries = [
-        ...(data.recent_libraries || []),
-        ...(data.discovered_libraries || [])
-      ].filter((v, i, a) => a.findIndex(t => (t.id && v.id) ? t.id === v.id : t.path === v.path) === i);
+      if (Array.isArray(data.accessible_libraries) && data.accessible_libraries.length > 0) {
+        state.libraries = data.accessible_libraries;
+      } else {
+        state.libraries = [
+          ...(data.recent_libraries || []),
+          ...(data.discovered_libraries || [])
+        ].filter((v, i, a) => a.findIndex(t => (t.id && v.id) ? t.id === v.id : t.path === v.path) === i);
+      }
       updateHeaderVaultUI();
       if (state.currentTab === 'settings' && typeof M.renderMobileSettingsContent === 'function') {
         M.renderMobileSettingsContent();
@@ -494,6 +511,20 @@
     return `<span class="sys-chip chip-bodyhit" aria-label="${escapeHtml(titleParts.join(' · '))}">${iconHtml('text-search', 'width="13" height="13"')}</span>`;
   }
 
+  function buildMetaHitChipHtml(p) {
+    if (state.currentTab !== 'search') return '';
+    const q = String(state.searchQuery || '').trim();
+    if (!q || !Core || typeof Core.parseMetaHighlightSpec !== 'function' || typeof Core.getHiddenMetaHitInfo !== 'function') {
+      return '';
+    }
+    const spec = Core.parseMetaHighlightSpec(q);
+    if (!spec || !spec.active) return '';
+    const info = Core.getHiddenMetaHitInfo(p, spec, ['title', 'authors', 'year', 'journal']);
+    if (!info) return '';
+    const tip = escapeHtml(info.tooltip);
+    return `<span class="sys-chip chip-metahit" role="button" tabindex="0" aria-label="${tip}" data-tooltip="${tip}">${iconHtml('search-check', 'width="13" height="13"')}</span>`;
+  }
+
   function buildCustomMarkersHtml(p) {
     let html = '';
     if (p.is_starred) html += iconHtml('star', 'class="marker-tag-icon star"');
@@ -524,6 +555,7 @@
     if (hasLinkedFiles) {
       html += `<span class="sys-chip chip-files" aria-label="연결 문서">${iconHtml('paperclip', 'class="marker-tag-icon attachment"')}</span>`;
     }
+    html += buildMetaHitChipHtml(p);
     html += buildBodyHitChipHtml(p);
     return html;
   }
@@ -533,7 +565,8 @@
     const author = formatAuthorDisplay(p.authors);
     const year = formatYearDisplay(p.year);
     const journalText = escapeHtml(formatCardVenue(p));
-    const thumbUrl = `/api/papers/${p.id}/thumbnail?t=${encodeURIComponent(p.updated_at || p.file_hash || '')}`;
+    const rawThumbUrl = `/api/papers/${p.id}/thumbnail?t=${encodeURIComponent(p.updated_at || p.file_hash || '')}`;
+    const thumbUrl = (Core && typeof Core.withLibParam === 'function') ? Core.withLibParam(rawThumbUrl) : rawThumbUrl;
     const customMarkersHtml = buildCustomMarkersHtml(p);
     const sysIndicatorsHtml = buildSystemIndicatorsHtml(p);
     const statusBadgesHtml = buildStatusBadgesHtml(p);

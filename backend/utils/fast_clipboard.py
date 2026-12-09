@@ -125,3 +125,106 @@ def _fallback_tkinter_copy(text: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def read_from_clipboard(max_chars: int = 2_000_000) -> Optional[str]:
+    """운영체제 시스템 클립보드의 텍스트를 초고속으로 읽습니다.
+
+    - 텍스트가 없으면 빈 문자열("") 반환
+    - 클립보드 접근 불가/실패 시 None 반환
+    """
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            import time
+
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            CF_UNICODETEXT = 13
+
+            user32.OpenClipboard.argtypes = [wintypes.HWND]
+            user32.OpenClipboard.restype = wintypes.BOOL
+            user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+            user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+            user32.GetClipboardData.argtypes = [wintypes.UINT]
+            user32.GetClipboardData.restype = wintypes.HANDLE
+            user32.CloseClipboard.argtypes = []
+            user32.CloseClipboard.restype = wintypes.BOOL
+
+            kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalUnlock.restype = wintypes.BOOL
+
+            opened = False
+            for _ in range(5):
+                if user32.OpenClipboard(None):
+                    opened = True
+                    break
+                time.sleep(0.01)
+
+            if not opened:
+                return None
+
+            try:
+                if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+                    return ""
+                h_mem = user32.GetClipboardData(CF_UNICODETEXT)
+                if not h_mem:
+                    return ""
+                ptr = kernel32.GlobalLock(h_mem)
+                if not ptr:
+                    return ""
+                try:
+                    raw_text = ctypes.wstring_at(ptr)
+                finally:
+                    kernel32.GlobalUnlock(h_mem)
+                if max_chars > 0 and len(raw_text) > max_chars:
+                    return raw_text[:max_chars]
+                return raw_text
+            finally:
+                user32.CloseClipboard()
+        except Exception:
+            pass
+
+    if sys.platform == "darwin":
+        try:
+            import subprocess
+            proc = subprocess.run(
+                ["pbpaste"],
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=2.0,
+            )
+            if proc.returncode == 0:
+                raw_text = proc.stdout or ""
+                if max_chars > 0 and len(raw_text) > max_chars:
+                    return raw_text[:max_chars]
+                return raw_text
+        except Exception as exc:
+            import logging
+            logging.getLogger("paperdana.clipboard").debug("pbpaste clipboard read skipped: %s", exc)
+
+    return _fallback_tkinter_read(max_chars=max_chars)
+
+
+def _fallback_tkinter_read(max_chars: int = 2_000_000) -> Optional[str]:
+    """Tkinter를 통한 플랫폼 독립적 클립보드 읽기 폴백."""
+    try:
+        import tkinter as tk
+
+        r = tk.Tk()
+        r.withdraw()
+        try:
+            raw_text = r.clipboard_get()
+        except tk.TclError:
+            raw_text = ""
+        finally:
+            r.destroy()
+        if max_chars > 0 and len(raw_text) > max_chars:
+            return raw_text[:max_chars]
+        return raw_text
+    except Exception:
+        return None

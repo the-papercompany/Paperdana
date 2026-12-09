@@ -324,11 +324,12 @@ try:
     _THUMB_PATH_CACHE_LOCK = _threading.Lock()
 except Exception:
     pass
-_THUMB_PATH_CACHE_EPOCH: Tuple[str, int, int, int, int] = ("", 0, 0, 0, 0)
-_THUMB_PATH_CACHE: Dict[int, Tuple[bool, Optional[str]]] = {}
+# Per-library (db_path -> (epoch, {paper_id: (exists, thumb_path)})) cache for concurrent multi-library
+_THUMB_PATH_CACHES: Dict[str, Tuple[Tuple[Any, ...], Dict[int, Tuple[bool, Optional[str]]]]] = {}
+_MAX_CACHED_LIBRARIES = 16
 
 
-def _current_db_stat_epoch() -> Tuple[str, int, int, int, int]:
+def _current_db_stat_epoch() -> Tuple[Any, ...]:
     from backend.config import DB_PATH
     from backend.db.connection import get_db_cache_epoch
     return get_db_cache_epoch(DB_PATH)
@@ -336,16 +337,17 @@ def _current_db_stat_epoch() -> Tuple[str, int, int, int, int]:
 
 def peek_paper_thumbnail_path(paper_id: int) -> Optional[Tuple[bool, Optional[str]]]:
     """Non-blocking RAM cache lookup for get_thumbnail async fast-path. Returns None on miss."""
-    global _THUMB_PATH_CACHE_EPOCH
     epoch = _current_db_stat_epoch()
+    db_key = str(epoch[0])
     pid = int(paper_id)
     if _THUMB_PATH_CACHE_LOCK is not None:
         with _THUMB_PATH_CACHE_LOCK:
-            if _THUMB_PATH_CACHE_EPOCH != epoch:
-                _THUMB_PATH_CACHE.clear()
-                _THUMB_PATH_CACHE_EPOCH = epoch
-            elif pid in _THUMB_PATH_CACHE:
-                return _THUMB_PATH_CACHE[pid]
+            entry = _THUMB_PATH_CACHES.get(db_key)
+            if entry is not None and entry[0] == epoch:
+                if pid in entry[1]:
+                    return entry[1][pid]
+            elif entry is not None:
+                _THUMB_PATH_CACHES[db_key] = (epoch, {})
     return None
 
 
@@ -355,17 +357,20 @@ def get_paper_thumbnail_path(paper_id: int) -> Tuple[bool, Optional[str]]:
     get_paper_by_id() 의 SELECT * + 컬렉션 JOIN + 첨부파일 조회 + JSON 파싱을 생략하고
     DB 파일 (mtime_ns, size) 기반 캐시 + PK 단일 컬럼 조회만 수행한다.
     """
-    global _THUMB_PATH_CACHE_EPOCH
     epoch = _current_db_stat_epoch()
+    db_key = str(epoch[0])
     pid = int(paper_id)
 
     if _THUMB_PATH_CACHE_LOCK is not None:
         with _THUMB_PATH_CACHE_LOCK:
-            if _THUMB_PATH_CACHE_EPOCH != epoch:
-                _THUMB_PATH_CACHE.clear()
-                _THUMB_PATH_CACHE_EPOCH = epoch
-            elif pid in _THUMB_PATH_CACHE:
-                return _THUMB_PATH_CACHE[pid]
+            entry = _THUMB_PATH_CACHES.get(db_key)
+            if entry is not None and entry[0] == epoch:
+                if pid in entry[1]:
+                    return entry[1][pid]
+            else:
+                if len(_THUMB_PATH_CACHES) >= _MAX_CACHED_LIBRARIES and db_key not in _THUMB_PATH_CACHES:
+                    _THUMB_PATH_CACHES.pop(next(iter(_THUMB_PATH_CACHES)), None)
+                _THUMB_PATH_CACHES[db_key] = (epoch, {})
 
     with closing(get_connection()) as conn:
         cursor = conn.cursor()
@@ -375,16 +380,16 @@ def get_paper_thumbnail_path(paper_id: int) -> Tuple[bool, Optional[str]]:
 
     if _THUMB_PATH_CACHE_LOCK is not None and epoch[2] > 0:
         with _THUMB_PATH_CACHE_LOCK:
-            if _THUMB_PATH_CACHE_EPOCH == epoch:
-                if len(_THUMB_PATH_CACHE) > 4096:
-                    _THUMB_PATH_CACHE.clear()
-                _THUMB_PATH_CACHE[pid] = result
+            entry = _THUMB_PATH_CACHES.get(db_key)
+            if entry is not None and entry[0] == epoch:
+                if len(entry[1]) > 4096:
+                    entry[1].clear()
+                entry[1][pid] = result
     return result
 
 
 _PDF_VIEW_META_CACHE_LOCK = _threading.Lock() if _THUMB_PATH_CACHE_LOCK is not None else None
-_PDF_VIEW_META_CACHE_EPOCH: Tuple[str, int, int, int, int] = ("", 0, 0, 0, 0)
-_PDF_VIEW_META_CACHE: Dict[int, Optional[Dict[str, Optional[str]]]] = {}
+_PDF_VIEW_META_CACHES: Dict[str, Tuple[Tuple[Any, ...], Dict[int, Optional[Dict[str, Optional[str]]]]]] = {}
 
 
 def peek_paper_pdf_view_meta(paper_id: int) -> Tuple[bool, Optional[Dict[str, Optional[str]]]]:
@@ -393,16 +398,17 @@ def peek_paper_pdf_view_meta(paper_id: int) -> Tuple[bool, Optional[Dict[str, Op
     Returns:
         (cache_hit, meta_or_None). cache_hit=False 이면 DB 조회(get_paper_pdf_view_meta)가 필요하다.
     """
-    global _PDF_VIEW_META_CACHE_EPOCH
     epoch = _current_db_stat_epoch()
+    db_key = str(epoch[0])
     pid = int(paper_id)
     if _PDF_VIEW_META_CACHE_LOCK is not None:
         with _PDF_VIEW_META_CACHE_LOCK:
-            if _PDF_VIEW_META_CACHE_EPOCH != epoch:
-                _PDF_VIEW_META_CACHE.clear()
-                _PDF_VIEW_META_CACHE_EPOCH = epoch
-            elif pid in _PDF_VIEW_META_CACHE:
-                return True, _PDF_VIEW_META_CACHE[pid]
+            entry = _PDF_VIEW_META_CACHES.get(db_key)
+            if entry is not None and entry[0] == epoch:
+                if pid in entry[1]:
+                    return True, entry[1][pid]
+            elif entry is not None:
+                _PDF_VIEW_META_CACHES[db_key] = (epoch, {})
     return False, None
 
 
@@ -413,17 +419,20 @@ def get_paper_pdf_view_meta(paper_id: int) -> Optional[Dict[str, Optional[str]]]
     get_paper_by_id() 의 SELECT * + 컬렉션/첨부 JOIN + JSON 파싱을 반복하지 않도록
     DB epoch 기반 캐시 + PK 3컬럼 조회만 수행한다.
     """
-    global _PDF_VIEW_META_CACHE_EPOCH
     epoch = _current_db_stat_epoch()
+    db_key = str(epoch[0])
     pid = int(paper_id)
 
     if _PDF_VIEW_META_CACHE_LOCK is not None:
         with _PDF_VIEW_META_CACHE_LOCK:
-            if _PDF_VIEW_META_CACHE_EPOCH != epoch:
-                _PDF_VIEW_META_CACHE.clear()
-                _PDF_VIEW_META_CACHE_EPOCH = epoch
-            elif pid in _PDF_VIEW_META_CACHE:
-                return _PDF_VIEW_META_CACHE[pid]
+            entry = _PDF_VIEW_META_CACHES.get(db_key)
+            if entry is not None and entry[0] == epoch:
+                if pid in entry[1]:
+                    return entry[1][pid]
+            else:
+                if len(_PDF_VIEW_META_CACHES) >= _MAX_CACHED_LIBRARIES and db_key not in _PDF_VIEW_META_CACHES:
+                    _PDF_VIEW_META_CACHES.pop(next(iter(_PDF_VIEW_META_CACHES)), None)
+                _PDF_VIEW_META_CACHES[db_key] = (epoch, {})
 
     with closing(get_connection()) as conn:
         cursor = conn.cursor()
@@ -437,10 +446,11 @@ def get_paper_pdf_view_meta(paper_id: int) -> Optional[Dict[str, Optional[str]]]
 
     if _PDF_VIEW_META_CACHE_LOCK is not None and epoch[2] > 0:
         with _PDF_VIEW_META_CACHE_LOCK:
-            if _PDF_VIEW_META_CACHE_EPOCH == epoch:
-                if len(_PDF_VIEW_META_CACHE) > 4096:
-                    _PDF_VIEW_META_CACHE.clear()
-                _PDF_VIEW_META_CACHE[pid] = result
+            entry = _PDF_VIEW_META_CACHES.get(db_key)
+            if entry is not None and entry[0] == epoch:
+                if len(entry[1]) > 4096:
+                    entry[1].clear()
+                entry[1][pid] = result
     return result
 
 

@@ -3,6 +3,7 @@
   "name": "OCR",
   "version": "0.0.14",
   "description": "텍스트 인식이 안 된 PDF에 글자를 입혀 검색이 가능하도록 만듭니다.",
+  "categories": ["editing", "organize"],
   "icon": "icon.svg",
   "author": "페이퍼컴퍼니",
   "license": "AGPL-3.0",

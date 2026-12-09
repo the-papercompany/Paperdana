@@ -38,6 +38,7 @@ from backend.schemas import (
     RecentLibraryDeleteRequest, LibraryScanPathRequest,
     FolderBrowseRequest, LibraryMergeRequest,
     LibraryTransferPreviewRequest, LibraryTransferRequest,
+    LibrarySharingRequest,
 )
 from backend.routers.common import (
     is_local_same_pc, is_remote_client, verify_system_admin, open_path_in_os
@@ -51,23 +52,52 @@ router = APIRouter(tags=["Libraries & Vaults"])
 def get_libraries_status(request: Request = None):
     """
     Returns current active library summary along with recent library history,
-    discovered libraries in default hub, and setup status flag.
+    discovered libraries in default hub, accessible multi-library list, and setup status flag.
     SEC-08 (261107): Masks server filesystem paths on remote requests; remote clients switch by library_id.
+    Multi-library (261209): Filters unshared libraries for remote non-admins and exposes is_shared state.
     """
     try:
+        from backend.config import (
+            get_default_library_id,
+            get_library_papers_count,
+        )
+        from backend.library_runtime import get_accessible_library_ids, runtime_manager
+        from backend.server_config import get_effective_shared_library_ids
+
         is_local = True if request is None else is_local_same_pc(request)
+        role = getattr(getattr(request, "state", None), "auth_role", None) if request is not None else "local"
+        is_local_or_admin = is_local or role in ("local", "admin")
+        no_shared = bool(getattr(getattr(request, "state", None), "no_shared_library", False)) if request is not None else False
+
         cfg = load_config()
         setup_done = is_library_setup_completed()
-        summary = dict(get_library_summary()) if setup_done else None
+        accessible_ids, registered_map = get_accessible_library_ids(request) if setup_done else ([], {})
+        accessible_set = set(accessible_ids)
+        default_id = get_default_library_id() if setup_done else ""
+        shared_ids = set(
+            get_effective_shared_library_ids(set(registered_map.keys()), default_library_id=default_id)
+        ) if setup_done else set()
+
+        summary = None
+        if setup_done and not no_shared:
+            summary = dict(get_library_summary())
+            curr_id_str = str(summary.get("id") or "")
+            summary["is_shared"] = curr_id_str in shared_ids
+            summary["is_default"] = bool(default_id and curr_id_str == default_id)
+
         recents = cfg.get("recent_libraries", [])
-        
+        current_resolved = str(LIBRARY_ROOT.resolve()) if (setup_done and not no_shared) else ""
+
         # 1. Build enriched recents list
         recent_items = []
         for r_path_str in recents:
             r_path = Path(r_path_str)
             db_exists = (r_path / "data" / "paperdana.db").exists()
-            is_curr = (str(r_path.resolve()) == str(LIBRARY_ROOT.resolve())) if setup_done else False
             r_id = resolve_and_sync_library_id(r_path, auto_heal_clones=False) if db_exists else ""
+            if not is_local_or_admin:
+                if not r_id or r_id not in accessible_set:
+                    continue
+            is_curr = (str(r_path.resolve()) == current_resolved) if (setup_done and not no_shared) else False
             if is_curr and summary and summary.get("name"):
                 r_name = summary["name"]
             else:
@@ -78,14 +108,20 @@ def get_libraries_status(request: Request = None):
                 "name": r_name,
                 "path": str(r_path) if is_local else "",
                 "is_current": is_curr,
+                "is_default": bool(default_id and r_id == default_id),
+                "is_shared": bool(r_id and r_id in shared_ids),
                 "exists": r_path.exists() and db_exists
             })
 
         # 2. Discover all valid libraries in default hub
-        discovered_in_hub = scan_libraries_in_dir(DEFAULT_LIBRARIES_DIR)
-        current_resolved = str(LIBRARY_ROOT.resolve()) if setup_done else ""
-        for d in discovered_in_hub:
-            d["is_current"] = (str(Path(d["path"]).resolve()) == current_resolved)
+        discovered_in_hub = []
+        for d in scan_libraries_in_dir(DEFAULT_LIBRARIES_DIR):
+            d_id = str(d.get("id") or "")
+            if not is_local_or_admin and (not d_id or d_id not in accessible_set):
+                continue
+            d["is_current"] = (str(Path(d["path"]).resolve()) == current_resolved) if (setup_done and not no_shared) else False
+            d["is_default"] = bool(default_id and d_id == default_id)
+            d["is_shared"] = bool(d_id and d_id in shared_ids)
             if d["is_current"] and summary:
                 if summary.get("name"):
                     d["name"] = summary["name"]
@@ -93,14 +129,48 @@ def get_libraries_status(request: Request = None):
                     d["papers_count"] = summary["total_papers"]
             if not is_local:
                 d["path"] = ""
+            discovered_in_hub.append(d)
+
+        # 3. Build unified accessible_libraries list (ordered, deduped by id)
+        accessible_libraries = []
+        for lid in accessible_ids:
+            lpath = registered_map.get(lid)
+            if lpath is None:
+                continue
+            is_curr = bool(summary and summary.get("id") == lid)
+            rt = runtime_manager.get_by_root(lpath)
+            if is_curr and summary:
+                lname = summary.get("name") or get_library_name_from_path(lpath)
+                pcount = int(summary.get("total_papers") or 0)
+                ro_flag = bool(summary.get("read_only"))
+            else:
+                lname = get_library_name_from_path(lpath)
+                pcount = get_library_papers_count(lpath)
+                ro_flag = bool(rt.read_only) if rt is not None else False
+            accessible_libraries.append({
+                "id": lid,
+                "name": lname,
+                "path": str(lpath) if is_local else "",
+                "papers_count": pcount,
+                "is_current": is_curr,
+                "is_default": bool(default_id and lid == default_id),
+                "is_shared": lid in shared_ids,
+                "read_only": ro_flag,
+            })
 
         if summary and not is_local:
             summary["path"] = ""
 
+        safe_default_id = default_id if (is_local_or_admin or default_id in accessible_set) else ""
         return {
             "needs_setup": not setup_done,
             "is_local": is_local,
             "current": summary,
+            "default_library_id": safe_default_id,
+            "no_shared_library": bool(setup_done and not is_local_or_admin and len(accessible_libraries) == 0),
+            "multi_library_enabled": len(accessible_libraries) >= 2,
+            "accessible_libraries": accessible_libraries,
+            "shared_library_ids": sorted(shared_ids) if is_local_or_admin else [],
             "default_base_dir": str(DEFAULT_LIBRARIES_DIR) if is_local else "",
             "recent_libraries": recent_items,
             "discovered_libraries": discovered_in_hub
@@ -467,27 +537,37 @@ def switch_library_route(req: LibrarySwitchRequest, request: Request):
             raise HTTPException(status_code=404, detail="지정된 서재 폴더가 존재하지 않습니다.")
 
     try:
-        # 전환 직전 기존 서재에 미백업 변경 사항이 있다면 백업 생성, WAL 체크포인트 및 기존 서재 락 정리
-        try:
-            if not is_library_read_only():
-                maybe_create_auto_backup(min_interval_sec=0, force_if_modified=True)
-                from backend.db.connection import checkpoint_and_close_wal
-                from backend.config import DB_PATH
-                checkpoint_and_close_wal(DB_PATH)
-                lock_path = get_library_lock_path()
-                existing = read_library_lock()
-                if existing and existing.get("instance_id") == SERVER_INSTANCE_ID:
-                    lock_path.unlink(missing_ok=True)
-        except Exception:
-            pass
+        from backend.config import live_snapshot
+        from backend.library_runtime import runtime_manager
 
-        # 1. Switch context and ensure directory structure
+        prev_root = live_snapshot().root
+        caller_cid = (
+            request.headers.get("x-paperdana-client-id")
+            or request.headers.get("x-paperdana-device-id")
+            or ""
+        ).strip()
+
+        # 1. Switch host default library context and ensure directory structure
         if req.telemetry_enabled is not None:
             from backend.server_config import save_server_config
             save_server_config({"telemetry_enabled": bool(req.telemetry_enabled)})
         switch_active_library(target_path)
         ensure_library_structure()
+
+        # 2. 이전 기본 서재는 최근 60초 내 타 클라이언트/탭 접근과 활성 잡이 없을 때만 즉시 언마운트 · 락 해제
+        #    (Google Drive/OneDrive 교대 사용 시 즉시 락 해제 유지 + 타 원격 접속자 무중단 보호)
+        try:
+            if prev_root.resolve() != target_path.resolve():
+                runtime_manager.unmount_if_no_active_peers(prev_root, exclude_client_id=caller_cid)
+        except Exception as exc:
+            logger.debug("[Libraries] Previous default library unmount check skipped: %s", exc)
+
         lock_state = acquire_or_check_library_lock(force=False)
+        try:
+            from backend.library_runtime import current_runtime
+            current_runtime().mount_initialized = True
+        except Exception as exc:
+            logger.debug("[Libraries] mount_initialized flag skipped: %s", exc)
         
         # 2. Initialize database schema for this library (only if writable)
         if not lock_state.get("read_only"):
@@ -708,3 +788,30 @@ async def transfer_to_library_route(req: LibraryTransferRequest, request: Reques
         raise HTTPException(status_code=409, detail=str(re_err))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"서재 전송 중 오류 발생: {e}")
+
+
+@router.patch("/api/libraries/{library_id}/sharing")
+def update_library_sharing_route(library_id: str, req: LibrarySharingRequest, request: Request):
+    """이 서버(호스트)에서 특정 서재의 원격 공유 ON/OFF 상태를 변경한다. (Level 3-b)"""
+    verify_system_admin(request)
+    from backend.config import get_all_registered_libraries, get_default_library_id
+    from backend.server_config import set_library_shared
+
+    lid = str(library_id or "").strip()
+    registered = get_all_registered_libraries()
+    if not lid or lid not in registered:
+        raise HTTPException(status_code=404, detail="등록된 서재를 찾을 수 없습니다.")
+
+    updated_ids = set_library_shared(
+        lid,
+        bool(req.shared),
+        registered_ids=set(registered.keys()),
+        default_library_id=get_default_library_id(),
+    )
+    return {
+        "status": "success",
+        "library_id": lid,
+        "shared": bool(req.shared),
+        "shared_library_ids": updated_ids,
+    }
+

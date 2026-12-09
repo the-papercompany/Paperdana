@@ -1,7 +1,7 @@
 /**
  * Paperdana lucide 번들 (자동 생성 — 직접 편집 금지)
  * 생성: scripts/build_icons.py  /  원본: static/js/lucide.js (lucide v1.55.0)
- * 포함 아이콘 207개: activity, app-window, archive, arrow-down, arrow-down-narrow-wide, arrow-left, arrow-left-right, arrow-right, arrow-up, atom, badge-check, bell, blocks, bold, bolt, book, book-marked, book-open, book-open-text, book-text, bookmark, bookmark-check, bookmark-off, bookmark-plus, briefcase, bug, check, chevron-down, chevron-first, chevron-last, chevron-left, chevron-right, chevron-up, circle, circle-alert, circle-check, circle-ellipsis, circle-plus, circle-question-mark, circle-x, clipboard-paste, clipboard-type, clock-3, code, compass, copy, cpu, crown, database, download, ellipsis, ellipsis-vertical, external-link, eye, eye-off, feather, file, file-down, file-output, file-plus-corner, file-search, file-text, file-up, files, flame, flask-conical, folder, folder-archive, folder-check, folder-clock, folder-input, folder-open, folder-output, folder-plus, folder-search, folder-sync, folder-tree, folder-x, folders, footprints, funnel, gem, graduation-cap, hard-drive, heading-1, heading-2, heart, highlighter, history, hourglass, house, image, image-off, inbox, info, italic, key-round, keyboard, landmark, layers, layout-grid, library, library-big, lightbulb, link, list, list-chevrons-down-up, list-chevrons-up-down, list-ordered, list-todo, loader-circle, lock, log-out, mail, map-pin, maximize-2, merge, message-circle-question-mark, message-square-more, microscope, minus, monitor, monitor-smartphone, moon, mop-sparkles, move-horizontal, move-vertical, network, newspaper, notebook-text, notepad-text, origami, package-check, package-open, palette, panel-bottom, panel-left, panel-right-dashed, paperclip, pen-tool, pencil, pickaxe, pin, pin-off, plus, quote, refresh-ccw, refresh-cw, rocket, rotate-ccw, rotate-cw, route, save-pen, scale, scan, scissors, scroll, search, search-alert, search-x, send, settings, sheet, shelving-unit, shield-cog-corner, sliders-horizontal, smartphone, sparkle, sparkles, square, square-activity, square-chevron-down, square-chevron-right, square-chevron-up, square-dashed-plus, square-dashed-x-corner, square-library, square-menu, square-pen, square-plus, square-square, stamp, star, star-check, star-plus, summary, sun, table-properties, tablet, tag, tag-plus, tags, text-search, text-select, trash-2, triangle-alert, trophy, undo-2, unlink, unplug, upload, user-round, user-round-star, wallpaper, wrench, x, zap
+ * 포함 아이콘 210개: activity, app-window, archive, arrow-down, arrow-down-narrow-wide, arrow-left, arrow-left-right, arrow-right, arrow-up, atom, badge-check, bell, blocks, bold, bolt, book, book-marked, book-open, book-open-text, book-text, bookmark, bookmark-check, bookmark-off, bookmark-plus, briefcase, bug, check, chevron-down, chevron-first, chevron-last, chevron-left, chevron-right, chevron-up, circle, circle-alert, circle-check, circle-ellipsis, circle-plus, circle-question-mark, circle-x, clipboard-paste, clipboard-type, clock-3, code, compass, copy, cpu, crown, database, download, ellipsis, ellipsis-vertical, external-link, eye, eye-off, feather, file, file-down, file-output, file-plus-corner, file-search, file-text, file-up, files, flame, flask-conical, folder, folder-archive, folder-check, folder-clock, folder-input, folder-open, folder-output, folder-plus, folder-search, folder-sync, folder-tree, folder-x, folders, footprints, funnel, gem, graduation-cap, hard-drive, heading-1, heading-2, heading-3, heart, highlighter, history, hourglass, house, image, image-off, inbox, info, italic, key-round, keyboard, landmark, layers, layout-grid, library, library-big, lightbulb, link, list, list-chevrons-down-up, list-chevrons-up-down, list-ordered, loader-circle, lock, log-out, mail, map-pin, maximize-2, merge, message-circle-question-mark, message-square-more, microscope, minus, monitor, monitor-smartphone, moon, mop-sparkles, move-horizontal, move-vertical, network, newspaper, notebook-text, notepad-text, origami, package-check, package-open, palette, panel-bottom, panel-left, panel-right-dashed, paperclip, pen-tool, pencil, pickaxe, pin, pin-off, plus, quote, refresh-ccw, refresh-cw, rocket, rotate-ccw, rotate-cw, route, save-pen, scale, scan, scissors, scroll, search, search-alert, search-check, search-x, send, settings, sheet, shelving-unit, sliders-horizontal, smartphone, sparkle, sparkles, square, square-activity, square-chevron-down, square-chevron-right, square-chevron-up, square-dashed-plus, square-dashed-x-corner, square-library, square-menu, square-pen, square-plus, square-square, stamp, star, star-check, star-plus, strikethrough, summary, sun, table, table-properties, tablet, tag, tag-plus, tags, text-search, text-select, trash-2, triangle-alert, trophy, underline, undo-2, unlink, unplug, upload, user-round, user-round-star, wallpaper, wrench, x, zap
  */
 /**
  * @license lucide v1.55.0 - ISC
@@ -891,6 +891,14 @@
         ["path", { d: "M21 18h-4c0-4 4-3 4-6 0-1.5-2-2.5-4-1" }]
     ];
 
+    const Heading3 = [
+        ["path", { d: "M4 12h8" }],
+        ["path", { d: "M4 18V6" }],
+        ["path", { d: "M12 18V6" }],
+        ["path", { d: "M17.5 10.5c1.7-1 3.5 0 3.5 1.5a2 2 0 0 1-2 2" }],
+        ["path", { d: "M17 17.5c2 1.5 4 .3 4-1.5a2 2 0 0 0-2-2" }]
+    ];
+
     const Heart = [
         [
             "path",
@@ -1077,14 +1085,6 @@
         ["path", { d: "M4 4h1v5" }],
         ["path", { d: "M4 9h2" }],
         ["path", { d: "M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02" }]
-    ];
-
-    const ListTodo = [
-        ["path", { d: "M13 5h8" }],
-        ["path", { d: "M13 12h8" }],
-        ["path", { d: "M13 19h8" }],
-        ["path", { d: "m3 17 2 2 4-4" }],
-        ["rect", { x: "3", y: "4", width: "6", height: "6", rx: "1" }]
     ];
 
     const LoaderCircle = [["path", { d: "M21 12a9 9 0 1 1-6.219-8.56" }]];
@@ -1543,6 +1543,12 @@
         ["path", { d: "M11 15h.01" }]
     ];
 
+    const SearchCheck = [
+        ["path", { d: "m8 11 2 2 4-4" }],
+        ["circle", { cx: "11", cy: "11", r: "8" }],
+        ["path", { d: "m21 21-4.3-4.3" }]
+    ];
+
     const SearchX = [
         ["path", { d: "m13.5 8.5-5 5" }],
         ["path", { d: "m8.5 8.5 5 5" }],
@@ -1586,24 +1592,6 @@
         ["path", { d: "M4 20h16" }],
         ["path", { d: "M4 2v20" }],
         ["path", { d: "M4 4h16" }]
-    ];
-
-    const ShieldCogCorner = [
-        [
-            "path",
-            {
-                d: "M11 22c-3.806-1.45-7-3.966-7-9V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v4"
-            }
-        ],
-        ["path", { d: "M14.923 16.547 14 16.164" }],
-        ["path", { d: "m14.923 18.843-.923.383" }],
-        ["path", { d: "M16.547 14.923 16.164 14" }],
-        ["path", { d: "m16.547 20.467-.383.924" }],
-        ["path", { d: "m18.843 14.923.383-.923" }],
-        ["path", { d: "m19.225 21.391-.382-.924" }],
-        ["path", { d: "m20.467 16.547.923-.383" }],
-        ["path", { d: "m20.467 18.843.923.383" }],
-        ["circle", { cx: "17.695", cy: "17.695", r: "3" }]
     ];
 
     const SlidersHorizontal = [
@@ -1791,6 +1779,12 @@
         ["path", { d: "M18 15v6" }]
     ];
 
+    const Strikethrough = [
+        ["path", { d: "M16 4H9a3 3 0 0 0-2.83 4" }],
+        ["path", { d: "M14 12a4 4 0 0 1 0 8H6" }],
+        ["line", { x1: "4", x2: "20", y1: "12", y2: "12" }]
+    ];
+
     const Summary = [
         ["path", { d: "M15 4H7" }],
         ["path", { d: "m18 16 3 3-3 3" }],
@@ -1809,6 +1803,13 @@
         ["path", { d: "M20 12h2" }],
         ["path", { d: "m6.34 17.66-1.41 1.41" }],
         ["path", { d: "m19.07 4.93-1.41 1.41" }]
+    ];
+
+    const Table = [
+        ["path", { d: "M12 3v18" }],
+        ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
+        ["path", { d: "M3 9h18" }],
+        ["path", { d: "M3 15h18" }]
     ];
 
     const TableProperties = [
@@ -1885,6 +1886,11 @@
         ["path", { d: "M4 22h16" }],
         ["path", { d: "M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" }],
         ["path", { d: "M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3" }]
+    ];
+
+    const Underline = [
+        ["path", { d: "M6 4v6a6 6 0 0 0 12 0V4" }],
+        ["line", { x1: "4", x2: "20", y1: "20", y2: "20" }]
     ];
 
     const Undo2 = [
@@ -2058,6 +2064,7 @@
         HardDrive: HardDrive,
         Heading1: Heading1,
         Heading2: Heading2,
+        Heading3: Heading3,
         Heart: Heart,
         Highlighter: Highlighter,
         History: RotateCcwClock,
@@ -2081,7 +2088,6 @@
         ListChevronsDownUp: ListChevronsDownUp,
         ListChevronsUpDown: ListChevronsUpDown,
         ListOrdered: ListOrdered,
-        ListTodo: ListTodo,
         LoaderCircle: LoaderCircle,
         Lock: Lock,
         LogOut: LogOut,
@@ -2131,12 +2137,12 @@
         Scroll: Scroll,
         Search: Search,
         SearchAlert: SearchAlert,
+        SearchCheck: SearchCheck,
         SearchX: SearchX,
         Send: Send,
         Settings: Settings,
         Sheet: Sheet,
         ShelvingUnit: ShelvingUnit,
-        ShieldCogCorner: ShieldCogCorner,
         SlidersHorizontal: SlidersHorizontal,
         Smartphone: Smartphone,
         Sparkle: Sparkle,
@@ -2157,8 +2163,10 @@
         Star: Star,
         StarCheck: StarCheck,
         StarPlus: StarPlus,
+        Strikethrough: Strikethrough,
         Summary: Summary,
         Sun: Sun,
+        Table: Table,
         TableProperties: TableProperties,
         Tablet: Tablet,
         Tag: Tag,
@@ -2169,6 +2177,7 @@
         Trash2: Trash,
         TriangleAlert: TriangleAlert,
         Trophy: Trophy,
+        Underline: Underline,
         Undo2: Undo2,
         Unlink: Unlink,
         Unplug: Unplug,

@@ -403,20 +403,87 @@
     mobile: 'mobile'
   };
 
+  function getStoredActiveLibraryId() {
+    try {
+      const sp = new URLSearchParams(global.location && global.location.search ? global.location.search : '');
+      const qLib = (sp.get('lib') || '').trim();
+      if (qLib) return qLib;
+    } catch (_) {}
+    try {
+      const tabLib = (sessionStorage.getItem('paperdana_tab_lib_id') || '').trim();
+      if (tabLib) return tabLib;
+    } catch (_) {}
+    try {
+      return (localStorage.getItem('paperdana_active_lib_id') || '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setStoredActiveLibraryId(libId, libPath) {
+    const id = String(libId || '').trim();
+    const path = (libPath !== undefined && libPath !== null) ? String(libPath).trim() : null;
+    try {
+      if (id) sessionStorage.setItem('paperdana_tab_lib_id', id);
+      else sessionStorage.removeItem('paperdana_tab_lib_id');
+    } catch (_) {}
+    try {
+      if (id) localStorage.setItem('paperdana_active_lib_id', id);
+    } catch (_) {}
+    if (path !== null) {
+      try {
+        if (path) sessionStorage.setItem('paperdana_tab_lib_path', path);
+        else sessionStorage.removeItem('paperdana_tab_lib_path');
+      } catch (_) {}
+      try {
+        if (path) localStorage.setItem('paperdana_active_lib_path', path);
+      } catch (_) {}
+    }
+  }
+
+  function withLibParam(url, explicitLibId) {
+    if (!url || typeof url !== 'string') return url;
+    const libId = String(
+      explicitLibId
+      || (global.PaperdanaStore && typeof global.PaperdanaStore.getActiveLibraryId === 'function' ? global.PaperdanaStore.getActiveLibraryId() : '')
+      || (global.state && global.state.activeLibraryId)
+      || getStoredActiveLibraryId()
+      || ''
+    ).trim();
+    if (!libId) return url;
+    if (/[?&]lib=/.test(url)) return url;
+    const hashIdx = url.indexOf('#');
+    const base = hashIdx >= 0 ? url.slice(0, hashIdx) : url;
+    const hash = hashIdx >= 0 ? url.slice(hashIdx) : '';
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}lib=${encodeURIComponent(libId)}${hash}`;
+  }
+
   /**
    * PDF.js viewer.html URL 을 생성한다. 테마·캐시버스터·파일 경로를 한곳에서 조립해
    * 데스크톱(pdf_viewer.js)과 모바일(mobile.js)의 규칙이 어긋나지 않게 한다.
    * @param {string} fileApiUrl  /api/papers/{id}/view?... 형태의 PDF 스트림 URL
-   * @param {{ cacheBust?: number|string, page?: number, embed?: string }} [options]
+   * @param {{ cacheBust?: number|string, page?: number, embed?: string, libraryId?: string }} [options]
    * @returns {string}
    */
   function buildPdfJsViewerUrl(fileApiUrl, options) {
     const opts = options || {};
     const params = [];
+    const activeLibId = String(
+      opts.libraryId
+      || (global.PaperdanaStore && typeof global.PaperdanaStore.getActiveLibraryId === 'function' ? global.PaperdanaStore.getActiveLibraryId() : '')
+      || (global.state && global.state.activeLibraryId)
+      || getStoredActiveLibraryId()
+      || ''
+    ).trim();
+    const scopedFileUrl = withLibParam(fileApiUrl, activeLibId);
     if (opts.cacheBust !== undefined && opts.cacheBust !== null && opts.cacheBust !== '') {
       params.push(`v=${encodeURIComponent(opts.cacheBust)}`);
     }
-    params.push(`file=${encodeURIComponent(fileApiUrl)}`);
+    params.push(`file=${encodeURIComponent(scopedFileUrl)}`);
+    if (activeLibId) {
+      params.push(`lib=${encodeURIComponent(activeLibId)}`);
+    }
     params.push(`paperdana_theme=${encodeURIComponent(getPdfThemeId())}`);
     params.push(`paperdana_style=${encodeURIComponent(getPdfThemeStyleId())}`);
     const embed = PDFJS_EMBED_MAP[opts.embed];
@@ -604,13 +671,6 @@
       return next;
     } catch (_) {
       return '1';
-    }
-  }
-  function getStoredActiveLibraryId() {
-    try {
-      return localStorage.getItem('paperdana_active_lib_id') || '';
-    } catch (_) {
-      return '';
     }
   }
   function tagHistoryState(stateObj) {
@@ -1225,6 +1285,561 @@
     const start = Math.max(0, firstIdx - 20);
     const end = Math.min(clean.length, firstIdx + matchLen + 40);
     return (start > 0 ? '...' : '') + clean.slice(start, end) + (end < clean.length ? '...' : '');
+  }
+
+  // --------------------------------------------------------------------------
+  // Metadata Search Highlighting, Smart Windowing (B) & Hidden Hit Chip (A)
+  // --------------------------------------------------------------------------
+  const BARE_SEARCH_OPS = new Set(['*', '-', '+', '~', '^', ':', '(', ')']);
+  const HAS_PREFIX_TOKEN_RE = /^has:/i;
+  const TYPE_PREFIX_TOKEN_RE = /^(?:type|d|doc_type|유형|형태):/i;
+  const META_FIELD_PREFIX_RULES = [
+    { key: 'keywords', re: /^(?:keywords?|k|키워드):/i },
+    { key: 'tags', re: /^(?:tags?|g|태그):/i },
+    { key: 'authors', re: /^(?:authors?|a|저자):/i },
+    { key: 'title', re: /^(?:titles?|t|제목):/i },
+    { key: 'year', re: /^(?:years?|y|연도|년):/i },
+    { key: 'journal', re: /^(?:journals?|j|학술지|저널):/i },
+    { key: 'volume', re: /^(?:vol(?:ume)?|issue|number|no|v|권호|권|호):/i },
+    { key: 'publisher', re: /^(?:publisher|p|발행처|출판사):/i },
+    { key: 'memo', re: /^(?:memo|notes?|n|메모):/i },
+  ];
+
+  function _pushUniqueTerm(arr, rawVal) {
+    const clean = String(rawVal || '').replace(/^"+|"+$/g, '').trim();
+    if (!clean || BARE_SEARCH_OPS.has(clean)) return;
+    if (!arr.includes(clean)) arr.push(clean);
+  }
+
+  function parseMetaHighlightSpec(query) {
+    const spec = {
+      active: false,
+      query: '',
+      free: [],
+      title: [],
+      authors: [],
+      year: [],
+      journal: [],
+      volume: [],
+      publisher: [],
+      keywords: [],
+      tags: [],
+      memo: [],
+    };
+    if (!query || typeof query !== 'string') return spec;
+    const trimmed = query.trim();
+    if (!trimmed) return spec;
+    spec.query = trimmed;
+
+    const tokens = trimmed.match(SEARCH_TOKEN_RE) || [];
+    for (let rawToken of tokens) {
+      const token = rawToken.trim();
+      if (!token) continue;
+      // Standalone uppercase OR operator
+      if (token === 'OR') continue;
+      // Negated tokens (-word, -a:foo, -has:...) are exclusions, never highlight
+      if (token.startsWith('-') && token.length > 1) continue;
+
+      const tLower = token.toLowerCase();
+      if (
+        SPECIAL_DIAG_TOKEN_RE.test(tLower)
+        || HAS_PREFIX_TOKEN_RE.test(tLower)
+        || TYPE_PREFIX_TOKEN_RE.test(tLower)
+        || INDEX_STATUS_PREFIX_RE.test(tLower)
+      ) {
+        continue;
+      }
+
+      const scopeMatch = tLower.match(SCOPE_PREFIX_TOKEN_RE);
+      if (scopeMatch) {
+        if (META_SCOPE_TOKEN_RE.test(scopeMatch[0])) {
+          _pushUniqueTerm(spec.free, token.slice(scopeMatch[0].length));
+        }
+        continue;
+      }
+
+      let matchedField = false;
+      for (const rule of META_FIELD_PREFIX_RULES) {
+        const m = tLower.match(rule.re);
+        if (m) {
+          _pushUniqueTerm(spec[rule.key], token.slice(m[0].length));
+          matchedField = true;
+          break;
+        }
+      }
+      if (matchedField) continue;
+
+      _pushUniqueTerm(spec.free, token);
+    }
+
+    spec.active = (
+      spec.free.length > 0
+      || spec.title.length > 0
+      || spec.authors.length > 0
+      || spec.year.length > 0
+      || spec.journal.length > 0
+      || spec.volume.length > 0
+      || spec.publisher.length > 0
+      || spec.keywords.length > 0
+      || spec.tags.length > 0
+      || spec.memo.length > 0
+    );
+    return spec;
+  }
+
+  function getMetaHighlightTerms(specOrQuery, fieldName) {
+    const spec = (specOrQuery && typeof specOrQuery === 'object' && 'free' in specOrQuery)
+      ? specOrQuery
+      : parseMetaHighlightSpec(specOrQuery);
+    if (!spec || !spec.active) return [];
+    const combined = [];
+    const addList = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const item of list) {
+        if (item && !combined.includes(item)) combined.push(item);
+      }
+    };
+    switch (fieldName) {
+      case 'title':
+      case 'subtitle':
+        addList(spec.free);
+        addList(spec.title);
+        break;
+      case 'authors':
+      case 'author':
+        addList(spec.free);
+        addList(spec.authors);
+        break;
+      case 'year':
+        addList(spec.free);
+        addList(spec.year);
+        break;
+      case 'journal':
+        // Combined journal + volume/issue display (journalCite)
+        addList(spec.free);
+        addList(spec.journal);
+        addList(spec.volume);
+        break;
+      case 'journal_name':
+        addList(spec.free);
+        addList(spec.journal);
+        break;
+      case 'volume':
+      case 'volume_issue':
+        addList(spec.free);
+        addList(spec.volume);
+        break;
+      case 'publisher':
+        addList(spec.free);
+        addList(spec.publisher);
+        break;
+      case 'keywords':
+        addList(spec.free);
+        addList(spec.keywords);
+        break;
+      case 'tags':
+        addList(spec.free);
+        addList(spec.tags);
+        break;
+      case 'abstract':
+      case 'filename':
+        addList(spec.free);
+        break;
+      case 'memo':
+      case 'notes':
+        addList(spec.free);
+        addList(spec.memo);
+        break;
+      default:
+        addList(spec.free);
+        break;
+    }
+    combined.sort((a, b) => b.length - a.length);
+    return combined;
+  }
+
+  function _hasCjkChars(str) {
+    return /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/.test(str);
+  }
+
+  function findSearchMatchRanges(text, terms) {
+    if (!text || !terms || !terms.length) return [];
+    const src = String(text);
+    if (!src) return [];
+    const lower = src.toLowerCase();
+    const rawRanges = [];
+
+    // Lazy-built space-stripped map for CJK space-insensitive matching (e.g. "조선후기" -> "조선 후기")
+    let compactStr = null;
+    let compactToOrig = null;
+    const ensureCompactMap = () => {
+      if (compactStr !== null) return;
+      const chars = [];
+      const map = [];
+      for (let i = 0; i < src.length; i++) {
+        const ch = src[i];
+        if (/\s/.test(ch)) continue;
+        const norm = (ch.normalize ? ch.normalize('NFKC') : ch).toLowerCase();
+        for (let j = 0; j < norm.length; j++) {
+          chars.push(norm[j]);
+          map.push(i);
+        }
+      }
+      compactStr = chars.join('');
+      compactToOrig = map;
+    };
+
+    for (const rawTerm of terms) {
+      const term = String(rawTerm || '').trim();
+      if (!term) continue;
+      const termLower = term.toLowerCase();
+      let foundLiteral = false;
+      let pos = 0;
+      while (pos < lower.length) {
+        const idx = lower.indexOf(termLower, pos);
+        if (idx === -1) break;
+        rawRanges.push([idx, idx + termLower.length]);
+        foundLiteral = true;
+        pos = idx + termLower.length;
+      }
+      if (!foundLiteral && (_hasCjkChars(term) || /\s/.test(term))) {
+        const normTerm = (term.normalize ? term.normalize('NFKC') : term).toLowerCase().replace(/\s+/g, '');
+        if (normTerm.length > 0) {
+          ensureCompactMap();
+          let cPos = 0;
+          while (cPos < compactStr.length) {
+            const cIdx = compactStr.indexOf(normTerm, cPos);
+            if (cIdx === -1) break;
+            const origStart = compactToOrig[cIdx];
+            const origEnd = compactToOrig[cIdx + normTerm.length - 1] + 1;
+            if (origStart !== undefined && origEnd !== undefined && origEnd > origStart) {
+              rawRanges.push([origStart, origEnd]);
+            }
+            cPos = cIdx + normTerm.length;
+          }
+        }
+      }
+    }
+
+    if (!rawRanges.length) return [];
+    rawRanges.sort((a, b) => (a[0] - b[0]) || (b[1] - a[1]));
+    const merged = [rawRanges[0]];
+    for (let i = 1; i < rawRanges.length; i++) {
+      const prev = merged[merged.length - 1];
+      const cur = rawRanges[i];
+      if (cur[0] <= prev[1]) {
+        if (cur[1] > prev[1]) prev[1] = cur[1];
+      } else {
+        merged.push(cur);
+      }
+    }
+    return merged;
+  }
+
+  function _renderRangesHtml(src, ranges) {
+    if (!ranges || !ranges.length) return escapeHtml(src);
+    let out = '';
+    let cursor = 0;
+    for (const [start, end] of ranges) {
+      if (start > cursor) out += escapeHtml(src.slice(cursor, start));
+      out += `<mark class="search-hit">${escapeHtml(src.slice(start, end))}</mark>`;
+      cursor = end;
+    }
+    if (cursor < src.length) out += escapeHtml(src.slice(cursor));
+    return out;
+  }
+
+  function highlightMetaTextHtml(text, terms) {
+    const src = text === null || text === undefined ? '' : String(text);
+    if (!src) return { html: '', hasHit: false, ranges: [] };
+    if (!terms || !terms.length) return { html: escapeHtml(src), hasHit: false, ranges: [] };
+    const ranges = findSearchMatchRanges(src, terms);
+    if (!ranges.length) return { html: escapeHtml(src), hasHit: false, ranges: [] };
+    return { html: _renderRangesHtml(src, ranges), hasHit: true, ranges };
+  }
+
+  function buildWindowedMetaHtml(text, terms, opts = {}) {
+    const src = text === null || text === undefined ? '' : String(text);
+    if (!src) return '';
+    const leadChars = Number.isFinite(opts.leadChars) ? opts.leadChars : 10;
+    const ranges = findSearchMatchRanges(src, terms);
+    if (!ranges.length) return escapeHtml(src);
+    const firstStart = ranges[0][0];
+    if (firstStart <= leadChars) {
+      return _renderRangesHtml(src, ranges);
+    }
+    let sliceStart = Math.max(0, firstStart - leadChars);
+    // Avoid slicing in the middle of a short ASCII/Latin word when a space is nearby
+    if (sliceStart > 0 && /[A-Za-z0-9]/.test(src[sliceStart - 1]) && /[A-Za-z0-9]/.test(src[sliceStart])) {
+      const nextSpace = src.indexOf(' ', sliceStart);
+      if (nextSpace !== -1 && nextSpace < firstStart && (nextSpace - sliceStart) <= 14) {
+        sliceStart = nextSpace + 1;
+      }
+    }
+    const sub = src.slice(sliceStart);
+    const shifted = [];
+    for (const [s, e] of ranges) {
+      if (e <= sliceStart) continue;
+      shifted.push([Math.max(0, s - sliceStart), e - sliceStart]);
+    }
+    return `…${_renderRangesHtml(sub, shifted)}`;
+  }
+
+  function _buildMetaTooltipSnippet(text, terms) {
+    const clean = String(text || '').trim().replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ');
+    if (!clean) return '';
+    const ranges = findSearchMatchRanges(clean, terms);
+    if (!ranges.length) {
+      return clean.slice(0, 80) + (clean.length > 80 ? '...' : '');
+    }
+    const [firstStart, firstEnd] = ranges[0];
+    if (firstStart < 28 && clean.length <= 84) return clean;
+    const start = Math.max(0, firstStart - 20);
+    const end = Math.min(clean.length, firstEnd + 46);
+    return (start > 0 ? '...' : '') + clean.slice(start, end) + (end < clean.length ? '...' : '');
+  }
+
+  const HIDDEN_META_FIELD_ORDER = [
+    { key: 'subtitle', label: '부제' },
+    { key: 'tags', label: '태그' },
+    { key: 'keywords', label: '키워드' },
+    { key: 'abstract', label: '초록' },
+    { key: 'publisher', label: '발행처' },
+    { key: 'filename', label: '파일명' },
+  ];
+
+  function _paperFieldTextForMatch(paper, fieldKey) {
+    if (!paper) return '';
+    switch (fieldKey) {
+      case 'title':
+        return String(paper.title || paper.filename || '').trim();
+      case 'subtitle':
+        return String(paper.subtitle || '').trim();
+      case 'authors':
+      case 'author': {
+        const a = String(paper.authors || '').trim();
+        return isUnknownAuthorValue(a) ? '' : a;
+      }
+      case 'year':
+        return paper.year !== null && paper.year !== undefined ? String(paper.year).trim() : '';
+      case 'journal':
+        return formatCardVenue(paper) || String(paper.journal || '').trim();
+      case 'journal_name':
+        return String(paper.journal || '').trim();
+      case 'volume':
+      case 'volume_issue':
+        return [paper.volume, paper.issue, paper.journal_issue].filter(Boolean).join(' ').trim();
+      case 'publisher':
+        return String(paper.publisher || '').trim();
+      case 'keywords':
+        return String(paper.keywords || '').trim();
+      case 'tags':
+        return String(paper.tags || '').trim();
+      case 'abstract':
+        return String(paper.abstract_hit_snippet || paper.abstract || '').trim();
+      case 'filename':
+        return String(paper.filename || '').trim();
+      default:
+        return '';
+    }
+  }
+
+  function getHiddenMetaHitInfo(paper, specOrQuery, visibleFields) {
+    if (!paper) return null;
+    const spec = (specOrQuery && typeof specOrQuery === 'object' && 'free' in specOrQuery)
+      ? specOrQuery
+      : parseMetaHighlightSpec(specOrQuery);
+    if (!spec || !spec.active) return null;
+
+    const vis = new Set(Array.isArray(visibleFields) ? visibleFields : ['title', 'authors', 'year', 'journal']);
+    // If title is missing, filename is displayed in the title slot
+    const hasExplicitTitle = Boolean(paper.title && String(paper.title).trim());
+    if (!hasExplicitTitle && vis.has('title')) {
+      vis.add('filename');
+    }
+    // journalCite combines journal + volume/issue
+    if (vis.has('journal')) {
+      vis.add('volume');
+    }
+
+    // Fallback-only rule: if any visible bibliographic field already has a highlight, omit the hidden-hit chip
+    for (const vf of vis) {
+      const terms = getMetaHighlightTerms(spec, vf);
+      if (!terms.length) continue;
+      const val = _paperFieldTextForMatch(paper, vf);
+      if (val && findSearchMatchRanges(val, terms).length > 0) {
+        return null;
+      }
+    }
+
+    const matched = [];
+    for (const def of HIDDEN_META_FIELD_ORDER) {
+      if (vis.has(def.key)) continue;
+      const terms = getMetaHighlightTerms(spec, def.key);
+      if (!terms.length) continue;
+      const rawVal = _paperFieldTextForMatch(paper, def.key);
+      if (!rawVal) continue;
+      const hit = (def.key === 'abstract' && paper.abstract_hit_snippet)
+        ? true
+        : (findSearchMatchRanges(rawVal, terms).length > 0);
+      if (hit) {
+        const snippet = (def.key === 'abstract' && paper.abstract_hit_snippet)
+          ? String(paper.abstract_hit_snippet).trim()
+          : _buildMetaTooltipSnippet(rawVal, terms);
+        matched.push({ key: def.key, label: def.label, snippet });
+      }
+    }
+
+    if (!matched.length) return null;
+    const labelsText = matched.map(m => m.label).join(' · ');
+    const primary = matched[0];
+    const tooltip = primary.snippet
+      ? `${labelsText} (검색어 일치): ${primary.snippet}`
+      : `${labelsText} (검색어 일치)`;
+
+    return {
+      fields: matched,
+      primary,
+      labelsText,
+      tooltip,
+    };
+  }
+
+  // Part B: Post-render overflow check & smart windowing (only when <mark> is clipped)
+  function applySmartSearchWindowing(rootEl, specOrQuery) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+    const spec = (specOrQuery && typeof specOrQuery === 'object' && 'free' in specOrQuery)
+      ? specOrQuery
+      : parseMetaHighlightSpec(specOrQuery);
+    const nodes = rootEl.querySelectorAll('[data-meta-hl-raw]');
+    if (!nodes.length) return;
+
+    for (const el of nodes) {
+      const rawText = el.getAttribute('data-meta-hl-raw');
+      const fieldName = el.getAttribute('data-meta-hl-field') || 'title';
+      if (!rawText) continue;
+
+      const terms = spec && spec.active ? getMetaHighlightTerms(spec, fieldName) : [];
+      if (!terms.length) {
+        if (el.dataset.metaWindowed === '1') {
+          el.textContent = rawText;
+          delete el.dataset.metaWindowed;
+        }
+        continue;
+      }
+
+      // First ensure full highlighted HTML is in place to measure real clipping
+      if (el.dataset.metaWindowed === '1') {
+        el.innerHTML = highlightMetaTextHtml(rawText, terms).html;
+        delete el.dataset.metaWindowed;
+      }
+
+      const firstMark = el.querySelector('mark.search-hit');
+      if (!firstMark) continue;
+
+      const elRect = el.getBoundingClientRect();
+      if (!elRect || (elRect.width === 0 && elRect.height === 0)) continue;
+
+      const isMultiline = el.getAttribute('data-meta-hl-multiline') === '1';
+      const checkMarkClipped = (markNode) => {
+        if (!markNode) return false;
+        const r = markNode.getBoundingClientRect();
+        if (isMultiline) {
+          return el.scrollHeight > el.clientHeight + 2
+            && (r.bottom > elRect.bottom + 2 || r.top >= elRect.bottom - 2);
+        }
+        return el.scrollWidth > el.clientWidth + 1
+          && (r.right > elRect.right + 1 || r.left >= elRect.right - 2);
+      };
+
+      const isClipped = checkMarkClipped(firstMark);
+
+      if (isClipped) {
+        const ranges = findSearchMatchRanges(rawText, terms);
+        const firstStart = ranges.length ? ranges[0][0] : 0;
+        const firstEnd = ranges.length ? ranges[0][1] : 0;
+        if (firstStart > 2) {
+          const matchLen = Math.max(1, firstEnd - firstStart);
+          const tailChars = Math.max(0, rawText.length - firstEnd);
+
+          // Estimate real character capacity of this container so we trim only what is necessary
+          let capacityChars;
+          if (isMultiline) {
+            const visRatio = Math.min(1, el.clientHeight / Math.max(1, el.scrollHeight));
+            capacityChars = Math.max(14, Math.floor(rawText.length * visRatio));
+          } else {
+            const avgCharPx = el.scrollWidth / Math.max(1, rawText.length);
+            capacityChars = Math.max(8, Math.floor(el.clientWidth / Math.max(4, avgCharPx)));
+          }
+
+          const desiredAfter = Math.min(
+            tailChars,
+            Math.max(4, Math.floor(capacityChars * (isMultiline ? 0.24 : 0.20)))
+          );
+          const safetyMargin = isMultiline ? 4 : 3;
+          let leadChars = Math.min(
+            firstStart - 2,
+            Math.max(isMultiline ? 6 : 4, Math.floor(capacityChars - matchLen - desiredAfter - safetyMargin))
+          );
+
+          el.innerHTML = buildWindowedMetaHtml(rawText, terms, { leadChars });
+          el.dataset.metaWindowed = '1';
+
+          // Gently step down only if the <mark> is still clipped due to wide glyph variance
+          for (let attempt = 0; attempt < 4; attempt++) {
+            const curMark = el.querySelector('mark.search-hit');
+            if (!checkMarkClipped(curMark) || leadChars <= 2) break;
+            leadChars = Math.max(2, Math.floor(leadChars * 0.72));
+            el.innerHTML = buildWindowedMetaHtml(rawText, terms, { leadChars });
+          }
+
+          if (!el.getAttribute('title') && !el.getAttribute('data-tooltip')) {
+            el.setAttribute('title', rawText);
+          }
+        }
+      }
+    }
+  }
+
+  function highlightMetaDomText(containerEl, terms) {
+    if (!containerEl || !terms || !terms.length || typeof document === 'undefined') return;
+    const walker = document.createTreeWalker(
+      containerEl,
+      NodeFilter.SHOW_TEXT,
+      {
+        acceptNode(node) {
+          if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_SKIP;
+          const parent = node.parentElement;
+          if (!parent) return NodeFilter.FILTER_SKIP;
+          const tag = parent.tagName.toLowerCase();
+          if (tag === 'script' || tag === 'style' || tag === 'textarea' || (tag === 'mark' && parent.classList.contains('search-hit'))) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      }
+    );
+    const textNodes = [];
+    let current;
+    while ((current = walker.nextNode())) textNodes.push(current);
+
+    for (const textNode of textNodes) {
+      const val = textNode.nodeValue;
+      const ranges = findSearchMatchRanges(val, terms);
+      if (!ranges.length) continue;
+      const frag = document.createDocumentFragment();
+      let cursor = 0;
+      for (const [start, end] of ranges) {
+        if (start > cursor) frag.appendChild(document.createTextNode(val.slice(cursor, start)));
+        const mark = document.createElement('mark');
+        mark.className = 'search-hit';
+        mark.textContent = val.slice(start, end);
+        frag.appendChild(mark);
+        cursor = end;
+      }
+      if (cursor < val.length) frag.appendChild(document.createTextNode(val.slice(cursor)));
+      if (textNode.parentNode) textNode.parentNode.replaceChild(frag, textNode);
+    }
   }
 
   function isUnknownAuthorValue(v) {
@@ -2091,6 +2706,102 @@
     return Boolean(_authCapabilityState.viewerReadOnly);
   }
 
+  const ORPHAN_DIVIDER_SELECTOR = '.context-menu-divider, .col-context-divider, .fabar-divider, .fabar-popover-divider';
+  const FLOW_TRANSPARENT_WRAPPERS = [
+    'context-menu-single-only',
+    'context-menu-multi-only',
+    'fabar-inner',
+    'fabar-action-group',
+  ];
+
+  function _isNodeVisibleInLayout(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.hidden) return false;
+    if (el.style && el.style.display === 'none') return false;
+    if (typeof global.getComputedStyle === 'function') {
+      const cs = global.getComputedStyle(el);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+    }
+    return true;
+  }
+
+  function _isDividerNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    return Boolean(el.matches && el.matches(ORPHAN_DIVIDER_SELECTOR));
+  }
+
+  function _isTransparentFlowWrapper(el) {
+    if (!el || el.nodeType !== 1 || !el.classList) return false;
+    for (let i = 0; i < FLOW_TRANSPARENT_WRAPPERS.length; i++) {
+      if (el.classList.contains(FLOW_TRANSPARENT_WRAPPERS[i])) return true;
+    }
+    return false;
+  }
+
+  function _hasAnyVisibleActionInside(el) {
+    if (!_isNodeVisibleInLayout(el)) return false;
+    if (el.matches && el.matches('button, a, [role="menuitem"], .context-menu-item, .context-menu-header, .fabar-selection-info')) {
+      return true;
+    }
+    const inner = el.querySelectorAll('button, a, [role="menuitem"], .context-menu-item');
+    if (inner.length === 0) return true;
+    for (let i = 0; i < inner.length; i++) {
+      if (_isNodeVisibleInLayout(inner[i])) return true;
+    }
+    return false;
+  }
+
+  function pruneOrphanDividers(container) {
+    if (!container || container.nodeType !== 1) return;
+    const allDividers = container.querySelectorAll(ORPHAN_DIVIDER_SELECTOR);
+    for (let i = 0; i < allDividers.length; i++) {
+      allDividers[i].removeAttribute('data-divider-pruned');
+    }
+
+    const flow = [];
+    const collect = (parent) => {
+      const children = parent.children || [];
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (!_isNodeVisibleInLayout(child)) continue;
+        if (_isDividerNode(child)) {
+          flow.push({ type: 'divider', el: child });
+        } else if (_isTransparentFlowWrapper(child)) {
+          collect(child);
+        } else if (_hasAnyVisibleActionInside(child)) {
+          flow.push({ type: 'item', el: child });
+        }
+      }
+    };
+    collect(container);
+
+    let seenItemSinceLastDivider = false;
+    let pendingDivider = null;
+    for (let i = 0; i < flow.length; i++) {
+      const node = flow[i];
+      if (node.type === 'item') {
+        seenItemSinceLastDivider = true;
+        pendingDivider = null;
+      } else if (!seenItemSinceLastDivider || pendingDivider) {
+        node.el.setAttribute('data-divider-pruned', '1');
+      } else {
+        pendingDivider = node.el;
+        seenItemSinceLastDivider = false;
+      }
+    }
+    if (pendingDivider) {
+      pendingDivider.setAttribute('data-divider-pruned', '1');
+    }
+  }
+
+  function syncAllBarDividers() {
+    if (typeof document === 'undefined') return;
+    ['floatingActionBar', 'detailFloatingActionBar', 'colDetailFloatingActionBar'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) pruneOrphanDividers(el);
+    });
+  }
+
   function applyRoleDomAttributes() {
     const root = typeof document !== 'undefined' ? document.documentElement : null;
     if (!root) return;
@@ -2120,6 +2831,13 @@
         const ta = document.getElementById(id);
         if (ta) ta.readOnly = notesLocked;
       });
+    } catch (_) {}
+    try {
+      if (typeof document !== 'undefined' && document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', syncAllBarDividers, { once: true });
+      } else {
+        syncAllBarDividers();
+      }
     } catch (_) {}
   }
 
@@ -2162,29 +2880,44 @@
     }
   }
 
-  function getLocalViewerProgress(paperId) {
+  function _viewerProgressKey(paperId) {
     const pid = String(paperId || '').trim();
-    if (!pid) return null;
+    if (!pid) return { primary: '', legacy: '' };
+    const libId = String(
+      (global.PaperdanaStore && typeof global.PaperdanaStore.getActiveLibraryId === 'function' ? global.PaperdanaStore.getActiveLibraryId() : '')
+      || (global.state && global.state.activeLibraryId)
+      || getStoredActiveLibraryId()
+      || ''
+    ).trim();
+    return {
+      primary: libId ? `${libId}:${pid}` : pid,
+      legacy: pid,
+    };
+  }
+
+  function getLocalViewerProgress(paperId) {
+    const keys = _viewerProgressKey(paperId);
+    if (!keys.primary) return null;
     const store = _readViewerProgressStore();
-    const rec = store[pid];
+    const rec = store[keys.primary] || (keys.primary !== keys.legacy ? store[keys.legacy] : null);
     if (!rec || typeof rec !== 'object') return null;
     const page = Number(rec.page);
     return (Number.isFinite(page) && page >= 1) ? Math.floor(page) : null;
   }
 
   function setLocalViewerProgress(paperId, page) {
-    const pid = String(paperId || '').trim();
+    const keys = _viewerProgressKey(paperId);
     const pNum = Math.floor(Number(page));
-    if (!pid || !Number.isFinite(pNum) || pNum < 1) return;
+    if (!keys.primary || !Number.isFinite(pNum) || pNum < 1) return;
     try {
       const store = _readViewerProgressStore();
-      store[pid] = { page: pNum, updatedAt: Date.now() };
-      const keys = Object.keys(store);
-      if (keys.length > VIEWER_PROGRESS_MAX_ENTRIES) {
-        keys.sort((a, b) => Number(store[a]?.updatedAt || 0) - Number(store[b]?.updatedAt || 0));
-        const removeCount = keys.length - VIEWER_PROGRESS_MAX_ENTRIES;
+      store[keys.primary] = { page: pNum, updatedAt: Date.now() };
+      const allKeys = Object.keys(store);
+      if (allKeys.length > VIEWER_PROGRESS_MAX_ENTRIES) {
+        allKeys.sort((a, b) => Number(store[a]?.updatedAt || 0) - Number(store[b]?.updatedAt || 0));
+        const removeCount = allKeys.length - VIEWER_PROGRESS_MAX_ENTRIES;
         for (let i = 0; i < removeCount; i++) {
-          delete store[keys[i]];
+          delete store[allKeys[i]];
         }
       }
       localStorage.setItem(VIEWER_PROGRESS_STORAGE_KEY, JSON.stringify(store));
@@ -2192,11 +2925,16 @@
   }
 
   Object.assign(PaperdanaCore, {
+    getStoredActiveLibraryId,
+    setStoredActiveLibraryId,
+    withLibParam,
     hasCapability,
     isViewerReadOnly,
     setRemoteAuthCapabilities,
     getRemoteAuthCapabilities,
     applyRoleDomAttributes,
+    pruneOrphanDividers,
+    syncAllBarDividers,
     getLocalViewerProgress,
     setLocalViewerProgress,
     BRAND_THEME_GRADIENTS,
@@ -2227,6 +2965,14 @@
     getMemoSearchTerms,
     isMemoHit,
     getMemoTooltipSnippet,
+    parseMetaHighlightSpec,
+    getMetaHighlightTerms,
+    findSearchMatchRanges,
+    highlightMetaTextHtml,
+    buildWindowedMetaHtml,
+    getHiddenMetaHitInfo,
+    applySmartSearchWindowing,
+    highlightMetaDomText,
   });
 
   global.PaperdanaCore = PaperdanaCore;

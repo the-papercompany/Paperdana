@@ -2245,6 +2245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
           window.__PAPERDANA_DESKTOP_SHELL__ = {
             customTitlebar: isCustomTitlebar,
             isChildWindow: isPopup,
+            clipboardBridge: !isPopup,
             platform: "darwin",
             titlebarLeftInset: \(titlebarLeftInset),
             isRemote: \(remoteFlag),
@@ -3240,6 +3241,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             }
         case "paperdana:win_close":
             mainWindow?.performClose(nil)
+        case "paperdana:clipboard_read":
+            let reqId = dict["id"] as? String ?? ""
+            let clipText = NSPasteboard.general.string(forType: .string) ?? ""
+            if let wv = mainWebView {
+                let payload: [String: Any] = [
+                    "type": "paperdana:clipboard_read_result",
+                    "id": reqId,
+                    "ok": true,
+                    "text": clipText,
+                ]
+                if let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: []),
+                   let jsonStr = String(data: jsonData, encoding: .utf8) {
+                    let js = "try{window.chrome&&window.chrome.webview&&window.chrome.webview._dispatchFromNative(\(jsonStr));}catch(_){}"
+                    wv.evaluateJavaScript(js, completionHandler: nil)
+                }
+            }
+        case "paperdana:clipboard_write":
+            let reqId = dict["id"] as? String ?? ""
+            let clipText = dict["text"] as? String ?? ""
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            let ok = clipText.isEmpty ? true : pb.setString(clipText, forType: .string)
+            if let wv = mainWebView {
+                let payload: [String: Any] = [
+                    "type": "paperdana:clipboard_write_result",
+                    "id": reqId,
+                    "ok": ok,
+                ]
+                if let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: []),
+                   let jsonStr = String(data: jsonData, encoding: .utf8) {
+                    let js = "try{window.chrome&&window.chrome.webview&&window.chrome.webview._dispatchFromNative(\(jsonStr));}catch(_){}"
+                    wv.evaluateJavaScript(js, completionHandler: nil)
+                }
+            }
         case "paperdana:open_connect":
             openConnectionTargetDialog()
         case "paperdana:switch_local":

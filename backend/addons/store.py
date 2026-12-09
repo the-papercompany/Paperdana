@@ -41,6 +41,7 @@ logger = logging.getLogger("paperdana.addons.store")
 
 BUNDLE_DIR = Path(__file__).resolve().parent          # backend/addons — 앱에 들어 있는 것
 REPO = "the-papercompany/Paperdana"
+OFFICIAL_GITHUB_ORG = "the-papercompany"
 LEGACY_OFFICIAL_REPOS = ()
 OFFICIAL_REPO_ALIASES = frozenset({REPO.lower(), *(r.lower() for r in LEGACY_OFFICIAL_REPOS)})
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -49,7 +50,19 @@ TAG_RE = re.compile(r"^addon-([a-z][a-z0-9_]{1,31})-v(\d+\.\d+\.\d+)$")
 STANDALONE_TAG_RE = re.compile(r"^v?(\d+\.\d+\.\d+)$")
 MAX_ZIP_BYTES = 150 * 1024 * 1024
 MAX_FILES = 2000
-_ALLOWED_EXT = {".py", ".pyi", ".js", ".ts", ".css", ".json", ".md", ".svg", ".png", ".webp", ".jpg", ".jpeg", ".txt", ".woff2", ".woff", ".html", ".map"}
+_ALLOWED_EXT = {
+    # 코드 · 웹 자원 · 문서
+    ".py", ".pyi", ".js", ".ts", ".css", ".json", ".md", ".wasm",
+    ".svg", ".png", ".webp", ".jpg", ".jpeg", ".txt",
+    ".woff2", ".woff", ".html", ".map",
+    # 데이터 · 사전 · 말뭉치
+    ".sqlite", ".sqlite3", ".db",
+    ".csv", ".tsv", ".jsonl", ".ndjson",
+    # 서지 · 인용 · 설정
+    ".csl", ".bib", ".ris", ".xml",
+    ".yaml", ".yml", ".toml",
+}
+_ALLOWED_BASENAMES = {"LICENSE", "NOTICE", "COPYING"}
 _DANGEROUS_EXT = {".exe", ".bat", ".cmd", ".sh", ".ps1", ".vbs", ".dll", ".so", ".dylib", ".bin", ".com", ".scr", ".pif"}
 _SKIP_PARTS = {"__pycache__", ".git", ".github", "tests", "dist", "build", ".vscode", ".idea"}
 _WINDOWS_RESERVED_NAMES = (
@@ -229,6 +242,26 @@ def load_catalog_index() -> Dict[str, Dict[str, Any]]:
         return {}
 
 
+def official_catalog_repos() -> frozenset:
+    """본체 공식 저장소 + catalog.json에 source=='official'로 등록된 공식 조직 저장소(소문자) 집합."""
+    repos = set(OFFICIAL_REPO_ALIASES)
+    org_prefix = f"{OFFICIAL_GITHUB_ORG.lower()}/"
+    for meta in load_catalog_index().values():
+        if not isinstance(meta, dict):
+            continue
+        if str(meta.get("source") or "").strip().lower() != "official":
+            continue
+        repo = str(meta.get("repo") or "").strip().lower()
+        if repo.startswith(org_prefix):
+            repos.add(repo)
+    return frozenset(repos)
+
+
+def is_official_repo(repo: str) -> bool:
+    """본체 또는 공식 카탈로그에 등록된 공식 조직(the-papercompany/*) 저장소인지 판별한다."""
+    return str(repo or "").strip().lower() in official_catalog_repos()
+
+
 def host_data_dir(addon_id: str) -> Path:
     """이 PC 의 host_config/addons/<id>/ (캐시·임시파일)."""
     return code_root().parent / "addons" / addon_id
@@ -301,7 +334,7 @@ def cache_addon_icon(addon_id: str, repo: str, tag: str, icon_name: str, token: 
         import requests
         raw_url = f"https://raw.githubusercontent.com/{repo}/{clean_tag}/static/{icon_name}"
         # SEC-13: Do not send GitHub PAT to public third-party repositories and never follow redirects with auth headers
-        is_official = str(repo or "").strip().lower() in OFFICIAL_REPO_ALIASES
+        is_official = is_official_repo(repo)
         icon_token = token if is_official else ""
         r = requests.get(raw_url, headers=_headers(icon_token), timeout=4, stream=True, allow_redirects=False)
         if r.status_code == 200:
@@ -408,7 +441,19 @@ def _swap_in(addon_id: str, staged: Path, keep_previous: bool = True) -> None:
         root = code_root() / addon_id
         root.mkdir(parents=True, exist_ok=True)
         final = root / f"{ver}_{int(time.time() * 1000)}_{os.urandom(3).hex()}"
-        os.replace(staged, final)   # 새 이름 — 겹치지 않는다
+        # Windows 백신·클라우드 동기화가 방금 해제된 대형 파일(.wasm 등) 핸들을 잠시 잡을 때 대비
+        last_err: Optional[OSError] = None
+        for attempt in range(6):
+            try:
+                os.replace(staged, final)   # 새 이름 — 겹치지 않는다
+                last_err = None
+                break
+            except PermissionError as exc:
+                last_err = exc
+                time.sleep(0.25 * (attempt + 1))
+        if last_err is not None:
+            shutil.copytree(staged, final)
+            shutil.rmtree(staged, ignore_errors=True)
         old = _pointer(addon_id).get("current", "")
         _write_pointer(addon_id, final.name, old if keep_previous else "")
         _cleanup(addon_id)
@@ -473,11 +518,13 @@ def _extract_zip_entries_safely(
     infos: List[zipfile.ZipInfo],
     prefix: str,
     staged: Path,
+    addon_id: str = "",
 ) -> None:
     """헤더 file_size 를 신뢰하지 않고 실제 해제 스트림 바이트를 상한 검사하며 안전하게 푼다."""
     staged_resolved = staged.resolve()
     total_actual = 0
     max_uncompressed = MAX_ZIP_BYTES * 3
+    skipped: List[str] = []
     for info in infos:
         name = info.filename.replace("\\", "/")
         if prefix and name.startswith(prefix):
@@ -491,7 +538,8 @@ def _extract_zip_entries_safely(
         ext = Path(parts[-1]).suffix.lower()
         if ext in _DANGEROUS_EXT:
             raise ValueError(f"허용되지 않는 파일입니다: {info.filename}")
-        if ext not in _ALLOWED_EXT:
+        if ext not in _ALLOWED_EXT and parts[-1].upper() not in _ALLOWED_BASENAMES:
+            skipped.append("/".join(parts))
             continue
         if info.file_size > max_uncompressed:
             raise ValueError("애드온 파일을 풀면 너무 큽니다.")
@@ -509,6 +557,17 @@ def _extract_zip_entries_safely(
                 if total_actual > max_uncompressed:
                     raise ValueError("애드온 파일을 풀면 너무 큽니다.")
                 out.write(chunk)
+    if skipped:
+        sample = ", ".join(skipped[:10])
+        more = f" 외 {len(skipped) - 10}건" if len(skipped) > 10 else ""
+        tag = f" {addon_id}" if addon_id else ""
+        logger.warning(
+            "[Addons]%s ZIP 설치 중 허용되지 않은 파일 %d건 제외: %s%s",
+            tag,
+            len(skipped),
+            sample,
+            more,
+        )
 
 
 def extract_zip(addon_id: str, data: bytes, expect_version: str) -> Path:
@@ -541,7 +600,7 @@ def extract_zip(addon_id: str, data: bytes, expect_version: str) -> Path:
         staged = tmp / "pkg"
         staged.mkdir()
         try:
-            _extract_zip_entries_safely(zf, infos, prefix, staged)
+            _extract_zip_entries_safely(zf, infos, prefix, staged, addon_id=addon_id)
             m = read_manifest(staged)
             if not m or m.get("id") != addon_id or str(m.get("version")) != expect_version:
                 raise ValueError("애드온 파일의 명세(addon.json)가 태그와 맞지 않습니다.")
@@ -621,7 +680,7 @@ def inspect_and_extract_uploaded_zip(data: bytes) -> Tuple[str, str, Path]:
         staged.mkdir()
 
         try:
-            _extract_zip_entries_safely(zf, infos, prefix, staged)
+            _extract_zip_entries_safely(zf, infos, prefix, staged, addon_id=aid)
             m = read_manifest(staged)
             if not m or m.get("id") != aid or str(m.get("version")) != ver:
                 raise ValueError("애드온 파일의 명세(addon.json)가 올바르지 않습니다.")
@@ -912,6 +971,9 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
 
     # GitHub에서 직접 설치한 애드온 및 사용자 등록 저장소(custom_addon_repos)도 카탈로그 조회 대상에 포함
     custom_repos_set: Set[str] = set()
+    custom_repos_lower: Set[str] = set()
+    installed_repo_addons: Dict[str, List[str]] = {}
+    is_custom_update_repo = official_repo.lower() not in OFFICIAL_REPO_ALIASES
     try:
         from backend.server_config import load_server_config
         cfg = load_server_config()
@@ -921,21 +983,28 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
                 gh_repo = str(st.get("github_repo") or "").strip()
                 if gh_repo and "/" in gh_repo:
                     cat_index[aid] = {"source": "community", "repo": gh_repo, "min_version": ""}
+                    installed_repo_addons.setdefault(gh_repo.lower(), []).append(aid)
         for cr in (cfg.get("custom_addon_repos") or []):
             if isinstance(cr, dict) and cr.get("repo"):
                 r_str = str(cr["repo"]).strip()
                 if "/" in r_str:
                     custom_repos_set.add(r_str)
+                    custom_repos_lower.add(r_str.lower())
     except Exception as e:
         logger.warning("[Addons] 추가 저장소 목록을 카탈로그에 반영하지 못했습니다: %s", e)
 
     by_repo: Dict[str, List[str]] = {}
+    by_repo_keys: Dict[str, str] = {}
     for aid, meta in cat_index.items():
-        by_repo.setdefault(meta["repo"], []).append(aid)
+        r_name = meta["repo"]
+        r_key = r_name.lower()
+        canonical = by_repo_keys.setdefault(r_key, r_name)
+        by_repo.setdefault(canonical, []).append(aid)
 
     # 특정 애드온 ID가 지정되지 않은 사용자 등록 저장소는 빈 리스트로 릴리즈 전수 파싱 대상에 포함
     for r_str in custom_repos_set:
-        if r_str not in by_repo:
+        if r_str.lower() not in by_repo_keys:
+            by_repo_keys[r_str.lower()] = r_str
             by_repo[r_str] = []
 
     items: Dict[str, Dict[str, Any]] = {}
@@ -1091,6 +1160,13 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
                             }
 
                 if not not_modified:
+                    # 단독 카탈로그 레포 릴리즈 본문에 JSON 명세 블록이 없으면 해당 태그의 addon.json을 1회 조회해 보완
+                    for it in repo_items.values():
+                        if not it.get("manifest"):
+                            ref = str(it.get("tag") or "HEAD")
+                            fetched_m = _fetch_github_repo_manifest(repo, ref, token)
+                            if fetched_m:
+                                it["manifest"] = fetched_m
                     for it in repo_items.values():
                         m = it.get("manifest") or {}
                         icon_val = m.get("icon")
@@ -1118,11 +1194,24 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
                 all_failed = False
             except Exception as re_err:
                 logger.info("[Addons] %s 릴리즈 목록을 읽지 못했습니다: %s", repo, re_err)
+                err_sources: List[str] = []
+                if is_custom_update_repo and repo_key == official_repo.lower():
+                    err_sources.append("update_repo")
+                if repo_key in custom_repos_lower:
+                    err_sources.append("custom_repo")
+                err_addon_ids = list(installed_repo_addons.get(repo_key, []))
+                if err_addon_ids:
+                    err_sources.append("installed_addon")
+                is_official_entry = is_official_repo(repo)
+                if not err_sources and is_official_entry:
+                    err_sources.append("official")
                 repo_errors.append({
                     "repo": repo,
                     "status": last_status,
                     "kind": "http" if last_status else "network",
-                    "is_official": repo.lower() in OFFICIAL_REPO_ALIASES,
+                    "is_official": is_official_entry,
+                    "sources": err_sources,
+                    "addon_ids": err_addon_ids,
                 })
 
         active_repo_keys = {r.lower() for r in by_repo}

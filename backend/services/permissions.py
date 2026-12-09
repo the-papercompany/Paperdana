@@ -324,6 +324,7 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], str] = {
     ("GET", "/api/libraries/{library_id}/collections"): "system_admin",
     ("POST", "/api/libraries/transfer/preview"): "system_admin",
     ("POST", "/api/libraries/transfer"): "system_admin",
+    ("PATCH", "/api/libraries/{library_id}/sharing"): "system_admin",
 
     # --- papers.py ---
     ("GET", "/api/papers"): "read_library",
@@ -417,6 +418,8 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], str] = {
     ("POST", "/api/system/connected-devices/disconnect-all"): "system_admin",
     ("POST", "/api/system/connected-devices/{target_device_id}/disconnect"): "system_admin",
     ("POST", "/api/system/firewall/toggle"): "system_admin",
+    ("POST", "/api/system/clipboard/read"): "system_admin",
+    ("POST", "/api/system/clipboard/write"): "system_admin",
     ("GET", "/api/system/check-update"): "system_admin",
     ("POST", "/api/system/verify-update-repo"): "system_admin",
     ("GET", "/api/system/feedback-diagnostics"): "read_library",

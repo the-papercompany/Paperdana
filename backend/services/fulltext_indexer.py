@@ -28,7 +28,6 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-from backend import config as _config
 from backend.config import (
     LIBRARY_WRITE_LOCK, PathSnapshot, get_library_context, get_or_create_library_id,
     is_library_setup_completed, load_state, resolve_library_path, utc_db_timestamp,
@@ -85,8 +84,11 @@ def _resolve_pdf(paper: Dict[str, Any]) -> Optional[Path]:
 
 
 def _same_library(snap: PathSnapshot) -> bool:
-    """작업 시작 때 고정한 서재가 아직 활성 서재인지 (루트 경로 비교)."""
+    """작업 시작 때 고정한 서재가 여전히 마운트되어 유효한지 확인한다."""
     try:
+        from backend.library_runtime import runtime_manager
+        if runtime_manager.is_mounted(snap.root):
+            return True
         current = PathSnapshot.from_context(get_library_context()).root
         return bool(current) and Path(current).resolve() == Path(snap.root).resolve()
     except Exception as e:
@@ -101,15 +103,23 @@ class FulltextIndexer:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
-        self._priority_ids: Set[int] = set()
+        self._priority_ids_by_lib: Dict[str, Set[int]] = {}
+        self._status_by_lib: Dict[str, Dict[str, Any]] = {}
         self._status: Dict[str, Any] = {
             "state": "idle", "library_id": "", "pending": 0, "current_paper_id": None,
             "last_error": "", "last_pass_at": "", "processed_last_pass": 0,
         }
         self._pruned_unknown = False
-        self._rebuild_requested = False
+        self._rebuild_requested_libs: Set[str] = set()
         self._consecutive_defer_passes = 0
         self._next_wait_sec: Optional[float] = None
+
+    @staticmethod
+    def _default_status(lib_id: str = "") -> Dict[str, Any]:
+        return {
+            "state": "idle", "library_id": lib_id, "pending": 0, "current_paper_id": None,
+            "last_error": "", "last_pass_at": "", "processed_last_pass": 0,
+        }
 
     # ------------------------------------------------------------------ 수명
     def start(self) -> None:
@@ -131,30 +141,44 @@ class FulltextIndexer:
         if t and t.is_alive():
             t.join(timeout=timeout)
 
-    def notify(self, paper_ids: Optional[Iterable[int]] = None) -> None:
-        """변경 신호. paper_ids 를 주면 그 논문을 먼저 처리한다."""
+    def notify(self, paper_ids: Optional[Iterable[int]] = None, library_id: Optional[str] = None) -> None:
+        """변경 신호. paper_ids 를 주면 해당 서재의 그 논문을 먼저 처리한다 (디스크 I/O 없음)."""
+        lid = str(library_id or "").strip()
+        if not lid:
+            try:
+                from backend.config import current_snapshot
+                lid = str(current_snapshot().library_id or "").strip()
+            except Exception as e:
+                logger.debug("[FulltextIndexer] notify library_id resolve skipped: %s", e)
         if paper_ids:
             with self._state_lock:
+                bucket = self._priority_ids_by_lib.setdefault(lid, set())
                 for pid in paper_ids:
                     try:
-                        self._priority_ids.add(int(pid))
+                        bucket.add(int(pid))
                     except (TypeError, ValueError):
                         continue
         self._wake.set()
 
-    def request_rebuild(self) -> None:
-        """전체 재색인 요청 (설정 > 'PDF 본문 색인' > 전체 재색인).
-
-        파일 삭제는 작업자 주기 맨 앞에서 한다. 진행 중인 주기가 있으면 그 주기를 끊고 다음 주기에서 지운다
-        (Windows 는 열린 연결이 있는 파일을 지울 수 없으므로 같은 스레드에서 연결이 없는 시점에 처리한다).
-        """
+    def request_rebuild(self, library_id: Optional[str] = None) -> None:
+        """전체 재색인 요청 (설정 > 'PDF 본문 색인' > 전체 재색인)."""
+        lid = str(library_id or "").strip()
+        if not lid:
+            try:
+                lid = get_or_create_library_id() if is_library_setup_completed() else ""
+            except Exception as e:
+                logger.debug("[FulltextIndexer] rebuild library_id resolve skipped: %s", e)
         with self._state_lock:
-            self._rebuild_requested = True
+            self._rebuild_requested_libs.add(lid)
         self._wake.set()
+
+    def _is_rebuild_requested(self, lib_id: str) -> bool:
+        with self._state_lock:
+            return (lib_id in self._rebuild_requested_libs) or ("" in self._rebuild_requested_libs)
 
     def _consume_rebuild(self, lib_id: str) -> bool:
         with self._state_lock:
-            if not self._rebuild_requested:
+            if lib_id not in self._rebuild_requested_libs and "" not in self._rebuild_requested_libs:
                 return False
         try:
             reset_index_file(lib_id)
@@ -163,8 +187,9 @@ class FulltextIndexer:
             self._wake.set()
             return False
         with self._state_lock:
-            self._rebuild_requested = False
-        logger.info("[FulltextIndexer] 전체 재색인: 색인 파일을 새로 만듭니다.")
+            self._rebuild_requested_libs.discard(lib_id)
+            self._rebuild_requested_libs.discard("")
+        logger.info("[FulltextIndexer] 전체 재색인: 색인 파일을 새로 만듭니다 (%s).", lib_id)
         return True
 
     def _loop(self) -> None:
@@ -176,7 +201,7 @@ class FulltextIndexer:
             if self._stop.is_set():
                 break
             try:
-                summary = self.run_pass(pause=PAUSE_BETWEEN_PAPERS_SEC)
+                summary = self._run_all_mounted_passes(pause=PAUSE_BETWEEN_PAPERS_SEC)
                 deferred = int(summary.get("deferred") or 0)
                 processed = int(summary.get("processed") or 0)
                 if deferred > 0 and processed == 0:
@@ -192,21 +217,57 @@ class FulltextIndexer:
                 logger.warning("[FulltextIndexer] 색인 주기 실패: %s", e)
                 self._set(last_error=str(e)[:300], state="idle")
 
+    def _run_all_mounted_passes(self, pause: float = 0.0) -> Dict[str, Any]:
+        """마운트된 모든 서재를 라운드로빈으로 순회하며 색인한다."""
+        from backend.library_runtime import runtime_manager, use_library_runtime
+        from backend.config import live_snapshot
+
+        agg: Dict[str, Any] = {"processed": 0, "pruned": 0, "missing": 0, "deferred": 0, "flags_changed": 0}
+        if not is_library_setup_completed():
+            return agg
+
+        # 기본 서재 런타임 등록 보장
+        def_snap = live_snapshot()
+        def_rt = runtime_manager.get_or_create_for_snapshot(def_snap, library_id=def_snap.library_id)
+        targets = runtime_manager.list_mounted() or [def_rt]
+
+        for rt in targets:
+            if self._stop.is_set() or not is_fulltext_enabled():
+                break
+            if rt.is_in_recovery_mode():
+                continue
+            with use_library_runtime(rt):
+                res = self.run_pass(pause=pause)
+                for k in ("processed", "pruned", "missing", "deferred", "flags_changed"):
+                    agg[k] += int(res.get(k) or 0)
+        return agg
+
     # ------------------------------------------------------------------ 상태
-    def _set(self, **kw: Any) -> None:
+    def _set(self, lib_id: Optional[str] = None, **kw: Any) -> None:
         with self._state_lock:
             self._status.update(kw)
+            target_lid = str(lib_id if lib_id is not None else kw.get("library_id") or self._status.get("library_id") or "").strip()
+            if target_lid:
+                st = self._status_by_lib.setdefault(target_lid, self._default_status(target_lid))
+                st.update(kw)
+                st["library_id"] = target_lid
 
     def status(self) -> Dict[str, Any]:
-        with self._state_lock:
-            snap = dict(self._status)
-        snap["enabled"] = is_fulltext_enabled()
-        snap["worker_running"] = bool(self._thread and self._thread.is_alive())
         lib_id = ""
         try:
             lib_id = get_or_create_library_id() if is_library_setup_completed() else ""
         except Exception as e:
             logger.debug("active library id read failed: %s", e)
+        with self._state_lock:
+            if lib_id and lib_id in self._status_by_lib:
+                snap = dict(self._status_by_lib[lib_id])
+            elif lib_id:
+                snap = self._default_status(lib_id)
+            else:
+                snap = dict(self._status)
+            rebuild_req = (lib_id in self._rebuild_requested_libs) or ("" in self._rebuild_requested_libs)
+        snap["enabled"] = is_fulltext_enabled()
+        snap["worker_running"] = bool(self._thread and self._thread.is_alive())
         snap["library_id"] = lib_id
         stats = {"indexed": 0, "no_text": 0, "encrypted": 0, "failed": 0, "missing": 0, "annotations": 0, "pages": 0}
         total = 0
@@ -224,7 +285,7 @@ class FulltextIndexer:
         if snap.get("state") != "indexing":
             snap["pending"] = max(0, total - done)
         snap["size_bytes"] = get_index_file_size(lib_id) if lib_id else 0
-        snap["rebuild_requested"] = self._rebuild_requested
+        snap["rebuild_requested"] = rebuild_req
         if not snap["enabled"]:
             snap["state"] = "disabled"
         return snap
@@ -240,6 +301,8 @@ class FulltextIndexer:
             self._pass_lock.release()
 
     def _run_pass_locked(self, max_papers: Optional[int], pause: float) -> Dict[str, Any]:
+        from backend.library_runtime import current_runtime, use_library_runtime
+
         summary: Dict[str, Any] = {"processed": 0, "pruned": 0, "missing": 0, "deferred": 0, "flags_changed": 0}
         if not is_fulltext_enabled():
             self._set(state="disabled")
@@ -250,72 +313,71 @@ class FulltextIndexer:
             summary["skipped"] = "unavailable"
             return summary
 
-        snap = PathSnapshot.from_context(get_library_context())
-        # get_active_library_id() 는 캐시만 돌려주므로 비어 있을 수 있다 → 확정·캐시까지 하는 함수를 쓴다
-        lib_id = snap.library_id or get_or_create_library_id()
+        rt = current_runtime()
+        snap = rt.snapshot
+        lib_id = rt.library_id or snap.library_id or get_or_create_library_id(snap.root)
         if not lib_id:
             summary["skipped"] = "no_library_id"
             return summary
 
-        token = _config._request_snapshot.set(snap)
-        try:
-            summary["rebuilt"] = self._consume_rebuild(lib_id)
-            self._prune_unknown_files_once()
-            papers = get_papers_for_fulltext_reconcile()
-            by_id = {int(p["id"]): p for p in papers}
-            with closing(open_index_connection(lib_id)) as conn:
-                summary["pruned"] = prune_orphan_docs(conn, by_id.keys())
-                conn.commit()
-                states = get_doc_states(conn)
-                todo, missing = self._plan(papers, states)
-                for pid in missing:
-                    p = by_id[pid]
-                    mark_paper_missing_in_index(conn, pid, p.get("uid") or "", _file_key(p), EXTRACTOR_VERSION)
-                summary["missing"] = len(missing)
-                conn.commit()
-
-                if max_papers is not None:
-                    todo = todo[:max_papers]
-                self._set(state="indexing" if todo else "idle", library_id=lib_id, pending=len(todo))
-
-                pending_flags: List[Tuple[int, int, str, str]] = []
-                for i, pid in enumerate(todo):
-                    if self._stop.is_set() or not is_fulltext_enabled() or self._rebuild_requested:
-                        break
-                    if not _same_library(snap):
-                        logger.info("[FulltextIndexer] 서재가 바뀌어 이번 주기를 멈춥니다.")
-                        break
-                    self._set(current_paper_id=pid, pending=len(todo) - i)
-                    outcome = self._index_one(conn, by_id[pid], snap=snap)
-                    if outcome is None:
-                        summary["deferred"] += 1
-                        continue
+        with use_library_runtime(rt):
+            try:
+                summary["rebuilt"] = self._consume_rebuild(lib_id)
+                self._prune_unknown_files_once()
+                papers = get_papers_for_fulltext_reconcile()
+                by_id = {int(p["id"]): p for p in papers}
+                with closing(open_index_connection(lib_id)) as conn:
+                    summary["pruned"] = prune_orphan_docs(conn, by_id.keys())
                     conn.commit()
-                    summary["processed"] += 1
-                    if outcome is not False:
-                        pending_flags.append(outcome)
-                    if len(pending_flags) >= FLAG_FLUSH_EVERY:
+                    states = get_doc_states(conn)
+                    todo, missing = self._plan(papers, states, lib_id=lib_id)
+                    for pid in missing:
+                        p = by_id[pid]
+                        mark_paper_missing_in_index(conn, pid, p.get("uid") or "", _file_key(p), EXTRACTOR_VERSION)
+                    summary["missing"] = len(missing)
+                    conn.commit()
+
+                    if max_papers is not None:
+                        todo = todo[:max_papers]
+                    self._set(lib_id=lib_id, state="indexing" if todo else "idle", library_id=lib_id, pending=len(todo))
+
+                    pending_flags: List[Tuple[int, int, str, str]] = []
+                    for i, pid in enumerate(todo):
+                        if self._stop.is_set() or not is_fulltext_enabled() or self._is_rebuild_requested(lib_id):
+                            break
+                        if not _same_library(snap):
+                            logger.info("[FulltextIndexer] 서재가 언마운트되어 이번 주기를 멈춥니다.")
+                            break
+                        self._set(lib_id=lib_id, current_paper_id=pid, pending=len(todo) - i)
+                        outcome = self._index_one(conn, by_id[pid], snap=snap)
+                        if outcome is None:
+                            summary["deferred"] += 1
+                            continue
+                        conn.commit()
+                        summary["processed"] += 1
+                        if outcome is not False:
+                            pending_flags.append(outcome)
+                        if len(pending_flags) >= FLAG_FLUSH_EVERY:
+                            from backend.db.connection import is_library_read_only
+                            if not is_library_read_only() and _same_library(snap):
+                                summary["flags_changed"] += set_paper_derived_flags(pending_flags, expected_library_id=lib_id)
+                            pending_flags = []
+                        if pause:
+                            time.sleep(pause)
+                    if pending_flags:
                         from backend.db.connection import is_library_read_only
                         if not is_library_read_only() and _same_library(snap):
                             summary["flags_changed"] += set_paper_derived_flags(pending_flags, expected_library_id=lib_id)
-                        pending_flags = []
-                    if pause:
-                        time.sleep(pause)
-                if pending_flags:
-                    from backend.db.connection import is_library_read_only
-                    if not is_library_read_only() and _same_library(snap):
-                        summary["flags_changed"] += set_paper_derived_flags(pending_flags, expected_library_id=lib_id)
-        finally:
-            _config._request_snapshot.reset(token)
-            self._set(state="idle", current_paper_id=None, last_pass_at=utc_db_timestamp(),
-                      processed_last_pass=summary["processed"])
-            if summary["processed"] > 0 or summary["deferred"] > 0:
-                gc.collect()
-            if self._rebuild_requested:
-                self._wake.set()
+            finally:
+                self._set(lib_id=lib_id, state="idle", current_paper_id=None, last_pass_at=utc_db_timestamp(),
+                          processed_last_pass=summary["processed"])
+                if summary["processed"] > 0 or summary["deferred"] > 0:
+                    gc.collect()
+                if self._is_rebuild_requested(lib_id):
+                    self._wake.set()
         return summary
 
-    def _plan(self, papers: List[Dict[str, Any]], states: Dict[int, Dict[str, Any]]) -> Tuple[List[int], List[int]]:
+    def _plan(self, papers: List[Dict[str, Any]], states: Dict[int, Dict[str, Any]], lib_id: str = "") -> Tuple[List[int], List[int]]:
         todo: List[int] = []
         missing: List[int] = []
         for p in papers:
@@ -337,8 +399,12 @@ class FulltextIndexer:
             if stale:
                 todo.append(pid)
         with self._state_lock:
-            prio = [pid for pid in todo if pid in self._priority_ids]
-            self._priority_ids.difference_update(prio)
+            prio_bucket = self._priority_ids_by_lib.get(lib_id, set()) | self._priority_ids_by_lib.get("", set())
+            prio = [pid for pid in todo if pid in prio_bucket]
+            if lib_id in self._priority_ids_by_lib:
+                self._priority_ids_by_lib[lib_id].difference_update(prio)
+            if "" in self._priority_ids_by_lib:
+                self._priority_ids_by_lib[""].difference_update(prio)
         prio_set = set(prio)
         rest = sorted((pid for pid in todo if pid not in prio_set), reverse=True)
         return prio + rest, missing

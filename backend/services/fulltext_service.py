@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from backend.config import get_or_create_library_id, is_library_setup_completed
 from backend.database import (
-    list_papers, split_search_scopes, free_search_terms, memo_search_terms, get_meta_match_ids, open_index_connection,
+    get_connection, list_papers, split_search_scopes, free_search_terms, memo_search_terms, get_meta_match_ids, open_index_connection,
 )
 from backend.db.fulltext_repo import ROWID_STRIDE, MAX_PAGE_NO
 from backend.fulltext_normalizer import (
@@ -510,6 +510,8 @@ def execute_paper_search(search: Optional[str], search_scope: str = "meta", sort
         for p in papers:
             p["notes_hit"] = False
 
+    _attach_abstract_hit_snippets(papers, clauses)
+
     for p in papers:
         h = hits.get(int(p["id"]))
         if h:
@@ -527,6 +529,66 @@ def execute_paper_search(search: Optional[str], search_scope: str = "meta", sort
 
     return {"papers": papers, "hits": hits, "terms": body_terms, "memo_terms": memo_terms, "scope": effective,
             "fulltext_ready": lib_id is not None, "has_scope_prefix": has_scope_any}
+
+
+def _attach_abstract_hit_snippets(papers: List[Dict[str, Any]], clauses: Sequence[Sequence[SearchTerm]]) -> None:
+    """요약 목록(summary=True)에서 생략된 초록(abstract)이 검색어와 일치하면 짧은 문맥 스니펫만 덧붙인다."""
+    if not papers or not clauses:
+        return
+    meta_terms: List[str] = []
+    seen_terms: set = set()
+    for clause in clauses:
+        for term in clause:
+            if term.negated:
+                continue
+            if term.kind == "free" or (term.kind == "scope" and term.scope == "meta"):
+                val = (term.value or "").strip()
+                if val and val not in seen_terms:
+                    seen_terms.add(val)
+                    meta_terms.append(val)
+    if not meta_terms:
+        return
+
+    norm_terms = [normalize_meta_text(t) for t in meta_terms if t]
+    norm_terms = [nt for nt in norm_terms if nt]
+    if not norm_terms:
+        return
+
+    # summary=True 응답은 abstract 본문을 싣지 않으므로 has_abstract=1 인 행만 일괄 조회
+    need_ids = [
+        int(p["id"]) for p in papers
+        if p.get("has_abstract") and not p.get("abstract")
+    ]
+    abs_map: Dict[int, str] = {}
+    if need_ids:
+        try:
+            with closing(get_connection()) as conn:
+                for start in range(0, len(need_ids), 500):
+                    chunk = need_ids[start:start + 500]
+                    ph = ",".join("?" * len(chunk))
+                    rows = conn.execute(
+                        f"SELECT id, abstract FROM papers WHERE id IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for r in rows:
+                        if r["abstract"]:
+                            abs_map[int(r["id"])] = str(r["abstract"])
+        except Exception as e:
+            logger.debug("abstract hit lookup failed: %s", e)
+
+    for p in papers:
+        abs_text = p.get("abstract") or abs_map.get(int(p["id"])) or ""
+        if not abs_text:
+            continue
+        norm_abs = normalize_meta_text(abs_text)
+        if not any(nt in norm_abs for nt in norm_terms):
+            continue
+        segs = memo_snippet_segments(abs_text, meta_terms, max_chars=96)
+        if segs:
+            p["abstract_hit_snippet"] = "".join(s.get("t", "") for s in segs).strip()
+        else:
+            clean = " ".join(abs_text.split())
+            p["abstract_hit_snippet"] = clean[:96] + ("..." if len(clean) > 96 else "")
 
 
 def memo_snippet_segments(notes: str, terms: Sequence[str], max_chars: int = 120) -> List[Dict[str, Any]]:

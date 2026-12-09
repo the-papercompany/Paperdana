@@ -186,26 +186,32 @@
     if (state.currentView === 'settings' || state.currentView === 'addons') return;
     if (window.Addons && window.Addons.overlayOpen()) return;   // 추가 기능 패널(예: OCR)이 머리 띠를 맡는다
     if (state.currentView === 'detail') {
-      // 상세 페이지: "검색어 · 이 논문 n곳" (검색 중일 때만, 누를 수 없음)
+      // 상세 페이지: 검색 중이면 좌 [←](서재 전체) + 우 "검색어 · 이 논문 n곳", 비검색이면 좌 [×](접기) + 우 "이 PDF 안"
       const d = detailCache;
       const paper = state.selectedPaper;
       const hits = d && paper && d.paperId === paper.id && d.hits ? d.hits : null;
+      el.removeAttribute('data-tooltip');
       if (!searchQueryActive() || !hits) {
-        el.innerHTML = '';
-        el.removeAttribute('data-tooltip');
+        el.innerHTML = `
+        <div class="addon-header-nav">
+          <button type="button" class="addon-header-icon-btn is-close" data-inspector-collapse="1" data-tooltip="인스펙터 접기" data-tooltip-pos="bottom" aria-label="인스펙터 접기">
+            ${icon('x', 'width="15" height="15"')}
+          </button>
+        </div>
+        <span class="ssp-header-title inspector-header-label">이 PDF 안</span>`;
         return;
       }
       const places = (hits.body_places || 0) + (hits.annot_count || 0);
-      // v0.10.5: '← 서재 전체' — 이 논문에서 찾다가 서재 전체 결과로 나가는 유일한 명시적 길
       el.innerHTML = `
+      <div class="addon-header-nav">
+        <button type="button" class="addon-header-icon-btn is-back" data-ft-all-library="1" data-tooltip="서재 전체에서 이 검색어 보기" data-tooltip-pos="bottom" aria-label="서재 전체에서 이 검색어 보기">
+          ${icon('arrow-left', 'width="15" height="15"')}
+        </button>
+      </div>
       <span class="ft-header-title">
         <span class="ft-header-query">${esc(currentQuery())}</span>
         <span class="ft-header-count">· 이 논문 ${places}곳</span>
-      </span>
-      <button type="button" class="ft-all-library" data-ft-all-library="1" data-tooltip="서재 전체에서 이 검색어 보기" data-tooltip-pos="bottom">
-        ${icon('arrow-left', 'width="13" height="13"')}<span>서재 전체</span>
-      </button>`;
-      el.removeAttribute('data-tooltip');
+      </span>`;
       return;
     }
     if (!isContextActive()) {
@@ -221,24 +227,29 @@
     const ftCount = fulltextPaperCount();
     const selected = state.selectedPaperIds ? state.selectedPaperIds.size : 0;
     const tip = `결과 ${total}편${ftCount ? ` · 본문 일치 ${ftCount}편` : ''}${selected ? ' · 누르면 검색 결과로' : ''}`;
+    el.removeAttribute('data-tooltip');
     if (selected) {
       el.innerHTML = `
+      <div class="addon-header-nav">
+        <button type="button" class="addon-header-icon-btn is-back" data-ft-back="1" data-tooltip="검색 결과 목록으로" data-tooltip-pos="bottom" aria-label="검색 결과 목록으로">
+          ${icon('arrow-left', 'width="15" height="15"')}
+        </button>
+      </div>
       <button type="button" class="ft-header-title is-back" data-ft-back="1" data-tooltip="${esc(tip)}" data-tooltip-pos="bottom">
         <span class="ft-header-query">${esc(currentQuery())}</span>
         <span class="ft-header-count">· ${total}편</span>
-      </button>
-      <button type="button" class="ft-all-library" data-ft-back="1" data-tooltip="서재 전체에서 이 검색어 보기" data-tooltip-pos="bottom">
-        ${icon('arrow-left', 'width="13" height="13"')}<span>서재 전체</span>
       </button>`;
-      el.removeAttribute('data-tooltip');
     } else {
       el.innerHTML = `
-      <button type="button" class="ft-header-title" data-ft-back="" tabindex="-1">
+      <div class="addon-header-nav">
+        <button type="button" class="addon-header-icon-btn is-close" data-inspector-collapse="1" data-tooltip="인스펙터 접기" data-tooltip-pos="bottom" aria-label="인스펙터 접기">
+          ${icon('x', 'width="15" height="15"')}
+        </button>
+      </div>
+      <span class="ft-header-title" data-tooltip="${esc(tip)}" data-tooltip-pos="bottom">
         <span class="ft-header-query">${esc(currentQuery())}</span>
         <span class="ft-header-count">· ${total}편</span>
-      </button>`;
-      el.setAttribute('data-tooltip', tip);
-      el.setAttribute('data-tooltip-pos', 'bottom');
+      </span>`;
     }
   }
 
@@ -431,6 +442,15 @@
     if (!el || el.dataset.ftBound === '1') return;
     el.dataset.ftBound = '1';
     el.addEventListener('click', (e) => {
+      const collapseBtn = e.target.closest('[data-inspector-collapse]');
+      if (collapseBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof window.collapseRightInspectorFromHeader === 'function') {
+          window.collapseRightInspectorFromHeader();
+        }
+        return;
+      }
       const all = e.target.closest('[data-ft-all-library]');
       if (all) {
         e.preventDefault();

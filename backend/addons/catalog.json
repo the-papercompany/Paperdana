@@ -5,6 +5,7 @@
     "citemap": { "source": "official", "repo": "the-papercompany/Paperdana" },
     "shelfstats": { "source": "official", "repo": "the-papercompany/Paperdana" },
     "crossread": { "source": "official", "repo": "the-papercompany/Paperdana" },
-    "metaeditplus": { "source": "official", "repo": "the-papercompany/Paperdana" }
+    "metaeditplus": { "source": "official", "repo": "the-papercompany/Paperdana" },
+    "rhwp_viewer": { "source": "official", "repo": "the-papercompany/PdAddon-rhwp-viewer", "categories": ["reading"] }
   }
 }

@@ -1140,9 +1140,22 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
   const titleText = paper.title || paper.filename || '무제 논문';
   if (dom.readerTitle) dom.readerTitle.textContent = titleText;
 
+  const isRestore = !!opts.fromTabRestore;
+  const restoredNotesOpen = (isRestore && typeof opts.notesOpen === 'boolean') ? opts.notesOpen : null;
+  const restoredNotesTab = (isRestore && ['paper', 'collection', 'annots', 'hits'].includes(opts.notesTab)) ? opts.notesTab : null;
+  const restoredActiveColId = (isRestore && Number.isFinite(Number(opts.activeColId)) && Number(opts.activeColId) > 0)
+    ? Number(opts.activeColId)
+    : null;
+  const restoredNotesMode = (isRestore && opts.notesMode === 'edit') ? 'edit' : 'preview';
+  const restoredLeftSidebarStage = (isRestore && [1, 2, 3].includes(Number(opts.leftSidebarStage)))
+    ? Number(opts.leftSidebarStage)
+    : null;
+
   // Setup Top Tab Strip (Paper Notes vs Collection Notes)
-  const prevTab = readerNotesActiveTab;
-  const prevColId = readerActiveColId;
+  const prevTab = (restoredNotesTab === 'paper' || restoredNotesTab === 'collection')
+    ? restoredNotesTab
+    : readerNotesActiveTab;
+  const prevColId = restoredActiveColId || readerActiveColId;
   setupReaderNotesTabStrip(paper, prevTab, prevColId);
   // 261108 PDF 인덱싱 계획 §7.4: '주석' 탭은 논문을 열 때마다 닫힌 상태로 시작하고 개수만 새로 받는다
   if (window.ReaderAnnotations) {
@@ -1164,13 +1177,16 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
     }
     readerNotesDirty = false;
   }
-  setReaderNotesMode('preview', false);
+  const canEditNotes = !window.PaperdanaCore || typeof window.PaperdanaCore.hasCapability !== 'function' || window.PaperdanaCore.hasCapability('edit_notes');
+  const openAnnotsTab = !!(opts.tab === 'annots' && window.ReaderAnnotations);
+  const openRestoredAuxTab = !!(!openAnnotsTab && isRestore && (restoredNotesTab === 'annots' || restoredNotesTab === 'hits') && window.ReaderAnnotations);
+  const wantEditMode = !!(restoredNotesMode === 'edit' && !openAnnotsTab && !openRestoredAuxTab && canEditNotes);
+  setReaderNotesMode(wantEditMode ? 'edit' : 'preview', false);
   window._lastPdfCopyInfo = entry.lastPdfCopyInfo || null;
 
   // Integrated PDF Reader View (#readerView):
   // 애드온 인스펙터(citemap/crossread 등)에서 열었으면 오버레이를 유지해 PDF와 나란히 볼 수 있게 하고,
   // 일반 진입이거나 주석 탭 명시 요청이면 오버레이를 닫아 통합 메모장(#sidebarRightReaderSlot)을 표시한다.
-  const openAnnotsTab = !!(opts.tab === 'annots' && window.ReaderAnnotations);
   const keepAddonOverlay = !openAnnotsTab && (
     (opts.preserveAddonOverlay === true) ||
     !!(window.Addons && typeof window.Addons.overlayOpen === 'function' && window.Addons.overlayOpen())
@@ -1180,18 +1196,26 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
   }
 
   if (typeof switchView === 'function') {
-    switchView('reader', false);
+    switchView('reader', false, { readerLeftSidebarStage: restoredLeftSidebarStage });
   }
   if (typeof updateHistory === 'function') {
     updateHistory('reader', paper.id, null, !!opts.fromTabRestore);
   }
 
-  // Auto open right sidebar notes slot based on user setting (default: false)
+  // 탭 전환 복귀(fromTabRestore) 시에는 해당 탭의 직전 메모 패널 상태(notesOpen)를 우선 복원하고,
+  // 새 PDF 탭 최초 오픈 시에만 전역 설정(paperdana_reader_auto_notes)을 적용한다.
   const autoOpenNotes = localStorage.getItem('paperdana_reader_auto_notes') === 'true';
+  const shouldOpenNotes = openAnnotsTab
+    ? true
+    : (restoredNotesOpen !== null ? restoredNotesOpen : autoOpenNotes);
   if (!keepAddonOverlay) {
-    toggleReaderNotes(autoOpenNotes || openAnnotsTab);
+    toggleReaderNotes(shouldOpenNotes);
   }
-  if (openAnnotsTab) window.ReaderAnnotations.open();
+  if (openAnnotsTab) {
+    window.ReaderAnnotations.open('annots');
+  } else if (openRestoredAuxTab && shouldOpenNotes && !keepAddonOverlay) {
+    window.ReaderAnnotations.open(restoredNotesTab);
+  }
 
   const targetRect = (Array.isArray(opts.rect) && opts.rect.length === 4) ? opts.rect : null;
   if (isCacheHit) {
@@ -1528,11 +1552,16 @@ async function closeReaderModal() {
   }
 }
 
+let readerNotesWantedOpen = false;
+
 function syncReaderNotesVisibilityFromStage(rightStage) {
   if (!isPdfReaderActive()) return;
   if (Number(rightStage) === 2) readerNotesCollapsedReturnStage = null;
   const addonOpen = !!(window.Addons && typeof window.Addons.overlayOpen === 'function' && window.Addons.overlayOpen());
   const nextOpen = (Number(rightStage) === 1) && !addonOpen;
+  if (!addonOpen) {
+    readerNotesWantedOpen = nextOpen;
+  }
   if (isReaderNotesOpen !== nextOpen) {
     isReaderNotesOpen = nextOpen;
     try {
@@ -1557,6 +1586,7 @@ function toggleReaderNotes(forceState, animateOverride) {
   const prevStage = Number((window.state && window.state.rightSidebarStage) || 2);
   const currentlyOpen = (prevStage === 1) && !addonOpen;
   const willOpen = (forceState !== undefined) ? !!forceState : !currentlyOpen;
+  readerNotesWantedOpen = willOpen;
   const shouldAnimate = (animateOverride !== undefined)
     ? !!animateOverride
     : !(window.WorkspaceTabs && (window.WorkspaceTabs.isSwitching() || window.WorkspaceTabs.isApplyingHistory()));
@@ -1594,6 +1624,24 @@ function checkIsReaderNotesOpen() {
   return !!(isPdfReaderActive() && window.state && window.state.rightSidebarStage === 1 && !addonOpen);
 }
 window.isReaderNotesOpen = checkIsReaderNotesOpen;
+
+// WorkspaceTabs: 탭 전환 시 현재 리더의 메모 패널 상태(열림/탭/컬렉션/편집모드) 스냅샷 반환
+function getReaderNotesUiState() {
+  const addonOpen = !!(window.Addons && typeof window.Addons.overlayOpen === 'function' && window.Addons.overlayOpen());
+  const annotsKind = (window.ReaderAnnotations && typeof window.ReaderAnnotations.getOpenKind === 'function')
+    ? window.ReaderAnnotations.getOpenKind()
+    : null;
+  const notesTab = (annotsKind === 'annots' || annotsKind === 'hits')
+    ? annotsKind
+    : (readerNotesActiveTab === 'collection' ? 'collection' : 'paper');
+  return {
+    notesOpen: addonOpen ? !!readerNotesWantedOpen : checkIsReaderNotesOpen(),
+    notesTab,
+    activeColId: (readerActiveColId && Number(readerActiveColId) > 0) ? Number(readerActiveColId) : null,
+    notesMode: (readerNotesMode === 'edit') ? 'edit' : 'preview',
+  };
+}
+window.getReaderNotesUiState = getReaderNotesUiState;
 
 // RFC-2026-ADDON-003: Get PDF viewport bounds and margins
 function getReaderViewportBounds() {

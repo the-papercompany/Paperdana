@@ -445,79 +445,19 @@ function alertAsync({ title, subtitle = '', body, message = '', confirmText = '�
 }
 
 function handleLibraryMismatchConflict(errData) {
-  // 261107 DAT-01 후속(오너 피드백): 서재 ID 가 다르면 '서재 전환 감지' 흐름으로 일원화한다
-  // (내 서재로 되돌린 뒤 막힌 메모를 이어서 저장 / 새 서재로 이동). 경로만 어긋나는 예외는 아래 기존 안내를 쓴다.
-  if (errData && errData.current_library_id && errData.current_library_id !== state.activeLibraryId
-      && typeof window.handleLibraryDrift === 'function') {
-    window.handleLibraryDrift(errData.current_library_id, errData.current_library_name || '', {
+  // 다중 서재 동시 서빙: 409 LIBRARY_MISMATCH 는 이 창의 서재가 삭제·이동되었거나 더 이상 열 수 없는 예외 상태다.
+  if (typeof window.handleLibraryUnavailable === 'function') {
+    window.handleLibraryUnavailable('not_found', {
       fromConflict: true,
-      serverPath: errData.current_library_path || ''
+      fallbackLibraryId: (errData && errData.current_library_id) || '',
+      fallbackLibraryPath: (errData && errData.current_library_path) || ''
     });
     return;
   }
-  let currentLibName = errData.current_library_name || errData.current_library_path || '다른 서재';
-  const myLibPath = errData.client_library_path || (libraryState?.current?.path) || state.activeLibraryPath || '';
-  let myLibName = errData.client_library_name || (libraryState?.current?.name) || myLibPath || '이전 서재';
-
-  // 두 서재의 표시 명칭이 완전히 동일할 경우 (예: 둘 다 기본값 '내 페이퍼다나 서재'인 경우) 고유 ID 앞자리로 구별
-  if (myLibName === currentLibName && errData.client_library_id && errData.current_library_id) {
-    const cIdShort = String(errData.client_library_id).slice(0, 8);
-    const sIdShort = String(errData.current_library_id).slice(0, 8);
-    if (cIdShort !== sIdShort) {
-      myLibName = `${myLibName} (${cIdShort})`;
-      currentLibName = `${currentLibName} (${sIdShort})`;
-    }
+  if (typeof showToast === 'function') {
+    showToast('현재 서재를 찾을 수 없어 새로고침합니다.', 'warning');
   }
-
-  let currentNotes = '';
-  if (dom.detailNotesTextarea) {
-    currentNotes = dom.detailNotesTextarea.value;
-  }
-
-  const bodyHtml = `
-    <div style="display: flex; flex-direction: column; gap: 0.85rem; line-height: 1.5; font-size: 0.92rem; color: var(--text-main);">
-      <div style="background: rgba(220, 53, 69, 0.1); border: 1px solid rgba(220, 53, 69, 0.3); border-radius: var(--radius-paper-md); padding: 0.75rem 1rem; color: #e06c75; font-size: 0.9rem;">
-        충돌 방지를 위해 저장이 중단되었습니다.<br>
-        작성 중이던 내용은 화면에 그대로 남아 있습니다.
-      </div>
-      <div style="background: var(--bg-secondary); padding: 0.8rem 1rem; border-radius: var(--radius-paper-md); border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 0.35rem;">
-        <div>• <strong>현재 작업 중인 서재:</strong> <span style="color: var(--accent-blue); font-weight: 600;">${escapeHtml(myLibName)}</span></div>
-        <div>• <strong>서버의 현재 활성 서재:</strong> <span style="color: var(--warning-amber-text); font-weight: 600;">${escapeHtml(currentLibName)}</span></div>
-      </div>
-      <div style="font-size: 0.84rem; color: var(--text-dim); line-height: 1.45;">
-        작업을 계속하려면 서버를 내 서재로 복원하거나, 작성 내용을 복사해 두세요.
-      </div>
-    </div>
-  `;
-
-  openSystemConfirmModal({
-    title: '서재 불일치 감지',
-    subtitle: '다른 기기(또는 창)에서 서재가 전환되었습니다.',
-    body: bodyHtml,
-    confirmText: `내 서재(${escapeHtml(myLibName)})로 복원`,
-    confirmClass: 'btn-danger',
-    altText: currentNotes ? '메모 복사' : null,
-    altClass: 'btn-secondary',
-    cancelText: '닫기',
-    onConfirm: async () => {
-      if (myLibPath) {
-        try {
-          await switchLibrary(myLibPath);
-        } catch (e) {
-          showToast(`서재 복원 실패`, 'error');
-        }
-      }
-    },
-    onAlt: () => {
-      if (currentNotes) {
-        navigator.clipboard.writeText(currentNotes).then(() => {
-          showToast('메모 클립보드 복사 완료', 'success');
-        }).catch(() => {
-          showToast('클립보드 복사 실패', 'error');
-        });
-      }
-    }
-  });
+  setTimeout(() => { window.location.reload(); }, 400);
 }
 
 function initSystemConfirmListeners() {
@@ -1982,7 +1922,95 @@ async function openRemoteAccessConfigModal() {
   trapModalFocus(dom.remoteAccessConfigModal);
   // A1 (v0.10.11): 설정 화면이면 모달 대신 정보 창에 연다
   if (window.SettingsSidePanel) window.SettingsSidePanel.adopt(dom.remoteAccessConfigModal, closeRemoteAccessConfigModal, '권한 설정');
-  await loadRemoteAccessKeys();
+  await Promise.all([loadRemoteAccessKeys(), loadRemoteSharedLibraries()]);
+}
+
+async function loadRemoteSharedLibraries() {
+  const listEl = document.getElementById('remoteSharedLibsList');
+  const tagEl = document.getElementById('remoteSharedLibsStatusTag');
+  if (!listEl) return;
+  try {
+    const doFetch = window.adminFetch || fetch;
+    const res = await doFetch('/api/libraries');
+    if (!res.ok) {
+      listEl.innerHTML = '<div class="remote-shared-lib-empty">서재 목록을 불러올 수 없습니다.</div>';
+      return;
+    }
+    const data = await res.json();
+    const libs = Array.isArray(data.accessible_libraries) ? data.accessible_libraries : [];
+    const renderList = (items) => {
+      const sharedCount = items.filter(l => !!l.is_shared).length;
+      if (tagEl) tagEl.textContent = sharedCount > 0 ? `${sharedCount}개 공유` : '공유 없음';
+      if (!items.length) {
+        listEl.innerHTML = '<div class="remote-shared-lib-empty">등록된 서재가 없습니다.</div>';
+        return;
+      }
+      listEl.innerHTML = '';
+      items.forEach((lib) => {
+        const row = document.createElement('div');
+        row.className = 'remote-shared-lib-row';
+
+        const info = document.createElement('div');
+        info.className = 'remote-shared-lib-info';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'remote-shared-lib-name';
+        nameEl.textContent = lib.name || lib.id || '서재';
+        const metaEl = document.createElement('span');
+        metaEl.className = 'remote-shared-lib-meta';
+        const countLabel = `${Number(lib.papers_count || 0)}편`;
+        metaEl.textContent = lib.is_default ? `${countLabel} · 기본 서재` : countLabel;
+        info.appendChild(nameEl);
+        info.appendChild(metaEl);
+
+        const label = document.createElement('label');
+        label.className = 'remote-shared-lib-toggle';
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = !!lib.is_shared;
+        chk.setAttribute('aria-label', `${lib.name || '서재'} 원격 공유`);
+        const txt = document.createElement('span');
+        txt.textContent = lib.is_shared ? '공유' : '비공유';
+        label.appendChild(chk);
+        label.appendChild(txt);
+
+        chk.addEventListener('change', async () => {
+          const desired = Boolean(chk.checked);
+          chk.disabled = true;
+          try {
+            const patchRes = await doFetch(`/api/libraries/${encodeURIComponent(lib.id)}/sharing`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ shared: desired }),
+            });
+            if (!patchRes.ok) {
+              const err = await patchRes.json().catch(() => ({}));
+              throw new Error(err.detail || '공유 설정 변경 실패');
+            }
+            lib.is_shared = desired;
+            txt.textContent = desired ? '공유' : '비공유';
+            const nextCount = items.filter(l => !!l.is_shared).length;
+            if (tagEl) tagEl.textContent = nextCount > 0 ? `${nextCount}개 공유` : '공유 없음';
+            if (typeof window.loadLibraries === 'function') {
+              window.loadLibraries().catch(() => {});
+            }
+            showToast(`'${lib.name || '서재'}' 원격 공유 ${desired ? '켜짐' : '꺼짐'}`, 'success');
+          } catch (err) {
+            chk.checked = !desired;
+            showToast(err.message || '원격 공유 설정 변경에 실패했습니다.', 'error');
+          } finally {
+            chk.disabled = false;
+          }
+        });
+
+        row.appendChild(info);
+        row.appendChild(label);
+        listEl.appendChild(row);
+      });
+    };
+    renderList(libs);
+  } catch (err) {
+    listEl.innerHTML = '<div class="remote-shared-lib-empty">서재 목록을 불러올 수 없습니다.</div>';
+  }
 }
 
 function closeRemoteAccessConfigModal() {
@@ -3051,13 +3079,20 @@ function initSystemUpdateUI() {
               await saveUserSettings(false, false);
             }
 
+            // 디버그 샌드박스(tray_app.py)는 기본 설정 포트 8282를 자동으로 8283으로 격리 기동한다
+            const isDevSandbox = Boolean(
+              state.isDevWorkspace ||
+              (window.__PAPERDANA_DESKTOP_SHELL__ && window.__PAPERDANA_DESKTOP_SHELL__.isDebug)
+            );
+            const expectedRestartPort = (isDevSandbox && effectivePort === 8282) ? 8283 : effectivePort;
+
             const isPortChanged = Boolean(
               hasExplicitPort &&
               currentBrowserPort &&
-              effectivePort &&
-              effectivePort !== currentBrowserPort
+              expectedRestartPort &&
+              expectedRestartPort !== currentBrowserPort
             );
-            const targetPort = isPortChanged ? effectivePort : null;
+            const targetPort = isPortChanged ? expectedRestartPort : null;
 
             const res = await adminFetch('/api/system/restart', { method: 'POST' });
             if (!res.ok) {

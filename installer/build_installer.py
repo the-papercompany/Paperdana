@@ -990,13 +990,13 @@ def _build_launcher_webfont_resources() -> list[tuple[Path, str]]:
     return res
 
 
-def build_launcher_only(out_dir: Path | None = None) -> Path:
+def build_launcher_only(out_dir: Path | None = None, icon_ico: Path | None = None) -> Path:
     """개발/테스트용 Paperdana.exe + WebView2 DLL 3종을 LAUNCHER_BIN_DIR 에 컴파일·배치한다."""
     version = read_app_version()
     csc = find_csc_exe()
-    icon_ico = APP_ROOT / "static" / "favicon.ico"
-    if not icon_ico.is_file():
-        raise RuntimeError(f"아이콘 파일이 없습니다: {icon_ico}")
+    resolved_ico = Path(icon_ico) if icon_ico is not None else (APP_ROOT / "static" / "favicon.ico")
+    if not resolved_ico.is_file():
+        raise RuntimeError(f"아이콘 파일이 없습니다: {resolved_ico}")
     webview2_dir = ensure_webview2_sdk()
     target_dir = out_dir or LAUNCHER_BIN_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -1007,7 +1007,7 @@ def build_launcher_only(out_dir: Path | None = None) -> Path:
             csc,
             SRC_DIR / "Launcher.cs",
             launcher_exe,
-            icon_ico,
+            resolved_ico,
             version,
             _launcher_compile_refs(webview2_dir),
             resources=ui_res or None,

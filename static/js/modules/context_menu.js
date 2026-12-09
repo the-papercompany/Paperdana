@@ -265,7 +265,9 @@
     lastAnchorClose = null;
 
     closeAll();
-    closePopovers();
+    if (opts.preservePopovers !== true) {
+      closePopovers();
+    }
 
     if (!menuEl.getAttribute('role')) {
       menuEl.setAttribute('role', 'menu');
@@ -276,6 +278,10 @@
     menuEl.hidden = false;
     menuEl.style.left = '0px';
     menuEl.style.top = '0px';
+
+    if (global.PaperdanaCore && typeof global.PaperdanaCore.pruneOrphanDividers === 'function') {
+      global.PaperdanaCore.pruneOrphanDividers(menuEl);
+    }
 
     const rect = menuEl.getBoundingClientRect();
     const mw = Math.max(rect.width || 0, menuEl.offsetWidth || 0) || 195;
@@ -353,12 +359,27 @@
       const isReadOnly = Boolean(editableEl.readOnly || editableEl.getAttribute('aria-readonly') === 'true');
 
       if (isInputOrTextarea) {
-        const start = typeof editableEl.selectionStart === 'number' ? editableEl.selectionStart : 0;
-        const end = typeof editableEl.selectionEnd === 'number' ? editableEl.selectionEnd : 0;
-        const selectedText = end > start ? editableEl.value.slice(start, end) : '';
+        let start = 0;
+        let end = 0;
+        let supportsRange = false;
+        try {
+          if (typeof editableEl.selectionStart === 'number' && typeof editableEl.selectionEnd === 'number') {
+            start = editableEl.selectionStart;
+            end = editableEl.selectionEnd;
+            supportsRange = true;
+          }
+        } catch (_) {
+          // input[type="number"], input[type="email"] 등 selectionStart 미지원 입력
+          const len = String(editableEl.value || '').length;
+          start = len;
+          end = len;
+          supportsRange = false;
+        }
+        const selectedText = supportsRange && end > start ? editableEl.value.slice(start, end) : '';
         return {
           isEditable: true,
           isInputOrTextarea: true,
+          supportsRange,
           isReadOnly,
           isPassword,
           targetEl: editableEl,
@@ -410,8 +431,97 @@
     return null;
   }
 
+  let shellClipboardSeq = 0;
+  let shellClipboardBound = false;
+  const shellClipboardPending = new Map();
+
+  function hasShellClipboardBridge() {
+    const shell = global.__PAPERDANA_DESKTOP_SHELL__;
+    const wv = global.chrome && global.chrome.webview;
+    return Boolean(
+      shell &&
+      shell.clipboardBridge === true &&
+      wv &&
+      typeof wv.postMessage === 'function' &&
+      typeof wv.addEventListener === 'function'
+    );
+  }
+
+  function ensureShellClipboardBridge() {
+    if (shellClipboardBound || !hasShellClipboardBridge()) return;
+    shellClipboardBound = true;
+    global.chrome.webview.addEventListener('message', (evt) => {
+      const data = evt && evt.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type !== 'paperdana:clipboard_read_result' && data.type !== 'paperdana:clipboard_write_result') {
+        return;
+      }
+      const reqId = String(data.id || '');
+      const pending = shellClipboardPending.get(reqId);
+      if (!pending) return;
+      shellClipboardPending.delete(reqId);
+      clearTimeout(pending.timer);
+      pending.resolve(data);
+    });
+  }
+
+  function requestShellClipboard(type, extra) {
+    if (!hasShellClipboardBridge()) return Promise.resolve(null);
+    ensureShellClipboardBridge();
+    return new Promise((resolve) => {
+      const id = `pd-clip-${++shellClipboardSeq}`;
+      const timer = setTimeout(() => {
+        if (shellClipboardPending.delete(id)) {
+          resolve(null);
+        }
+      }, 1500);
+      shellClipboardPending.set(id, { resolve, timer });
+      try {
+        global.chrome.webview.postMessage(Object.assign({ type, id }, extra || {}));
+      } catch (_) {
+        if (shellClipboardPending.delete(id)) {
+          clearTimeout(timer);
+          resolve(null);
+        }
+      }
+    });
+  }
+
+  function isLoopbackHost() {
+    try {
+      const h = String((global.location && global.location.hostname) || '').toLowerCase();
+      return h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function fallbackTextareaCopy(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus({ preventScroll: true });
+      ta.select();
+      const ok = Boolean(document.execCommand && document.execCommand('copy'));
+      document.body.removeChild(ta);
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function writeClipboardText(text) {
     if (!text) return false;
+    if (hasShellClipboardBridge()) {
+      const res = await requestShellClipboard('paperdana:clipboard_write', { text });
+      if (res && res.ok === true) return true;
+    }
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       try {
         await navigator.clipboard.writeText(text);
@@ -420,11 +530,44 @@
         // Fallback below
       }
     }
-    try {
-      return Boolean(document.execCommand && document.execCommand('copy'));
-    } catch (_) {
-      return false;
+    if (fallbackTextareaCopy(text)) {
+      return true;
     }
+    if (isLoopbackHost() && typeof fetch === 'function') {
+      try {
+        const res = await fetch('/api/system/clipboard/write', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Paperdana-Clipboard-Action': 'write',
+          },
+          body: JSON.stringify({ text }),
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data && data.ok === true) return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  async function readClipboardTextLocalFallback() {
+    if (!isLoopbackHost() || typeof fetch !== 'function') return null;
+    try {
+      const res = await fetch('/api/system/clipboard/read', {
+        method: 'POST',
+        headers: {
+          'X-Paperdana-Clipboard-Action': 'read',
+        },
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      if (data && data.ok === true && typeof data.text === 'string') {
+        return data.text;
+      }
+    } catch (_) {}
+    return null;
   }
 
   function restoreEditableSelection(ctx) {
@@ -434,7 +577,7 @@
     } catch (_) {
       ctx.targetEl.focus();
     }
-    if (ctx.isInputOrTextarea && typeof ctx.targetEl.setSelectionRange === 'function') {
+    if (ctx.isInputOrTextarea && ctx.supportsRange !== false && typeof ctx.targetEl.setSelectionRange === 'function') {
       try {
         ctx.targetEl.setSelectionRange(ctx.selStart, ctx.selEnd);
       } catch (_) {}
@@ -452,14 +595,46 @@
     restoreEditableSelection(ctx);
     if (ctx.isInputOrTextarea) {
       const el = ctx.targetEl;
-      const start = typeof el.selectionStart === 'number' ? el.selectionStart : ctx.selStart;
-      const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : ctx.selEnd;
-      if (typeof el.setRangeText === 'function') {
-        el.setRangeText(text, start, end, 'end');
+      let start = ctx.selStart;
+      let end = ctx.selEnd;
+      let canRange = ctx.supportsRange !== false;
+      if (canRange) {
+        try {
+          if (typeof el.selectionStart === 'number') start = el.selectionStart;
+          if (typeof el.selectionEnd === 'number') end = el.selectionEnd;
+        } catch (_) {
+          canRange = false;
+        }
+      }
+      const prevVal = String(el.value || '');
+      const expectedVal = canRange
+        ? prevVal.slice(0, start) + text + prevVal.slice(end)
+        : prevVal + text;
+
+      // Undo 스택 보존을 위해 execCommand('insertText'/'delete') 우선 시도
+      if (canRange && document.activeElement === el && typeof document.execCommand === 'function') {
+        try {
+          const applied = text === ''
+            ? Boolean(document.execCommand('delete', false))
+            : Boolean(document.execCommand('insertText', false, text));
+          if (applied && el.value === expectedVal) {
+            return true;
+          }
+        } catch (_) {}
+      }
+
+      if (canRange && typeof el.setRangeText === 'function') {
+        try {
+          el.setRangeText(text, start, end, 'end');
+        } catch (_) {
+          el.value = expectedVal;
+        }
       } else {
-        el.value = el.value.slice(0, start) + text + el.value.slice(end);
-        const caret = start + text.length;
-        try { el.setSelectionRange(caret, caret); } catch (_) {}
+        el.value = expectedVal;
+        if (canRange && typeof el.setSelectionRange === 'function') {
+          const caret = start + text.length;
+          try { el.setSelectionRange(caret, caret); } catch (_) {}
+        }
       }
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -467,7 +642,9 @@
     }
     if (document.execCommand) {
       try {
-        return Boolean(document.execCommand('insertText', false, text));
+        return text === ''
+          ? Boolean(document.execCommand('delete', false))
+          : Boolean(document.execCommand('insertText', false, text));
       } catch (_) {}
     }
     return false;
@@ -478,18 +655,28 @@
     if (action === 'copy') {
       if (ctx.hasSelection && !ctx.isPassword) {
         await writeClipboardText(ctx.selectedText);
+        if (ctx.isEditable) restoreEditableSelection(ctx);
       }
       return;
     }
     if (action === 'cut') {
       if (!ctx.isEditable || ctx.isReadOnly || !ctx.hasSelection || ctx.isPassword) return;
-      await writeClipboardText(ctx.selectedText);
-      insertTextIntoTarget(ctx, '');
+      const copied = await writeClipboardText(ctx.selectedText);
+      if (copied) {
+        insertTextIntoTarget(ctx, '');
+      }
       return;
     }
     if (action === 'paste') {
       if (!ctx.isEditable || ctx.isReadOnly) return;
       restoreEditableSelection(ctx);
+      if (hasShellClipboardBridge()) {
+        const res = await requestShellClipboard('paperdana:clipboard_read');
+        if (res && res.ok === true && typeof res.text === 'string') {
+          insertTextIntoTarget(ctx, res.text);
+          return;
+        }
+      }
       if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
         try {
           const clipText = await navigator.clipboard.readText();
@@ -498,16 +685,23 @@
             return;
           }
         } catch (_) {
-          // Fallback to execCommand below
+          // Fallback below
         }
       }
       let pasted = false;
       try {
+        restoreEditableSelection(ctx);
         pasted = Boolean(document.execCommand && document.execCommand('paste'));
       } catch (_) {
         pasted = false;
       }
-      if (!pasted && typeof global.showToast === 'function') {
+      if (pasted) return;
+      const localClipText = await readClipboardTextLocalFallback();
+      if (typeof localClipText === 'string') {
+        insertTextIntoTarget(ctx, localClipText);
+        return;
+      }
+      if (typeof global.showToast === 'function') {
         global.showToast('브라우저 보안 정책으로 붙여넣기가 제한되었습니다. Ctrl+V를 사용해 주세요.', 'info', 2600);
       }
       return;
@@ -576,6 +770,7 @@
       y: e.clientY,
       placement: 'cursor',
       closeOnScroll: true,
+      preservePopovers: true,
       onClose: () => {
         editCtx = null;
       },
@@ -587,12 +782,19 @@
     if (!menu || menu.dataset.bound === '1') return;
     menu.dataset.bound = '1';
 
-    // Keep text selection & input focus intact while clicking menu items
+    // Keep text selection & input focus intact while clicking menu items,
+    // and prevent outside-click listeners from closing underlying popovers (e.g. #addonGithubPopover).
+    menu.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    });
+
     menu.addEventListener('mousedown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
     });
 
     menu.addEventListener('click', (e) => {
+      e.stopPropagation();
       const btn = e.target.closest('[data-edit-action]');
       if (!btn || btn.disabled) return;
       const action = btn.getAttribute('data-edit-action');

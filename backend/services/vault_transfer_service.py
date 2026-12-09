@@ -28,7 +28,6 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.config import (
     LIBRARY_ROOT,
-    LIBRARY_WRITE_LOCK,
     ensure_library_structure,
     get_active_library_name,
     get_library_name_from_path,
@@ -454,7 +453,8 @@ def transfer_to_library(
     source_name = get_active_library_name() or get_library_name_from_path(source_root)
     target_name = get_library_name_from_path(target_root)
 
-    with LIBRARY_WRITE_LOCK:
+    from backend.library_runtime import acquire_ordered_library_locks
+    with acquire_ordered_library_locks(source_root, target_root):
         # 1. Acquire short-lived `.paperdana.lock` on Target Vault B (prevents TOCTOU split-brain)
         with _acquire_target_vault_lock(target_root):
             # 2. Collect batch from Source Library A

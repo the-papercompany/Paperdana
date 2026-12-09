@@ -1045,10 +1045,7 @@ html:not([data-desktop-titlebar="on"]) .brand-version.has-update::after {
   height: 24px;
 }
 
-/* 리스트형 검색 중 본문 일치 열이 있으면 첫 줄 마커 묶음도 한 칸(20px + 간격 3px) 비킨다 (v0.10.9) */
-.paper-grid.view-layout-list.has-bodyhit-column .list-col-markers {
-  margin-right: 23px;
-}
+/* 리스트형 윗줄 커스텀 마커는 오른쪽 끝을 그대로 사용한다(아랫줄 검색 일치 칩 때문에 왼쪽 제목 공간을 빼앗지 않음). */
 
 .paper-grid.view-layout-list .list-col-markers.no-markers {
   width: 0;
@@ -1058,6 +1055,13 @@ html:not([data-desktop-titlebar="on"]) .brand-version.has-update::after {
 /* 리스트형 마커 (v0.10.8): 평소에는 면·테두리 없이 켜진 마커 아이콘만 — 행(띠) 안의 캡슐(띠 안의 띠)을 없애고,
    두 번째 줄의 메모·연결 문서 표시와 크기(14px)·간격(3px)·오른쪽 끝선을 맞춘다.
    마커 자리에 마우스를 올리면 아래 :hover 규칙대로 다섯 개 토글 캡슐이 떠서 펼쳐진다. */
+.paper-grid.view-layout-list .card-marker-capsule.has-markers:not(:hover),
+.paper-grid.view-layout-list .card-marker-capsule.no-markers:not(:hover) {
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
 .paper-grid.view-layout-list .card-marker-capsule.has-markers:not(:hover) .marker-collapsed-pills {
   padding: 0;
 }
@@ -1195,6 +1199,7 @@ html:not([data-desktop-titlebar="on"]) .brand-version.has-update::after {
   align-self: center;
   gap: 0;
   overflow: auto;
+  overscroll-behavior-y: none;
   padding: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-paper-md);
@@ -1824,7 +1829,7 @@ html[data-texture]:not([data-texture="none"]):not([data-texture-bg="off"]) .pape
   border: none !important;
 }
 
-.paper-grid.hide-thumbnails .card-marker-capsule {
+.paper-grid.hide-thumbnails:not(.view-layout-list) .card-marker-capsule {
   background: var(--overlay-capsule-bg);
   border: none !important;
 }
@@ -2432,12 +2437,25 @@ html[data-texture]:not([data-texture="none"]):not([data-texture-bg="off"]) .pape
   font-weight: 600;
 }
 
+/* 서지 검색어 인라인 강조 (리스트·카드·시트·상세·인스펙터 공용) */
+.paper-card mark.search-hit,
+.sidebar-right-inspector mark.search-hit,
+.detail-view mark.search-hit {
+  background: var(--search-hit-bg);
+  color: var(--search-hit-fg);
+  border-radius: var(--radius-paper-xs);
+  padding: 0 0.14em;
+  font-weight: inherit;
+}
+
 .sys-chip.chip-files {
   color: var(--marker-attachment);
 }
 
 /* 261108 PDF 인덱싱 계획 §7.2: '본문도' 검색에서 본문·주석이 일치한 카드 표시 */
-.sys-chip.chip-bodyhit {
+/* 261209 서지 검색 비노출 필드(부제·초록·키워드·태그·발행처·파일명) 단독 일치 표시 */
+.sys-chip.chip-bodyhit,
+.sys-chip.chip-metahit {
   color: var(--highlight-amber);
 }
 
@@ -3026,7 +3044,6 @@ body:has(.app-sidebar.sidebar-hidden) .toast-container {
   animation: toastSlideInLeft 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   max-width: min(520px, 100%);
   line-height: 1.45;
-  user-select: none;
   transition: opacity 0.22s cubic-bezier(0.4, 0, 1, 1), transform 0.22s cubic-bezier(0.4, 0, 1, 1);
   box-sizing: border-box;
 
@@ -3069,6 +3086,7 @@ body:has(.app-sidebar.sidebar-hidden) .toast-container {
   height: 16px;
   line-height: 1;
   color: var(--toast-accent);
+  user-select: none;
 }
 
 .toast .toast-icon svg {
@@ -3100,6 +3118,44 @@ body:has(.app-sidebar.sidebar-hidden) .toast-container {
   white-space: normal;
   word-break: keep-all;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.toast-util-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  margin-left: 0.25rem;
+  user-select: none;
+}
+
+.toast-util-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.toast-util-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-bright);
+  border-color: var(--toast-accent);
+}
+
+.toast-util-btn.is-copied {
+  color: var(--accent-green);
+  border-color: var(--accent-green);
 }
 
 .toast.toast-has-progress {
@@ -6973,6 +7029,10 @@ html[data-theme="light"] .ms-store-icon-dark {
   min-width: 170px;
 }
 
+#textEditContextMenu {
+  z-index: calc(var(--z-tooltip) + 100);
+}
+
 .context-menu-single-only {
   display: flex;
   flex-direction: column;
@@ -9585,17 +9645,27 @@ html[data-theme="light"] .ms-store-icon-dark {
   padding: 0 0.85rem;
 }
 
-/* 개발 모드 뱃지 */
-.addon-card-actions .addon-dev-badge {
+/* 개발 모드 뱃지 (카드 푸터 좌측·리스트 액션 공용) */
+.addon-card-actions .addon-dev-badge,
+.addon-card-primary-actions .addon-dev-badge {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  height: 32px;
+  height: 30px;
   padding: 0 0.6rem;
-  font-size: 0.78rem;
+  font-size: var(--font-xs);
+  font-weight: 400;
   color: var(--text-muted);
-  background: var(--bg-secondary, rgba(0, 0, 0, 0.04));
+  background: var(--surface-control);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control-sm);
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.addon-dev-badge svg {
+  flex-shrink: 0;
 }
 
 /* 앱 재시작 적용 버튼 영역 (설명문/항목명 없이 버튼 단독 배치 - 호환성 유지) */
@@ -10004,13 +10074,305 @@ html[data-theme="light"] .ms-store-icon-dark {
 }
 
 /* ==============================================================================
-   Add-ons Cards & Layout (v0.10.35+)
+   Add-ons Toolbar, Cards & List Layout
    ============================================================================== */
+.addons-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: 100%;
+  max-width: 600px;
+  margin: 0 auto 0.75rem;
+}
+
+.addons-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.addons-search-box {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 180px;
+  display: flex;
+  align-items: center;
+}
+
+.addons-search-icon {
+  position: absolute;
+  left: 0.72rem;
+  color: var(--text-dim);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.addons-search-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 2rem 0 2.15rem;
+  border-radius: var(--radius-control-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--text-bright);
+  font-size: var(--font-sm);
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.addons-search-input::placeholder {
+  color: var(--text-dim);
+}
+
+.addons-search-input:focus {
+  outline: none;
+  border-color: var(--border-active);
+  box-shadow: 0 0 0 2px var(--accent-blue-soft);
+}
+
+.addons-search-clear {
+  position: absolute;
+  right: 0.4rem;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.addons-search-clear:hover {
+  background: var(--chip-hover-bg);
+  color: var(--text-bright);
+}
+
+.addons-toolbar-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+/* 일체형 분할 세그먼트 (.settings-segment-group 규격 통일: 34px · --radius-control-md · 내부 0px + 헤어라인) */
+.addons-toolbar-sort-group,
+.addons-view-toggle {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  height: 34px;
+  box-sizing: border-box;
+  border-radius: var(--radius-control-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-control);
+  overflow: hidden;
+}
+
+.addons-toolbar-sort-group .btn-addons-sort {
+  height: 100%;
+  padding: 0 0.68rem;
+  font-size: var(--font-xs);
+  font-weight: 600;
+  border: none;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-main);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  white-space: nowrap;
+  box-sizing: border-box;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.addons-toolbar-sort-group .btn-addons-sort:last-child {
+  border-right: none;
+}
+
+.addons-toolbar-sort-group .btn-addons-sort:has(+ .btn-addons-sort.active) {
+  border-right-color: transparent;
+}
+
+.addons-toolbar-sort-group .btn-addons-sort:hover:not(.active) {
+  background: var(--chip-hover-bg);
+  color: var(--text-bright);
+}
+
+.addons-toolbar-sort-group .btn-addons-sort.active {
+  background: var(--accent-blue);
+  color: #ffffff;
+  border-right-color: var(--accent-blue);
+  box-shadow: none;
+}
+
+.addons-toolbar-sort-group .btn-addons-sort .sort-indicator {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-2xs);
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0.08rem 0.36rem;
+  border-radius: var(--radius-paper-sm);
+  background: var(--chip-hover-bg);
+  color: var(--text-dim);
+  letter-spacing: -0.02em;
+}
+
+.addons-toolbar-sort-group .btn-addons-sort .sort-indicator.sort-indicator-alpha {
+  width: 1.75rem;
+  text-align: center;
+  font-variant-numeric: normal;
+  box-sizing: border-box;
+}
+
+.addons-toolbar-sort-group .btn-addons-sort.active .sort-indicator {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.btn-addons-view-mode {
+  width: 36px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-main);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-addons-view-mode:last-child {
+  border-right: none;
+}
+
+.btn-addons-view-mode:has(+ .btn-addons-view-mode.active) {
+  border-right-color: transparent;
+}
+
+.btn-addons-view-mode:hover:not(.active) {
+  background: var(--chip-hover-bg);
+  color: var(--text-bright);
+}
+
+.btn-addons-view-mode.active {
+  background: var(--accent-blue);
+  color: #ffffff;
+  border-right-color: var(--accent-blue);
+}
+
+.addons-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 28px;
+}
+
+.addons-filter-chips {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.addons-filter-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border-subtle);
+  margin: 0 0.2rem;
+  flex-shrink: 0;
+}
+
+.btn-addon-filter-chip {
+  height: 26px;
+  padding: 0 0.65rem;
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: var(--font-xs);
+  font-weight: 400;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.btn-addon-filter-chip:hover {
+  background: var(--chip-hover-bg);
+  color: var(--text-bright);
+}
+
+.btn-addon-filter-chip.active {
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.btn-addon-filter-chip.is-category.active {
+  background: var(--accent-blue-soft);
+  border-color: var(--accent-blue);
+  color: var(--accent-blue);
+  font-weight: 600;
+}
+
+.btn-addon-filter-chip.is-caution:not(.active) {
+  color: var(--warning-amber-text);
+  border-color: var(--warning-amber-border);
+}
+
+.addons-result-count {
+  font-size: var(--font-xs);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .addons-list {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 0.85rem;
   width: 100%;
+}
+
+.addons-list.is-view-card {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 0.9rem;
+  align-items: stretch;
+}
+
+.addons-list.is-view-card > .addon-catalog-note,
+.addons-list.is-view-card > .addon-empty-card,
+.addons-list.is-view-card > .addon-empty {
+  grid-column: 1 / -1;
+}
+
+.addons-list.is-view-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
 }
 
 .addons-list .addon-card {
@@ -10018,6 +10380,249 @@ html[data-theme="light"] .ms-store-icon-dark {
   margin-bottom: 0;
   cursor: pointer;
   transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.addons-list .addon-card.is-grid-card {
+  padding: 1rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.addons-list .addon-card.is-grid-card .addon-card-head {
+  margin-bottom: 0;
+  gap: 0.65rem;
+}
+
+.addons-list .addon-card.is-grid-card .addon-card-icon {
+  width: 42px;
+  height: 42px;
+}
+
+.addons-list .addon-card.is-grid-card .addon-card-name {
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.addons-list .addon-card.is-grid-card .addon-card-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 2단: 상태 배지 + 20자 메시지 전용 줄 (옥상옥 박스 없음, 버튼과 비충돌) */
+.addon-card-status-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.addon-card-status-row .addon-status {
+  margin-left: 0;
+  flex-shrink: 0;
+}
+
+.addon-card-status-row .addon-status-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.addons-list .addon-card.is-grid-card .addon-card-footer {
+  margin-top: 0;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: nowrap;
+  gap: 0.45rem;
+}
+
+.addon-card-primary-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.addons-list .addon-card.is-grid-card .btn-addon-update {
+  min-width: 0;
+  padding: 0 0.6rem;
+  font-size: var(--font-xs);
+}
+
+.addons-list .addon-card.is-grid-card .btn-addon-restart {
+  padding: 0 0.6rem;
+  font-size: var(--font-xs);
+}
+
+.addon-browse-card-top {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.addons-list .addon-card.is-grid-card .addon-card-desc {
+  margin: 0;
+  font-size: var(--font-xs);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.addon-browse-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border-subtle);
+  margin-top: auto;
+}
+
+.addon-browse-card-cats {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.addon-category-pill {
+  font-size: var(--font-2xs);
+  font-weight: 400;
+  color: var(--text-muted);
+  background: var(--surface-control);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-paper-sm);
+  padding: 0.1rem 0.42rem;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.addon-browse-card-updated {
+  font-size: var(--font-2xs);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 리스트형 (와이드 1열 콤팩트 행) */
+.addons-list .addon-card.is-list-row {
+  padding: 0.7rem 0.95rem;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.addons-list .addon-card.is-list-row .addon-card-icon {
+  width: 38px;
+  height: 38px;
+}
+
+.addons-list .addon-card.is-list-row .addon-card-icon svg,
+.addons-list .addon-card.is-list-row .addon-card-icon .addon-icon-mask {
+  width: 20px !important;
+  height: 20px !important;
+}
+
+.addons-list .addon-card.is-list-row .addon-card-icon .addon-icon-img {
+  width: 26px;
+  height: 26px;
+}
+
+.addon-list-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.addon-list-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.addons-list .addon-card.is-list-row .addon-card-name {
+  font-size: 0.93rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.addons-list .addon-card.is-list-row .addon-card-sub {
+  margin-top: 0;
+  font-size: var(--font-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 2;
+  min-width: 0;
+}
+
+.addon-list-cats {
+  font-size: var(--font-2xs);
+  color: var(--text-dim);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.addon-card-desc.is-single-line {
+  margin: 0;
+  font-size: var(--font-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.addon-list-right {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.addon-list-updated {
+  font-size: var(--font-xs);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .addons-list .addon-card.is-list-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .addon-list-right {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .addon-list-updated {
+    margin-right: auto;
+  }
+
+  .btn-addons-view-mode span {
+    display: none;
+  }
 }
 
 /* 카드 hover: 외곽선 변경 없이 배경만 은은한 하이라이트 (설정/서재 칩과 동일 방식) */
@@ -10542,26 +11147,124 @@ html[data-theme="light"] .ms-store-icon-dark {
 
 .addon-catalog-note {
   display: flex;
-  align-items: flex-start;
-  gap: 0.55rem;
-  margin-bottom: 0.75rem;
-  padding: 0.75rem 1rem;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 0.85rem;
+  padding: 0.8rem 1rem;
+  background: rgba(var(--warning-amber-rgb), 0.07);
+  border: 1px solid rgba(var(--warning-amber-rgb), 0.3);
   border-radius: var(--radius-paper);
-  color: var(--text-dim);
+  color: var(--text-main);
   font-size: var(--font-xs);
   line-height: 1.5;
 }
 
-.addon-catalog-note svg {
+.addon-catalog-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.addon-catalog-note-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.addon-catalog-note-title svg {
   flex-shrink: 0;
-  margin-top: 0.15em;
+  color: var(--warning-amber-text);
+}
+
+.addon-catalog-note-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-control-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.addon-catalog-note-dismiss:hover {
+  background: rgba(var(--warning-amber-rgb), 0.15);
+  color: var(--text-main);
 }
 
 .addon-catalog-note-list {
-  margin: 0.35rem 0 0;
-  padding-left: 1.1rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.addon-catalog-note-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgba(var(--warning-amber-rgb), 0.16);
+}
+
+.addon-catalog-note-item-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.addon-catalog-note-item-repo {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.addon-catalog-note-item-repo strong {
+  font-weight: 600;
+  color: var(--text-main);
+  word-break: break-all;
+}
+
+.addon-catalog-note-source {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.42rem;
+  border-radius: var(--radius-chip);
+  background: rgba(var(--warning-amber-rgb), 0.14);
+  color: var(--warning-amber-text);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.addon-catalog-note-item-reason {
+  margin-top: 0.12rem;
+  color: var(--text-dim);
+}
+
+.addon-catalog-note-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.addon-catalog-note-action {
+  height: 26px;
+  padding: 0 0.6rem;
+  font-size: 0.72rem;
+  white-space: nowrap;
 }
 
 .addon-restart-row .addon-status {

@@ -139,11 +139,11 @@ def apply_clean(req: ApplyRequest) -> dict[str, Any]:
     필드 단위 변경을 적용합니다.
     바뀐 값은 이력에 남겨 POST /undo 로 되돌릴 수 있습니다.
     """
-    from backend.config import live_snapshot
+    from backend.library_runtime import current_runtime, runtime_manager
     from backend.db.connection import is_library_read_only
     from backend.db.paper_repo import update_paper_metadata
 
-    initial_root = live_snapshot().root.resolve()
+    rt = current_runtime()
     if is_library_read_only():
         raise HTTPException(status_code=423, detail="읽기 전용 상태에서는 서지정보를 수정할 수 없습니다.")
 
@@ -173,12 +173,12 @@ def apply_clean(req: ApplyRequest) -> dict[str, Any]:
     items = list(per_paper.items())
     aborted = False
     for start in range(0, len(items), APPLY_CHUNK):
-        if is_library_read_only() or live_snapshot().root.resolve() != initial_root:
+        if is_library_read_only() or not runtime_manager.is_mounted(rt.root):
             aborted = True
             break
         chunk = items[start: start + APPLY_CHUNK]
         for pid, wanted in chunk:
-            if is_library_read_only() or live_snapshot().root.resolve() != initial_root:
+            if is_library_read_only() or not runtime_manager.is_mounted(rt.root):
                 aborted = True
                 break
             try:
@@ -206,7 +206,7 @@ def apply_clean(req: ApplyRequest) -> dict[str, Any]:
 
         # 청크마다 이력을 남긴다 — 도중에 앱이 멈춰도 여기까지는 되돌릴 수 있다.
         # (이미 쓴 것은 `_written` 으로 세어 두고 새 것만 덧붙인다)
-        if len(records) > _written and not is_library_read_only() and live_snapshot().root.resolve() == initial_root:
+        if len(records) > _written and not is_library_read_only() and runtime_manager.is_mounted(rt.root):
             _append_batch(batch_path, records[_written:])
             _written = len(records)
         if aborted:
@@ -248,11 +248,11 @@ def undo_last() -> dict[str, Any]:
     """
     마지막으로 적용한 묶음을 되돌립니다. 되돌린 묶음은 다시 되돌리지 않습니다.
     """
-    from backend.config import live_snapshot
+    from backend.library_runtime import current_runtime, runtime_manager
     from backend.db.connection import is_library_read_only
     from backend.db.paper_repo import update_paper_metadata
 
-    initial_root = live_snapshot().root.resolve()
+    rt = current_runtime()
     if is_library_read_only():
         raise HTTPException(status_code=423, detail="읽기 전용 상태에서는 서지정보를 되돌릴 수 없습니다.")
 
@@ -286,7 +286,7 @@ def undo_last() -> dict[str, Any]:
     for pid, updates in per_paper.items():
         if not updates:
             continue
-        if is_library_read_only() or live_snapshot().root.resolve() != initial_root:
+        if is_library_read_only() or not runtime_manager.is_mounted(rt.root):
             failed.append({"paper_id": pid, "error": "서재 상태가 변경되어 중단되었습니다."})
             break
         try:
@@ -297,7 +297,7 @@ def undo_last() -> dict[str, Any]:
             failed.append({"paper_id": pid, "error": str(e)[:200]})
 
     # 같은 묶음을 두 번 되돌리지 않도록 표시 (모두 실패했으면 재시도할 수 있게 남긴다)
-    if (restored > 0 or not failed) and not is_library_read_only() and live_snapshot().root.resolve() == initial_root:
+    if (restored > 0 or not failed) and not is_library_read_only() and runtime_manager.is_mounted(rt.root):
         try:
             path.rename(path.with_name(path.name[: -len(".jsonl")] + _UNDONE_SUFFIX))
         except OSError:

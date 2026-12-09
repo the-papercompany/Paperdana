@@ -22,10 +22,51 @@
 
   let addons = [];
   let catalog = { error: '', checked: false };   // GitHub Releases 목록 상태 (network · '')
+  let categories = [
+    { id: 'reading', label: '열람' },
+    { id: 'editing', label: '편집' },
+    { id: 'citation', label: '인용' },
+    { id: 'language', label: '언어' },
+    { id: 'organize', label: '정리' },
+    { id: 'analysis', label: '분석' },
+    { id: 'integration', label: '연동' },
+    { id: 'ai', label: 'AI' },
+    { id: 'utility', label: '편의' },
+    { id: 'decor', label: '꾸미기' },
+  ];
+  let dismissedCatalogKey = '';                  // 세션 동안 숨긴 카탈로그 오류 시그니처
   let bound = false;
   let tab = 'installed';     // 'installed' | 'browse'
+  const VIEW_MODE_KEYS = { installed: 'pd_addon_installed_view', browse: 'pd_addon_browse_view' };
+  const viewModes = { installed: 'card', browse: 'card' };
+  Object.keys(VIEW_MODE_KEYS).forEach(t => {
+    try {
+      const saved = localStorage.getItem(VIEW_MODE_KEYS[t]);
+      if (saved === 'card' || saved === 'list') viewModes[t] = saved;
+    } catch (e) { /* 기본 카드형 */ }
+  });
+  let searchQuery = '';
+  const objFilters = { installed: 'all', browse: 'all' };
+  let browseCategory = null;
   const impls = {};          // id → define 이 돌려준 것
   const loadedAssets = new Set();
+
+  function categoryLabel(key) {
+    const k = String(key || '').trim().toLowerCase();
+    const found = categories.find(c => c.id === k);
+    return found ? found.label : '';
+  }
+
+  function categoryLabels(a) {
+    const raw = Array.isArray(a && a.categories) ? a.categories : [];
+    const out = [];
+    for (const k of raw) {
+      const lbl = categoryLabel(k);
+      if (lbl && !out.includes(lbl)) out.push(lbl);
+      if (out.length >= 2) break;
+    }
+    return out;
+  }
 
   // 정보 창 패널 (한 번에 하나): { kind: 'settings' | 'info' | 'work', id, prevStage, render, onClose, footer }
   let panel = null;
@@ -232,7 +273,7 @@
   }
 
   function sideloadBadgeHtml(a) {
-    if (!a || a.bundled_version) return '';
+    if (!a || a.bundled_version || a.tier === 'first_party') return '';
     // 1. 등록된 저장소로 업데이트 추적 중인 경우: 깃헙 아이콘만 표시 (툴팁: 업데이트 추적: owner/repo)
     if (a.repo_registered && a.github_repo) {
       return `<span class="addon-github-repo-badge" title="업데이트 추적: ${esc(a.github_repo)}" aria-label="업데이트 추적: ${esc(a.github_repo)}"><span class="addon-github-icon" aria-hidden="true"></span></span>`;
@@ -273,9 +314,18 @@
         </div>`;
   }
 
+  function installedStatusKey(a) {
+    if (!a.compatible) return 'incompatible';
+    if (!a.enabled) return 'disabled';
+    const st = (a.status || {}).state;
+    if (st === 'needs_setup') return 'needs_setup';
+    if (st === 'error') return 'error';
+    return 'active';
+  }
+
   function installedCardHtml(a) {
     const isSel = panel && panel.kind === 'info' && panel.id === a.id;
-    // 알약 스위치만 헤더 우측에 단독 배치
+    const isList = viewModes.installed === 'list';
     const canTurnOn = a.compatible || a.enabled;
     const switchBtn = `
           <div class="addon-card-head-control">
@@ -283,7 +333,6 @@
               aria-label="${esc(a.name)} 켜기"
               data-addon-act="${a.enabled ? 'disable' : 'enable'}" ${canTurnOn ? '' : 'disabled'}><span class="pd-switch-knob"></span></button>
           </div>`;
-    // 액션 버튼 순서: (업데이트) (앱 재시작) [되돌리기] [재설치] [삭제] [설정]
     const rollbackBtn = a.previous_version
       ? `<button type="button" class="btn btn-secondary btn-sm btn-addon-icon-action" data-addon-act="rollback" data-tooltip="이전 버전(${esc(a.previous_version)})으로 되돌리기" aria-label="되돌리기">${lucide('undo-2')}</button>`
       : '';
@@ -297,25 +346,56 @@
     } else if (a.dev_mode && !(typeof state !== 'undefined' && state.hideDebugUi) && document.documentElement.dataset.hideDebugUi !== '1') {
       updateBtn = `<span class="addon-dev-badge" data-tooltip="개발 모드 — 앱 폴더의 코드를 바로 씁니다">${lucide('check', 13)}<span>개발 모드</span></span>`;
     } else if (a.update_available) {
-      updateBtn = `<button type="button" class="btn btn-primary btn-sm btn-addon-action btn-addon-update" data-addon-act="update" data-tooltip="${esc(a.installed_version)} → ${esc(a.latest_version)}">${lucide('download')}<span>${esc(a.latest_version)}로 업데이트</span></button>`;
+      updateBtn = `<button type="button" class="btn btn-primary btn-sm btn-addon-action btn-addon-update" data-addon-act="update" data-tooltip="${esc(a.installed_version)} → ${esc(a.latest_version)}">${lucide('download')}<span>${esc(a.latest_version)} 업데이트</span></button>`;
     }
     const restartBtn = a.pending_restart
-      ? `<button type="button" class="btn btn-primary btn-sm btn-addon-action btn-addon-restart" data-addon-act="restart" data-tooltip="서버에 변경사항을 적용하려면 재시작이 필요합니다">${lucide('refresh-cw')}<span>앱 재시작하여 적용</span></button>`
+      ? `<button type="button" class="btn btn-primary btn-sm btn-addon-action btn-addon-restart" data-addon-act="restart" data-tooltip="서버에 변경사항을 적용하려면 재시작이 필요합니다">${lucide('refresh-cw')}<span>재시작 적용</span></button>`
       : '';
     const settingsBtn = a.has_settings
       ? `<button type="button" class="btn btn-primary btn-sm btn-addon-settings" data-addon-act="settings" data-tooltip="설정" aria-label="설정">${lucide('bolt')}</button>`
       : '';
+    const msg = statusMessage(a);
+    const statusLine = `
+        <div class="addon-card-status-row">
+          <span class="addon-status ${statusTone(a)}">${esc(statusBadgeText(a))}</span>
+          ${msg ? `<span class="addon-status-msg" title="${esc(msg)}">${esc(msg)}</span>` : ''}
+        </div>`;
+
+    if (isList) {
+      return `
+        <div class="settings-section addon-card is-list-row${isSel ? ' is-selected' : ''}" data-addon-id="${esc(a.id)}">
+          <span class="addon-card-icon">${iconHtml(a.icon, 20)}</span>
+          <div class="addon-list-main">
+            <div class="addon-list-title-row">
+              <span class="addon-card-name">${esc(a.name)}</span>
+              <span class="addon-card-sub">${subLine(a)}</span>
+            </div>
+            ${statusLine}
+          </div>
+          <div class="addon-list-right">
+            <div class="addon-card-actions">
+              ${restartBtn}
+              ${updateBtn}
+              ${rollbackBtn}
+              ${reinstallBtn}
+              ${uninstallBtn}
+              ${settingsBtn}
+            </div>
+            ${switchBtn}
+          </div>
+        </div>`;
+    }
+
     return `
-      <div class="settings-section addon-card${isSel ? ' is-selected' : ''}" data-addon-id="${esc(a.id)}">
+      <div class="settings-section addon-card is-grid-card${isSel ? ' is-selected' : ''}" data-addon-id="${esc(a.id)}">
         ${cardHead(a, switchBtn)}
+        ${statusLine}
         <div class="addon-card-footer">
-          <div class="addon-card-footer-left">
-            <span class="addon-status ${statusTone(a)}">${esc(statusBadgeText(a))}</span>
-            ${statusMessage(a) ? `<span class="addon-status-msg">${esc(statusMessage(a))}</span>` : ''}
+          <div class="addon-card-primary-actions">
+            ${restartBtn}
+            ${updateBtn}
           </div>
           <div class="addon-card-actions">
-            ${updateBtn}
-            ${restartBtn}
             ${rollbackBtn}
             ${reinstallBtn}
             ${uninstallBtn}
@@ -327,10 +407,7 @@
 
   // ── 목록 정렬 (탭마다 따로, 이 브라우저에 둔다) ─────────────────────────────────────
   // v0.10.41 설치된 기능: 켜고 끌 때 카드가 자리를 옮기지 않게 '켜진 것 먼저'를 없앴다.
-  // v0.10.42: 앱 공통 [정렬] 캡슐에서 고르고, 서재 정렬처럼 같은 단추를 한 번 더 누르면 방향이 바뀐다.
-  //   설치된 기능 — 설치순 installed('1999' 먼저 설치한 것 위, 기본) ↔ installed_desc('2026') · 이름순 name('Az') ↔ name_desc('Za')
-  //   둘러보기   — 업데이트순 updated_desc('2026' 최근 위, 기본) ↔ updated('1999') · 이름순
-  //   둘러보기에서 '설치 안 한 것 먼저' 묶음은 없앴다(설치 여부는 카드 단추로 보인다). 이 앱에서 쓸 수 없는 것만 늘 맨 아래.
+  // v0.10.42: 앱 공통 [정렬] 캡슐과 애드온 검색 툴바 [정렬] 그룹이 같은 정렬 상태를 양방향 동기화한다.
   const SORT_TYPES = {
     installed: [['installed', '설치순'], ['name', '이름순']],
     browse: [['updated', '업데이트순'], ['name', '이름순']],
@@ -364,6 +441,66 @@
       .sort((a, b) => (a.compatible === b.compatible ? 0 : (a.compatible ? -1 : 1)) || cmp(a, b));
   }
 
+  function matchesSearch(a, q) {
+    if (!q) return true;
+    const msg = statusMessage(a);
+    const hay = [
+      a.name || '',
+      a.id || '',
+      a.description || '',
+      a.author || '',
+      msg || '',
+      categoryLabels(a).join(' '),
+    ].join(' ').toLowerCase();
+    return hay.includes(q);
+  }
+
+  function filteredInstalledList() {
+    const base = installedList();
+    const f = objFilters.installed;
+    const q = searchQuery.trim().toLowerCase();
+    return base.filter(a => {
+      if (f === 'active' && installedStatusKey(a) !== 'active') return false;
+      if (f === 'disabled' && installedStatusKey(a) !== 'disabled') return false;
+      if (f === 'needs_setup' && installedStatusKey(a) !== 'needs_setup') return false;
+      if (f === 'error' && installedStatusKey(a) !== 'error') return false;
+      if (f === 'incompatible' && installedStatusKey(a) !== 'incompatible') return false;
+      if (f === 'update' && !(a.update_available && !a.dev_mode)) return false;
+      return matchesSearch(a, q);
+    });
+  }
+
+  function filteredBrowseList() {
+    const base = browseList();
+    const f = objFilters.browse;
+    const q = searchQuery.trim().toLowerCase();
+    return base.filter(a => {
+      if (f === 'official' && a.tier !== 'first_party' && a.tier !== 'second_party') return false;
+      if (f === 'not_installed' && a.installed) return false;
+      if (f === 'update' && !(a.installed && a.update_available && !a.dev_mode)) return false;
+      if (browseCategory && !(Array.isArray(a.categories) && a.categories.includes(browseCategory))) return false;
+      return matchesSearch(a, q);
+    });
+  }
+
+  function setViewMode(mode) {
+    if (mode !== 'card' && mode !== 'list') return;
+    if (viewModes[tab] === mode) return;
+    viewModes[tab] = mode;
+    try { localStorage.setItem(VIEW_MODE_KEYS[tab], mode); } catch (e) { /* 이번에만 */ }
+    render();
+  }
+
+  function resetFilters() {
+    searchQuery = '';
+    objFilters[tab] = 'all';
+    if (tab === 'browse') browseCategory = null;
+    const inp = $('addonsSearchInput');
+    if (inp) inp.value = '';
+    render();
+    if (onView() && !panel) renderInspector();
+  }
+
   /** type: 지금 탭의 정렬 종류 — 이미 그 종류면 방향을 뒤집고, 아니면 그 종류의 기본 방향으로 */
   function setSort(type) {
     if (!SORT_TYPES[tab] || !SORT_TYPES[tab].some(([k]) => k === type)) return;
@@ -381,26 +518,29 @@
     return desc ? String(new Date().getFullYear()) : '1991';
   }
 
+  function sortButtonsHtml(btnCls) {
+    const key = sorts[tab];
+    const cls = btnCls || 'btn-fab-sort';
+    return SORT_TYPES[tab].map(([type, label]) => {
+      const alpha = type === 'name' ? ' sort-indicator-alpha' : '';
+      const on = key.replace(/_desc$/, '') === type;
+      return `<button type="button" class="${cls}${on ? ' active' : ''}" data-addon-sort="${type}"><span class="sort-label">${label}</span><span class="sort-indicator${alpha}">${sortIndicator(type, key)}</span></button>`;
+    }).join('');
+  }
+
   /**
-   * v0.10.42: 정렬은 본문이 아니라 앱 공통 [정렬] 단추(오른쪽 레일·정보 창 바닥)의 캡슐에서 고른다.
-   * 추가 기능 화면에서는 캡슐에 지금 탭의 정렬 둘만 보인다.
-   * (app.js switchView 는 서재가 아니면 단추·캡슐을 끈다 — 여기서 추가 기능 화면일 때만 다시 켠다)
+   * 앱 공통 우측 레일 [정렬] 캡슐과 애드온 검색 툴바 [정렬] 그룹을 양방향 동기화한다.
    */
   function syncSortControl() {
     const here = onView();
     const lib = $('fabSortGroup');
     const grp = $('fabAddonSortGroup');
+    const toolbarSort = $('addonsToolbarSortGroup');
+    if (toolbarSort) toolbarSort.innerHTML = sortButtonsHtml('btn-addons-sort');
     if (lib) lib.style.display = here ? 'none' : '';
     if (grp) {
       grp.style.display = here ? '' : 'none';
-      if (here) {
-        const key = sorts[tab];
-        grp.innerHTML = SORT_TYPES[tab].map(([type, label]) => {
-          const alpha = type === 'name' ? ' sort-indicator-alpha' : '';
-          const on = key.replace(/_desc$/, '') === type;
-          return `<button type="button" class="btn-fab-sort${on ? ' active' : ''}" data-addon-sort="${type}"><span class="sort-label">${label}</span><span class="sort-indicator${alpha}">${sortIndicator(type, key)}</span></button>`;
-        }).join('');
-      }
+      if (here) grp.innerHTML = sortButtonsHtml('btn-fab-sort');
     }
     if (!here) return;
     const fab = $('quickSortFAB');
@@ -413,14 +553,116 @@
     });
   }
 
-  function installedHtml() {
-    const list = installedList();
-    if (list.length) return list.map(installedCardHtml).join('');
+  function renderToolbar() {
+    const clearBtn = $('btnAddonsSearchClear');
+    if (clearBtn) clearBtn.hidden = !searchQuery.trim();
+
+    const mode = viewModes[tab] || 'card';
+    document.querySelectorAll('#addonsViewModeToggle [data-addon-view-mode]').forEach(btn => {
+      const active = btn.dataset.addonViewMode === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    const container = $('addonsPageContainer');
+    if (container) {
+      container.classList.toggle('is-view-list', mode === 'list');
+      container.classList.toggle('is-view-card', mode === 'card');
+    }
+
+    const chipsEl = $('addonsFilterChips');
+    const countEl = $('addonsResultCount');
+    if (!chipsEl) return;
+
+    if (tab === 'installed') {
+      const base = installedList();
+      const counts = { active: 0, disabled: 0, needs_setup: 0, error: 0, incompatible: 0, update: 0 };
+      for (const a of base) {
+        const sk = installedStatusKey(a);
+        if (counts[sk] !== undefined) counts[sk] += 1;
+        if (a.update_available && !a.dev_mode) counts.update += 1;
+      }
+      // 조건부 상태 칩(설정 필요/오류/쓸 수 없음/업데이트)이 0건으로 줄면 전체로 자동 복귀
+      if (['needs_setup', 'error', 'incompatible', 'update'].includes(objFilters.installed) && !counts[objFilters.installed]) {
+        objFilters.installed = 'all';
+      }
+      const chips = [
+        ['all', `전체 ${base.length}`],
+        ['active', `활성 ${counts.active}`],
+        ['disabled', `비활성 ${counts.disabled}`],
+      ];
+      if (counts.needs_setup > 0) chips.push(['needs_setup', `설정 필요 ${counts.needs_setup}`]);
+      if (counts.error > 0) chips.push(['error', `오류 ${counts.error}`]);
+      if (counts.incompatible > 0) chips.push(['incompatible', `쓸 수 없음 ${counts.incompatible}`]);
+      if (counts.update > 0) chips.push(['update', `업데이트 ${counts.update}`]);
+
+      chipsEl.innerHTML = chips.map(([key, label]) => {
+        const active = objFilters.installed === key;
+        const tone = (key === 'error' || key === 'needs_setup' || key === 'incompatible') ? ' is-caution' : '';
+        return `<button type="button" class="btn-addon-filter-chip${active ? ' active' : ''}${tone}" data-addon-obj-filter="${key}">${esc(label)}</button>`;
+      }).join('');
+      if (countEl) {
+        const shown = filteredInstalledList().length;
+        countEl.textContent = (shown !== base.length) ? `${shown} / ${base.length}개` : `${base.length}개`;
+      }
+      return;
+    }
+
+    // 둘러보기: 객관 필터 + 구분선 + 실제 항목이 있는 고정 카테고리 칩
+    const base = browseList();
+    const updCount = base.filter(a => a.installed && a.update_available && !a.dev_mode).length;
+    if (objFilters.browse === 'update' && !updCount) objFilters.browse = 'all';
+    if (browseCategory && !base.some(a => Array.isArray(a.categories) && a.categories.includes(browseCategory))) {
+      browseCategory = null;
+    }
+
+    const objChips = [
+      ['all', `전체 ${base.length}`],
+      ['official', '공식'],
+      ['not_installed', '미설치'],
+    ];
+    if (updCount > 0) objChips.push(['update', `업데이트 ${updCount}`]);
+
+    const objHtml = objChips.map(([key, label]) => {
+      const active = objFilters.browse === key;
+      return `<button type="button" class="btn-addon-filter-chip${active ? ' active' : ''}" data-addon-obj-filter="${key}">${esc(label)}</button>`;
+    }).join('');
+
+    const presentCats = categories.filter(c => base.some(a => Array.isArray(a.categories) && a.categories.includes(c.id)));
+    const catHtml = presentCats.length
+      ? '<span class="addons-filter-divider" aria-hidden="true"></span>' + presentCats.map(c => {
+        const active = browseCategory === c.id;
+        return `<button type="button" class="btn-addon-filter-chip is-category${active ? ' active' : ''}" data-addon-cat-filter="${esc(c.id)}">${esc(c.label)}</button>`;
+      }).join('')
+      : '';
+
+    chipsEl.innerHTML = objHtml + catHtml;
+    if (countEl) {
+      const shown = filteredBrowseList().length;
+      countEl.textContent = (shown !== base.length) ? `${shown} / ${base.length}개` : `${base.length}개`;
+    }
+  }
+
+  function emptyFilteredHtml() {
     return `
+      <div class="settings-section addon-empty-card">
+        <div class="addon-empty-text">조건에 맞는 애드온이 없습니다.</div>
+        <button type="button" class="btn btn-secondary btn-sm" data-addon-reset-filters="1">${lucide('rotate-ccw')}<span>필터 초기화</span></button>
+      </div>`;
+  }
+
+  function installedHtml() {
+    const base = installedList();
+    if (!base.length) {
+      return `
         <div class="settings-section addon-empty-card">
           <div class="addon-empty-text">설치된 애드온이 없습니다.</div>
           <button type="button" class="btn btn-secondary btn-sm" data-addon-goto="browse">${lucide('shelving-unit')}<span>둘러보기</span></button>
         </div>`;
+    }
+    const list = filteredInstalledList();
+    if (!list.length) return emptyFilteredHtml();
+    return list.map(installedCardHtml).join('');
   }
 
   let pendingActions = new Map(); // addonId -> { action: 'install' | 'update' | ... }
@@ -435,7 +677,7 @@
       return `<button type="button" class="btn btn-primary btn-sm btn-addon-install is-pending" disabled>${lucide('loader-circle', 14)}<span>${text}</span></button>`;
     }
     if (a.installed && a.update_available && !a.dev_mode) {
-      return `<button type="button" class="btn btn-primary btn-sm btn-addon-install btn-addon-update" data-addon-act="update" data-tooltip="${esc(a.installed_version)} → ${esc(a.latest_version)}">${lucide('download')}<span>${esc(a.latest_version)}로 업데이트</span></button>`;
+      return `<button type="button" class="btn btn-primary btn-sm btn-addon-install btn-addon-update" data-addon-act="update" data-tooltip="${esc(a.installed_version)} → ${esc(a.latest_version)}">${lucide('download')}<span>${esc(a.latest_version)} 업데이트</span></button>`;
     }
     if (a.installed) {
       return `<span class="addon-installed-badge">${lucide('check', 14)}<span>설치됨</span></span>`;
@@ -445,23 +687,87 @@
 
   function browseCardHtml(a) {
     const isSel = panel && panel.kind === 'info' && panel.id === a.id;
+    const isList = viewModes.browse === 'list';
+    const catLabels = categoryLabels(a);
+    const updatedStr = a.last_updated ? esc(a.last_updated) : '';
+
+    if (isList) {
+      const catInline = catLabels.length
+        ? `<span class="addon-list-cats">${esc(catLabels.join(' / '))}</span>`
+        : '';
+      return `
+        <div class="settings-section addon-card addon-browse-card is-list-row${isSel ? ' is-selected' : ''}" data-addon-id="${esc(a.id)}">
+          <span class="addon-card-icon">${iconHtml(a.icon, 20)}</span>
+          <div class="addon-list-main">
+            <div class="addon-list-title-row">
+              <span class="addon-card-name">${esc(a.name)}</span>
+              <span class="addon-card-sub">${subLine(a)}</span>
+              ${catInline}
+            </div>
+            <p class="addon-card-desc is-single-line">${esc(a.description)}</p>
+          </div>
+          <div class="addon-list-right">
+            ${updatedStr ? `<span class="addon-list-updated">${updatedStr}</span>` : ''}
+            ${browseHeadRight(a)}
+          </div>
+        </div>`;
+    }
+
+    const catPills = catLabels.map(lbl => `<span class="addon-category-pill">${esc(lbl)}</span>`).join('');
+    const metaFooter = (catPills || updatedStr)
+      ? `<div class="addon-browse-card-meta">
+           <div class="addon-browse-card-cats">${catPills}</div>
+           ${updatedStr ? `<span class="addon-browse-card-updated">${updatedStr}</span>` : ''}
+         </div>`
+      : '';
     return `
-      <div class="settings-section addon-card addon-browse-card${isSel ? ' is-selected' : ''}" data-addon-id="${esc(a.id)}">
-        ${cardHead(a, browseHeadRight(a))}
-        <p class="addon-card-desc">${esc(a.description)}</p>
+      <div class="settings-section addon-card addon-browse-card is-grid-card${isSel ? ' is-selected' : ''}" data-addon-id="${esc(a.id)}">
+        <div class="addon-browse-card-top">
+          ${cardHead(a, browseHeadRight(a))}
+          <p class="addon-card-desc">${esc(a.description)}</p>
+        </div>
+        ${metaFooter}
       </div>`;
+  }
+
+  function encodeRepoPath(repo) {
+    return String(repo || '').trim().split('/').map(encodeURIComponent).join('/');
   }
 
   function _formatRepoErr(e) {
     const st = Number(e && e.status) || 0;
     if (st === 401) return '인증 정보를 확인해 주세요 (401)';
     if (st === 403) return '접근 권한이 없거나 요청 한도를 초과했습니다 (403)';
-    if (st === 404) return '저장소를 찾을 수 없습니다 (404)';
+    if (st === 404) return '저장소를 찾을 수 없거나 접근 권한이 없습니다 (404)';
     if (st > 0) return `새 버전을 확인하지 못했습니다 (${st})`;
     return '새 버전을 확인하지 못했습니다 (네트워크 오류)';
   }
 
-  /** 새 버전을 읽지 못했을 때만 두 탭 위에 안내 카드 (v0.10.41 — 평소엔 없음, [새로고침]은 탭 줄에) */
+  function _repoSourceLabel(e) {
+    const sources = Array.isArray(e && e.sources) ? e.sources : [];
+    const labels = [];
+    if (sources.includes('update_repo')) labels.push('업데이트 저장소');
+    if (sources.includes('custom_repo')) labels.push('등록된 저장소');
+    else if (sources.includes('installed_addon')) labels.push('설치된 애드온');
+    return labels.join(' · ');
+  }
+
+  function _repoActionsHtml(e) {
+    const repo = String((e && e.repo) || '').trim();
+    if (!repo) return '';
+    const sources = Array.isArray(e && e.sources) ? e.sources : [];
+    const btns = [];
+    if (sources.includes('update_repo')) {
+      btns.push('<button type="button" class="btn btn-secondary btn-sm addon-catalog-note-action" data-addon-note-act="open-update-repo-settings">설정 열기</button>');
+    }
+    const canDetach = sources.includes('custom_repo') || sources.includes('installed_addon') || (!sources.length && !e.is_official);
+    if (canDetach) {
+      btns.push(`<button type="button" class="btn btn-secondary btn-sm addon-catalog-note-action" data-addon-note-act="detach-repo" data-repo="${esc(repo)}">추적 해제</button>`);
+    }
+    return btns.join('');
+  }
+
+  /** 새 버전을 읽지 못했을 때만 두 탭 위에 안내 배너 (닫기 · 출처별 바로 해결 액션 제공) */
   function catalogNoteHtml() {
     const repoErrs = Array.isArray(catalog.repo_errors) ? catalog.repo_errors : [];
     // AUD-P2-02: 기본 공식 저장소가 404/오프라인이더라도 내장 애드온 목록이 정상 로드된 상태라면
@@ -475,41 +781,95 @@
     const visibleRepoErrs = repoErrs.filter(e => !isSilentOfficialFallback(e));
     const hasBundledAddons = Array.isArray(addons) && addons.length > 0;
 
+    let headline = '';
+    let showList = false;
+
     if (catalog.error) {
       if (hasBundledAddons && repoErrs.length > 0 && visibleRepoErrs.length === 0) {
         return '';
       }
-      if (visibleRepoErrs.length === 1) {
-        return `<div class="settings-section addon-card addon-catalog-note">${lucide('info', 15)}<span>${esc(_formatRepoErr(visibleRepoErrs[0]))}</span></div>`;
-      }
-      if (visibleRepoErrs.length > 1) {
-        const lines = visibleRepoErrs.map(e => `<li><strong>${esc(e.repo)}</strong>: ${esc(_formatRepoErr(e))}</li>`).join('');
-        return `<div class="settings-section addon-card addon-catalog-note">${lucide('info', 15)}<div><div>새 버전을 확인하지 못했습니다.</div><ul class="addon-catalog-note-list">${lines}</ul></div></div>`;
-      }
-      if (hasBundledAddons && catalog.error === 'network' && repoErrs.length === 0) {
+      if (visibleRepoErrs.length > 0) {
+        headline = '새 버전을 확인하지 못했습니다.';
+        showList = true;
+      } else if (hasBundledAddons && catalog.error === 'network' && repoErrs.length === 0) {
         return '';
+      } else {
+        headline = '새 버전을 확인하지 못했습니다 (인터넷 연결을 확인해 주세요).';
       }
-      return `<div class="settings-section addon-card addon-catalog-note">${lucide('info', 15)}<span>새 버전을 확인하지 못했습니다 (인터넷 연결을 확인해 주세요).</span></div>`;
+    } else if (visibleRepoErrs.length > 0) {
+      headline = '일부 저장소의 새 버전을 확인하지 못했습니다.';
+      showList = true;
+    } else {
+      return '';
     }
-    if (visibleRepoErrs.length > 0) {
-      const lines = visibleRepoErrs.map(e => `<li><strong>${esc(e.repo)}</strong>: ${esc(_formatRepoErr(e))}</li>`).join('');
-      return `<div class="settings-section addon-card addon-catalog-note">${lucide('info', 15)}<div><div>일부 저장소의 새 버전을 확인하지 못했습니다.</div><ul class="addon-catalog-note-list">${lines}</ul></div></div>`;
+
+    const sig = JSON.stringify({
+      err: catalog.error || '',
+      list: visibleRepoErrs.map(e => [
+        String(e.repo || ''),
+        Number(e.status) || 0,
+        Array.isArray(e.sources) ? e.sources.join(',') : '',
+      ]),
+    });
+    if (dismissedCatalogKey && dismissedCatalogKey === sig) {
+      return '';
     }
-    return '';
+
+    const listHtml = showList
+      ? `<ul class="addon-catalog-note-list">${visibleRepoErrs.map((e) => {
+        const srcLabel = _repoSourceLabel(e);
+        const actionsHtml = _repoActionsHtml(e);
+        return `
+          <li class="addon-catalog-note-item">
+            <div class="addon-catalog-note-item-main">
+              <div class="addon-catalog-note-item-repo">
+                <strong>${esc(e.repo)}</strong>
+                ${srcLabel ? `<span class="addon-catalog-note-source">${esc(srcLabel)}</span>` : ''}
+              </div>
+              <div class="addon-catalog-note-item-reason">${esc(_formatRepoErr(e))}</div>
+            </div>
+            ${actionsHtml ? `<div class="addon-catalog-note-item-actions">${actionsHtml}</div>` : ''}
+          </li>`;
+      }).join('')}</ul>`
+      : '';
+
+    return `
+      <div class="addon-catalog-note" role="status" data-catalog-sig="${esc(sig)}">
+        <div class="addon-catalog-note-head">
+          <div class="addon-catalog-note-title">
+            ${lucide('triangle-alert', 15)}
+            <span>${esc(headline)}</span>
+          </div>
+          <button type="button" class="addon-catalog-note-dismiss" data-addon-note-act="dismiss" aria-label="안내 닫기" data-tooltip="닫기">${lucide('x', 14)}</button>
+        </div>
+        ${listHtml}
+      </div>`;
   }
 
   function browseHtml() {
-    const list = browseList();
-    return catalogNoteHtml() + (list.length ? list.map(browseCardHtml).join('') : '<div class="addon-empty">애드온이 없습니다.</div>');
+    const base = browseList();
+    if (!base.length) return catalogNoteHtml() + '<div class="addon-empty">애드온이 없습니다.</div>';
+    const list = filteredBrowseList();
+    return catalogNoteHtml() + (list.length ? list.map(browseCardHtml).join('') : emptyFilteredHtml());
   }
 
   function render() {
+    renderToolbar();
     const inst = $('addonsInstalledList');
     const brw = $('addonsBrowseList');
-    if (inst) inst.innerHTML = catalogNoteHtml() + installedHtml();
-    if (brw) brw.innerHTML = browseHtml();
+    if (inst) {
+      inst.classList.toggle('is-view-card', viewModes.installed === 'card');
+      inst.classList.toggle('is-view-list', viewModes.installed === 'list');
+      inst.innerHTML = catalogNoteHtml() + installedHtml();
+    }
+    if (brw) {
+      brw.classList.toggle('is-view-card', viewModes.browse === 'card');
+      brw.classList.toggle('is-view-list', viewModes.browse === 'list');
+      brw.innerHTML = browseHtml();
+    }
     syncTabs();
     syncSortControl();
+    if (onView() && !panel) renderInspector();
     const root = $('addonsView');
     if (root && global.lucide && typeof global.lucide.createIcons === 'function') {
       try { global.lucide.createIcons({ root }); } catch (e) { /* 이미 svg */ }
@@ -535,11 +895,9 @@
     if (next !== 'installed' && next !== 'browse') return;
     if (panel && panel.kind !== 'work') closePanel();
     tab = next;
-    syncTabs();
-    syncSortControl();
+    render();
     const vp = $('addonsScrollViewport');
     if (vp) vp.scrollTop = 0;
-    if (onView()) renderInspector();
   }
 
   // ── 정보 창 틀 (본체) ─────────────────────────────────────────────────────────
@@ -587,7 +945,7 @@
         : '';
       el.innerHTML = `${navHtml}${titleHtml}`;
     } else {
-      el.innerHTML = `<span class="ssp-header-title">${tab === 'browse' ? '둘러보기' : '설치됨'}</span>`;
+      el.innerHTML = `<div class="addon-header-nav"><button type="button" class="addon-header-icon-btn is-close" data-inspector-collapse="1" data-tooltip="인스펙터 접기" data-tooltip-pos="bottom" aria-label="인스펙터 접기">${lucide('x', 15)}</button></div><span class="ssp-header-title">${tab === 'browse' ? '둘러보기' : '설치됨'}</span>`;
     }
     if (!headerBound) {
       headerBound = true;
@@ -773,6 +1131,12 @@
     } else if (typeof global.renderRightSidebarInspector === 'function') {
       global.renderRightSidebarInspector();
     }
+    const inEmptyInspectorView = typeof state !== 'undefined' && (state.currentView === 'addon_page' || state.currentView === 'collection');
+    if (inEmptyInspectorView) {
+      // 애드온 페이지·컬렉션 상세는 자체 코어 인스펙터가 없으므로 오버레이가 닫히면 인스펙터 창 자체를 접는다
+      setStage(p.prevStage === 3 ? 3 : 2);
+      return;
+    }
     const inPaperView = typeof state !== 'undefined' && (state.currentView === 'library' || state.currentView === 'detail' || state.currentView === 'reader');
     if ((p.kind === 'work' || inPaperView) && typeof state !== 'undefined' && state.autoExpandRightSidebar) { settleAfterWork(p); return; }
     if (typeof state !== 'undefined' && state.currentView === 'reader') return;
@@ -847,10 +1211,11 @@
   }
 
   function hintHtml() {
-    const list = tab === 'browse' ? browseList() : installedList();   // 본문 카드와 같은 순서
+    const list = tab === 'browse' ? filteredBrowseList() : filteredInstalledList();   // 본문과 같은 순서·필터
 
     if (!list.length) {
-      const text = tab === 'browse' ? '애드온이 없습니다.' : '설치된 애드온이 없습니다.';
+      const hasAny = tab === 'browse' ? browseList().length > 0 : installedList().length > 0;
+      const text = hasAny ? '조건에 맞는 애드온이 없습니다.' : (tab === 'browse' ? '애드온이 없습니다.' : '설치된 애드온이 없습니다.');
       return `<div class="settings-side-panel ssp-toc"><span class="ssp-toc-empty addon-inspector-hint">${text}</span></div>`;
     }
 
@@ -936,6 +1301,7 @@
           ${cardHead(cur, '')}
           <div class="addon-info-rows">
             ${row('ID', esc(cur.id))}
+            ${row('카테고리', esc(categoryLabels(cur).join(', ')))}
             ${row('최근 업데이트', esc(cur.last_updated))}
             ${row('용량', esc(sizeStr))}
             ${row('사용 허락', esc(cur.license))}
@@ -999,6 +1365,7 @@
 
   // ── 통합 워크스페이스 오버레이 & 리더 확장점 ──────────────────────────────
   const registeredOverlays = new Map();     // key: `${addonId}:${overlayId}` -> overlay handle
+  const registeredAttachmentViewers = new Map(); // key: addonId -> { addonId, exts: Set<string>, label, open }
   const readerOpenListeners = new Set();
   const readerCloseListeners = new Set();
   const readerPageChangeListeners = new Set();
@@ -1051,6 +1418,7 @@
     if (activePopover && activePopover.addonId === addonId) {
       closeActivePopover();
     }
+    registeredAttachmentViewers.delete(addonId);
     if (global.WorkspaceTabs && typeof global.WorkspaceTabs.closeAddonPages === 'function') {
       const a = find(addonId);
       if (!a || !a.active || !a.installed || !a.compatible) {
@@ -1901,6 +2269,7 @@
       if (activePopover !== stateObj) return;
       if (stateObj.opts.closeOnOutsideClick === false) return;
       if (el.contains(e.target)) return;
+      if (e.target && e.target.closest && e.target.closest('#textEditContextMenu')) return;
       if (stateObj.opts.anchorEl && typeof stateObj.opts.anchorEl.contains === 'function' && stateObj.opts.anchorEl.contains(e.target)) return;
       closeActivePopover();
     };
@@ -2104,6 +2473,65 @@
   }
 
   // ── 화면 통로 api (규격 §8) ───────────────────────────────────────────────────
+  function registerAttachmentViewer(addonId, exts, handler, opts) {
+    if (!addonId || typeof handler !== 'function') return () => {};
+    const list = Array.isArray(exts) ? exts : [exts];
+    const norm = new Set(
+      list.map(x => String(x || '').trim().toLowerCase().replace(/^\./, '')).filter(Boolean)
+    );
+    if (!norm.size) return () => {};
+    const entry = {
+      addonId,
+      exts: norm,
+      label: (opts && typeof opts.label === 'string' && opts.label.trim()) ? opts.label.trim() : addonId,
+      open: handler,
+    };
+    registeredAttachmentViewers.set(addonId, entry);
+    return () => {
+      if (registeredAttachmentViewers.get(addonId) === entry) {
+        registeredAttachmentViewers.delete(addonId);
+      }
+    };
+  }
+
+  function normalizeAttachmentExt(ext, filename) {
+    let e = String(ext || '').trim().toLowerCase().replace(/^\./, '');
+    if (!e && typeof filename === 'string' && filename.includes('.')) {
+      e = filename.split('.').pop().trim().toLowerCase();
+    }
+    return e;
+  }
+
+  function findAttachmentViewer(ext, filename) {
+    const norm = normalizeAttachmentExt(ext, filename);
+    if (!norm) return null;
+    for (const entry of registeredAttachmentViewers.values()) {
+      if (!isActive(entry.addonId)) continue;
+      if (entry.exts.has(norm)) return entry;
+    }
+    return null;
+  }
+
+  function canViewAttachment(ext, filename) {
+    const entry = findAttachmentViewer(ext, filename);
+    return entry ? { addonId: entry.addonId, label: entry.label } : null;
+  }
+
+  function openAttachmentInViewer(info) {
+    if (!info || typeof info !== 'object') return false;
+    const entry = findAttachmentViewer(info.ext, info.name || info.filename);
+    if (!entry) return false;
+    try {
+      entry.open(Object.assign({}, info, {
+        ext: normalizeAttachmentExt(info.ext, info.name || info.filename),
+      }));
+      return true;
+    } catch (err) {
+      console.error(`[Addons] attachment viewer failed (${entry.addonId}):`, err);
+      return false;
+    }
+  }
+
   function makeApi(id) {
     return {
       id,
@@ -2163,6 +2591,9 @@
         close: (tabId) => closeAddonPage(id, tabId),
         isOpen: () => hasOpenAddonPage(id),
         refresh: () => refreshAddonPages(id),
+      },
+      attachments: {
+        registerViewer: (exts, handler, opts) => registerAttachmentViewer(id, exts, handler, opts),
       },
       settings: {
         get: async () => {
@@ -3415,6 +3846,7 @@
     if (refreshing) return;
     refreshing = true;
     if (btn) { btn.disabled = true; const ic = btn.querySelector('svg'); if (ic) ic.classList.add('spin'); }
+    dismissedCatalogKey = '';
     const before = new Map(addons.map(a => [a.id, a]));
     try {
       const res = await req('/api/addons/refresh-catalog', { method: 'POST' });
@@ -3422,10 +3854,12 @@
       const data = await res.json();
       addons = data.addons || addons;
       catalog = data.catalog || catalog;
+      if (Array.isArray(data.categories) && data.categories.length) categories = data.categories;
       const parts = [];
       const added = addons.filter(a => !before.has(a.id)).length;
       if (added) parts.push(`새 애드온 ${added}개`);
-      const ups = addons.filter(a => a.update_available).length;
+      const updatable = addons.filter(a => a.update_available);
+      const ups = updatable.length;
       if (ups) parts.push(`업데이트할 수 있는 것 ${ups}개`);
       const changed = addons.filter(a => {
         const p = before.get(a.id);
@@ -3434,7 +3868,16 @@
       if (changed) parts.push(`상태가 바뀐 것 ${changed}개`);
       if (catalog.error) showToast('새 버전 확인 실패', 'warning');
       else if (Array.isArray(catalog.repo_errors) && catalog.repo_errors.length > 0) showToast('일부 저장소 새 버전 확인 실패', 'warning');
-      else showToast(ups ? `업데이트 가능한 기능 ${ups}개` : '모든 애드온 최신 상태', ups ? 'info' : 'success');
+      else if (ups === 1) {
+        const u = updatable[0];
+        const verSuffix = u.latest_version ? ` (v${u.latest_version})` : '';
+        showToast(`업데이트 가능: ${u.name || u.id}${verSuffix}`, 'info', 6000);
+      } else if (ups > 1) {
+        const names = updatable.map(a => a.name || a.id).join(', ');
+        showToast(`업데이트 가능 (${ups}개): ${names}`, 'info', 6000);
+      } else {
+        showToast('모든 애드온 최신 상태', 'success');
+      }
     } catch (e) {
       showToast(`새로고침 실패`, 'error');
     }
@@ -3468,6 +3911,9 @@
         installed_version: a.installed_version,
         latest_version: a.latest_version,
         author: a.author,
+        description: a.description || '',
+        categories: Array.isArray(a.categories) ? a.categories : [],
+        tier: a.tier || 'third_party',
         installed: !!a.installed,
         installed_at: a.installed_at || '',
         enabled: !!a.enabled,
@@ -3503,6 +3949,7 @@
         const data = await res.json();
         addons = data.addons || [];
         catalog = data.catalog || catalog;
+        if (Array.isArray(data.categories) && data.categories.length) categories = data.categories;
         saveCache(addons);
         addonsFetchedFromServer = true;
         ok = true;
@@ -3589,10 +4036,21 @@
     } else if (action === 'install') {
       run(a.id, 'install', `'${a.name}' 설치 완료`);
     } else if (action === 'uninstall') {
+      const repoName = String(a.github_repo || '').trim();
+      const repoKey = repoName.toLowerCase();
+      const otherUsingSameRepo = !!(repoKey && addons.some(
+        x => x.id !== a.id && x.installed && String(x.github_repo || '').trim().toLowerCase() === repoKey
+      ));
+      const showRemoveRepoCheck = !!(a.custom_repo_registered && repoName && !otherUsingSameRepo);
+      const repoCheckHtml = showRemoveRepoCheck
+        ? `<label class="addon-confirm-check"><input type="checkbox" id="addonUninstallRemoveRepo" checked>
+          <span>등록된 업데이트 저장소도 함께 해제 (${esc(repoName)})</span></label>`
+        : '';
       openSystemConfirmModal({
         title: '애드온 삭제',
         subtitle: label,
         body: `설치 상태와 이 애드온의 설정을 지웁니다.
+          ${repoCheckHtml}
           <label class="addon-confirm-check"><input type="checkbox" id="addonUninstallDeleteData">
           <span>이 애드온이 지금 서재에 남긴 데이터도 지우기 (예: 보관한 원본 PDF)</span></label>`,
         allowHtml: true,
@@ -3601,8 +4059,10 @@
         onConfirm: () => {
           const cb = $('addonUninstallDeleteData');
           const del = !!(cb && cb.checked);
+          const cbRepo = $('addonUninstallRemoveRepo');
+          const removeRepo = !!(cbRepo && cbRepo.checked);
           const msg = del ? `'${a.name}' 및 데이터 삭제 완료` : `'${a.name}' 삭제 완료`;
-          run(a.id, 'uninstall', msg, { delete_library_data: del });
+          run(a.id, 'uninstall', msg, { delete_library_data: del, remove_custom_repo: removeRepo });
         },
       });
     } else if (action === 'reinstall') {
@@ -3638,13 +4098,94 @@
     const view = $('addonsView');
     if (!view) return;
     bound = true;
+    function openUpdateRepoSettings() {
+      if (typeof global.openSettingsModal === 'function') {
+        global.openSettingsModal('panelServer');
+      } else if (typeof global.switchView === 'function') {
+        global.switchView('settings', true);
+        if (typeof global.switchSettingsTab === 'function') global.switchSettingsTab('panelServer', true);
+      }
+      setTimeout(() => {
+        const inputEl = $('settingUpdateRepo');
+        const rowEl = $('rowCustomUpdateRepo');
+        const fallbackEl = $('settingUseCustomRepoSegment');
+        const visibleTarget = (inputEl && rowEl && rowEl.style.display !== 'none') ? inputEl : (fallbackEl || inputEl);
+        if (visibleTarget && typeof visibleTarget.scrollIntoView === 'function') {
+          visibleTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        if (inputEl && rowEl && rowEl.style.display !== 'none') {
+          try { inputEl.focus({ preventScroll: true }); } catch (e) { inputEl.focus(); }
+        }
+      }, 90);
+    }
+
+    async function detachCatalogRepo(repoTarget, triggerBtn) {
+      if (!repoTarget) return;
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        const res = await req(`/api/addons/repos/${encodeRepoPath(repoTarget)}`, { method: 'DELETE' });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || '저장소 추적 해제에 실패했습니다.');
+        }
+        showToast(`${repoTarget} 추적 해제 완료`, 'info');
+        await refresh(true);
+      } catch (err) {
+        showToast(err && err.message ? err.message : '추적 해제 실패', 'error');
+        if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
+      }
+    }
+
     view.addEventListener('click', (e) => {
       const tabBtn = e.target.closest('[data-addon-tab]');
       if (tabBtn) { setTab(tabBtn.dataset.addonTab); return; }
+      const vmBtn = e.target.closest('[data-addon-view-mode]');
+      if (vmBtn) { setViewMode(vmBtn.dataset.addonViewMode); return; }
+      const sortBtn = e.target.closest('[data-addon-sort]');
+      if (sortBtn) { setSort(sortBtn.dataset.addonSort); return; }
+      const objBtn = e.target.closest('[data-addon-obj-filter]');
+      if (objBtn) {
+        objFilters[tab] = objBtn.dataset.addonObjFilter || 'all';
+        render();
+        return;
+      }
+      const catBtn = e.target.closest('[data-addon-cat-filter]');
+      if (catBtn) {
+        const nextCat = catBtn.dataset.addonCatFilter || '';
+        browseCategory = (browseCategory === nextCat) ? null : nextCat;
+        render();
+        return;
+      }
+      if (e.target.closest('[data-addon-reset-filters]')) {
+        resetFilters();
+        return;
+      }
+      if (e.target.closest('#btnAddonsSearchClear')) {
+        searchQuery = '';
+        const inp = $('addonsSearchInput');
+        if (inp) { inp.value = ''; inp.focus(); }
+        render();
+        return;
+      }
       const go = e.target.closest('[data-addon-goto]');
       if (go) { setTab(go.dataset.addonGoto); return; }
       const rc = e.target.closest('[data-addon-refresh-catalog]');
       if (rc) { refreshCatalog(rc); return; }
+      const noteAct = e.target.closest('[data-addon-note-act]');
+      if (noteAct) {
+        e.stopPropagation();
+        const actKind = noteAct.dataset.addonNoteAct;
+        if (actKind === 'dismiss') {
+          const noteEl = noteAct.closest('.addon-catalog-note');
+          dismissedCatalogKey = (noteEl && noteEl.dataset.catalogSig) || '__dismissed__';
+          render();
+        } else if (actKind === 'open-update-repo-settings') {
+          openUpdateRepoSettings();
+        } else if (actKind === 'detach-repo') {
+          detachCatalogRepo(noteAct.dataset.repo, noteAct);
+        }
+        return;
+      }
       const btn = e.target.closest('[data-addon-act]');
       if (btn) {
         const card = btn.closest('[data-addon-id]');
@@ -3669,6 +4210,23 @@
         openInfo(card.dataset.addonId);
       }
     });
+
+    const searchInp = $('addonsSearchInput');
+    if (searchInp) {
+      searchInp.addEventListener('input', () => {
+        searchQuery = searchInp.value || '';
+        render();
+      });
+      searchInp.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && searchQuery) {
+          e.preventDefault();
+          e.stopPropagation();
+          searchQuery = '';
+          searchInp.value = '';
+          render();
+        }
+      });
+    }
 
     // v0.10.86: 제3자 애드온 ZIP 파일 수동 설치 핸들러
     const btnZip = $('btnAddonInstallZip');
@@ -3722,7 +4280,8 @@
               tab = 'installed';
               await refresh(true);
             } catch (err) {
-              showToast(`설치 실패`, 'error', 6000);
+              const reason = (err && err.message) ? `: ${err.message}` : '';
+              showToast(`설치 실패${reason}`, 'error', 7000);
             } finally {
               inputZip.value = '';
             }
@@ -3785,7 +4344,7 @@
         if (!repoTarget) return;
         delBtn.disabled = true;
         try {
-          const res = await req(`/api/addons/repos/${encodeURIComponent(repoTarget)}`, { method: 'DELETE' });
+          const res = await req(`/api/addons/repos/${encodeRepoPath(repoTarget)}`, { method: 'DELETE' });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
             throw new Error(errData.detail || '저장소 삭제에 실패했습니다.');
@@ -3850,6 +4409,7 @@
       popoverGh.addEventListener('click', (e) => e.stopPropagation());
 
       document.addEventListener('click', (e) => {
+        if (e.target && e.target.closest && e.target.closest('#textEditContextMenu')) return;
         if (popoverGh.style.display !== 'none' && !popoverGh.contains(e.target) && e.target !== btnGh && !btnGh.contains(e.target)) {
           closeGithubPopover();
         }
@@ -4005,6 +4565,7 @@
     applyThemeIcons, tabIconHtml, getPageDefaultTitle, mountOrActivatePage, deactivateAllPagePanes,
     destroyPagePane, destroyAllPagePanes, capturePageScrollTop, isPageDirty, getPageDirtyReason, isPageBusy,
     isActivePageDocumentLayout, openAddonPage,
+    canViewAttachment, openAttachmentInViewer,
   };
   // 관리 화면을 열 때(app.js openAddonsView) — 들어올 때는 늘 '설치된 기능' 탭부터
   global.loadAddonSettings = () => { tab = 'installed'; return refresh(true); };

@@ -183,6 +183,9 @@ namespace PaperdanaLauncher
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
+
         [DllImport("user32.dll")]
         public static extern IntPtr GetSystemMenu(IntPtr hWnd, bool bRevert);
 
@@ -297,6 +300,15 @@ namespace PaperdanaLauncher
             {
                 string exeDir = Path.GetDirectoryName(Application.ExecutablePath) ?? "";
                 if (string.IsNullOrEmpty(exeDir)) return null;
+
+                // 디버깅 앱 모드에서는 실사용 앱과 작업표시줄·창 아이콘을 즉시 구분하기 위해
+                // dev/runtime/bin/dev_favicon.ico(노랑/검정 경고 띠)를 최우선 사용한다.
+                // (스크린샷 모드 PAPERDANA_HIDE_DEBUG_UI=1 에서는 일반 브랜드 아이콘 유지)
+                if (Program.ShouldShowDebugUi(exeDir))
+                {
+                    string devLocal = Path.Combine(exeDir, "dev_" + fileName);
+                    if (File.Exists(devLocal)) return devLocal;
+                }
 
                 string directPath = Path.Combine(exeDir, "static", fileName);
                 if (File.Exists(directPath)) return directPath;
@@ -3372,6 +3384,7 @@ namespace PaperdanaLauncher
                 }
 
                 core.WebMessageReceived += OnWebMessageReceived;
+                core.PermissionRequested += OnPermissionRequested;
                 core.NewWindowRequested += OnNewWindowRequested;
                 core.NavigationStarting += OnNavigationStarting;
                 core.NavigationCompleted += OnNavigationCompleted;
@@ -3380,12 +3393,12 @@ namespace PaperdanaLauncher
                 _webView.ZoomFactorChanged += OnZoomFactorChanged;
 
                 string shellBootstrap = _isMainWindow
-                    ? ("window.__PAPERDANA_DESKTOP_SHELL__={customTitlebar:true,isChildWindow:false,downloadEvents:true,isRemote:" +
+                    ? ("window.__PAPERDANA_DESKTOP_SHELL__={customTitlebar:true,isChildWindow:false,downloadEvents:true,clipboardBridge:true,isRemote:" +
                        (_isRemoteMode ? "true" : "false") +
                        ",isDebug:" + (_isDebugMode ? "true" : "false") +
                        ",remoteText:" + new JavaScriptSerializer().Serialize(_isRemoteMode ? GetRemoteTargetSummary() : "") +
                        "};")
-                    : ("window.__PAPERDANA_DESKTOP_SHELL__={customTitlebar:false,isChildWindow:true,downloadEvents:true,isDebug:" +
+                    : ("window.__PAPERDANA_DESKTOP_SHELL__={customTitlebar:false,isChildWindow:true,downloadEvents:true,clipboardBridge:true,isDebug:" +
                        (_isDebugMode ? "true" : "false") + "};");
 
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
@@ -3636,6 +3649,45 @@ namespace PaperdanaLauncher
                     return;
                 }
 
+                if (string.Equals(msgType, "paperdana:clipboard_read", StringComparison.Ordinal))
+                {
+                    string reqId = msg.ContainsKey("id") ? Convert.ToString(msg["id"] ?? "") : "";
+                    string clipText = "";
+                    bool clipOk = TryReadNativeClipboardText(out clipText);
+                    if (_webView != null && _webView.CoreWebView2 != null)
+                    {
+                        var ser = new JavaScriptSerializer();
+                        string payload = ser.Serialize(new Dictionary<string, object>
+                        {
+                            { "type", "paperdana:clipboard_read_result" },
+                            { "id", reqId },
+                            { "ok", clipOk },
+                            { "text", clipText ?? "" }
+                        });
+                        _webView.CoreWebView2.PostWebMessageAsJson(payload);
+                    }
+                    return;
+                }
+
+                if (string.Equals(msgType, "paperdana:clipboard_write", StringComparison.Ordinal))
+                {
+                    string reqId = msg.ContainsKey("id") ? Convert.ToString(msg["id"] ?? "") : "";
+                    string clipText = msg.ContainsKey("text") ? Convert.ToString(msg["text"] ?? "") : "";
+                    bool clipOk = TryWriteNativeClipboardText(clipText);
+                    if (_webView != null && _webView.CoreWebView2 != null)
+                    {
+                        var ser = new JavaScriptSerializer();
+                        string payload = ser.Serialize(new Dictionary<string, object>
+                        {
+                            { "type", "paperdana:clipboard_write_result" },
+                            { "id", reqId },
+                            { "ok", clipOk }
+                        });
+                        _webView.CoreWebView2.PostWebMessageAsJson(payload);
+                    }
+                    return;
+                }
+
                 if (string.Equals(msgType, "paperdana:open_download_folder", StringComparison.Ordinal))
                 {
                     string targetPath = msg.ContainsKey("path") ? Convert.ToString(msg["path"] ?? "") : "";
@@ -3672,6 +3724,59 @@ namespace PaperdanaLauncher
                 }
             }
             catch { }
+        }
+
+        private void OnPermissionRequested(object sender, CoreWebView2PermissionRequestedEventArgs e)
+        {
+            try
+            {
+                if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead &&
+                    !string.IsNullOrEmpty(e.Uri) &&
+                    IsActiveTargetOrigin(e.Uri, _baseUri) &&
+                    !IsCloudflareAccessUrl(e.Uri, _baseUri))
+                {
+                    e.State = CoreWebView2PermissionState.Allow;
+                    e.Handled = true;
+                }
+            }
+            catch { }
+        }
+
+        private static bool TryReadNativeClipboardText(out string text)
+        {
+            text = "";
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    text = Clipboard.ContainsText() ? Clipboard.GetText() : "";
+                    return true;
+                }
+                catch
+                {
+                    if (attempt < 4) Thread.Sleep(10);
+                }
+            }
+            return false;
+        }
+
+        private static bool TryWriteNativeClipboardText(string text)
+        {
+            string safe = text ?? "";
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    if (safe.Length == 0) Clipboard.Clear();
+                    else Clipboard.SetText(safe);
+                    return true;
+                }
+                catch
+                {
+                    if (attempt < 4) Thread.Sleep(10);
+                }
+            }
+            return false;
         }
 
         private void OpenConnectionTargetDialog()
@@ -5782,6 +5887,13 @@ namespace PaperdanaLauncher
         {
             try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
             EnableHighDpi();
+            try
+            {
+                string bootDir = AppDomain.CurrentDomain.BaseDirectory ?? "";
+                if (ShouldShowDebugUi(bootDir))
+                    NativeWin32.SetCurrentProcessExplicitAppUserModelID("PaperCompany.Paperdana.Dev");
+            }
+            catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 

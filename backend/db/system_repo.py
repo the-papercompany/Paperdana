@@ -8,7 +8,7 @@ import sqlite3
 import uuid
 from pathlib import Path
 from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from contextlib import closing
 
 from backend.config import (
@@ -743,7 +743,8 @@ def save_settings(new_settings: Dict[str, Any]) -> Dict[str, Any]:
 
 import threading as _sys_threading
 _LIB_SUMMARY_CACHE_LOCK = _sys_threading.Lock()
-_LIB_SUMMARY_CACHE: Dict[str, Any] = {"key": None, "data": None}
+_LIB_SUMMARY_CACHES: Dict[str, Tuple[Any, Dict[str, Any]]] = {}
+_MAX_SUMMARY_CACHES = 16
 
 
 def get_library_summary() -> Dict[str, Any]:
@@ -762,11 +763,14 @@ def get_library_summary() -> Dict[str, Any]:
 
     from backend.db.connection import get_db_cache_epoch
     is_ro = is_library_read_only()
-    cache_key = (get_db_cache_epoch(DB_PATH), is_ro)
-    if cache_key[0][2] > 0 and not is_ro:
+    epoch = get_db_cache_epoch(DB_PATH)
+    db_key = str(epoch[0])
+    cache_key = (epoch, is_ro)
+    if epoch[2] > 0 and not is_ro:
         with _LIB_SUMMARY_CACHE_LOCK:
-            if _LIB_SUMMARY_CACHE["key"] == cache_key and _LIB_SUMMARY_CACHE["data"] is not None:
-                return dict(_LIB_SUMMARY_CACHE["data"])
+            hit = _LIB_SUMMARY_CACHES.get(db_key)
+            if hit is not None and hit[0] == cache_key:
+                return dict(hit[1])
 
     with closing(get_connection()) as conn:
         cursor = conn.cursor()
@@ -823,10 +827,11 @@ def get_library_summary() -> Dict[str, Any]:
         "locked_by": locked_by,
         "locked_since": locked_since
     }
-    if cache_key[0][2] > 0 and not is_ro:
+    if epoch[2] > 0 and not is_ro:
         with _LIB_SUMMARY_CACHE_LOCK:
-            _LIB_SUMMARY_CACHE["key"] = cache_key
-            _LIB_SUMMARY_CACHE["data"] = dict(result)
+            if len(_LIB_SUMMARY_CACHES) >= _MAX_SUMMARY_CACHES and db_key not in _LIB_SUMMARY_CACHES:
+                _LIB_SUMMARY_CACHES.pop(next(iter(_LIB_SUMMARY_CACHES)), None)
+            _LIB_SUMMARY_CACHES[db_key] = (cache_key, dict(result))
     return result
 
 

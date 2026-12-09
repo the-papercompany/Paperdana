@@ -469,6 +469,9 @@
     });
 
     document.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('#textEditContextMenu')) {
+        return;
+      }
       // 검색창 내부에서 시작된 드래그/선택은 바깥에서 떼어 click이 발생해도 닫지 않는다
       if (isMouseDownInsideSearchFilter) {
         isMouseDownInsideSearchFilter = false;

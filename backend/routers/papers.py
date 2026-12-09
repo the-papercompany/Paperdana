@@ -99,9 +99,9 @@ from backend.services.doi_service import resolve_doi_metadata as fetch_crossref_
 import threading
 import zlib
 _PAPERS_LIST_CACHE_LOCK = threading.Lock()
-_PAPERS_LIST_CACHE_EPOCH: Tuple[Any, ...] = ()
-_PAPERS_LIST_CACHE: Dict[Tuple[Any, ...], Tuple[str, bytes, bytes]] = {}
+_PAPERS_LIST_CACHES: Dict[str, Tuple[Tuple[Any, ...], Dict[Tuple[Any, ...], Tuple[str, bytes, bytes]]]] = {}
 _PAPERS_LIST_CACHE_MAX = 32
+_PAPERS_LIST_MAX_LIBRARIES = 16
 
 
 def _gzip_bytes_fast(raw: bytes) -> bytes:
@@ -114,7 +114,7 @@ def _build_cached_papers_response(request: Optional[Request], etag: str, payload
     if inm and (inm == etag or inm.strip('"') == etag.strip('"')):
         return Response(
             status_code=304,
-            headers={"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"},
+            headers={"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding, X-Paperdana-Library-Id"},
         )
     ae = (request.headers.get("accept-encoding") or "").lower() if request else ""
     if "gzip" in ae and len(payload_bytes) >= 1024 and gz_bytes:
@@ -125,13 +125,13 @@ def _build_cached_papers_response(request: Optional[Request], etag: str, payload
                 "ETag": etag,
                 "Cache-Control": "no-cache",
                 "Content-Encoding": "gzip",
-                "Vary": "Accept-Encoding",
+                "Vary": "Accept-Encoding, X-Paperdana-Library-Id",
             },
         )
     return Response(
         content=payload_bytes,
         media_type="application/json",
-        headers={"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"},
+        headers={"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding, X-Paperdana-Library-Id"},
     )
 
 
@@ -156,25 +156,34 @@ def _fulltext_index_stat_key(clean_search: Optional[str], clean_scope: str) -> T
 
 
 def _peek_papers_list_cache(db_epoch: Tuple[Any, ...], query_key: Tuple[Any, ...]) -> Optional[Tuple[str, bytes, bytes]]:
-    global _PAPERS_LIST_CACHE_EPOCH
     if db_epoch[2] <= 0:
         return None
+    db_key = str(db_epoch[0])
     with _PAPERS_LIST_CACHE_LOCK:
-        if _PAPERS_LIST_CACHE_EPOCH != db_epoch:
-            _PAPERS_LIST_CACHE.clear()
-            _PAPERS_LIST_CACHE_EPOCH = db_epoch
+        entry = _PAPERS_LIST_CACHES.get(db_key)
+        if entry is None or entry[0] != db_epoch:
+            if len(_PAPERS_LIST_CACHES) >= _PAPERS_LIST_MAX_LIBRARIES and db_key not in _PAPERS_LIST_CACHES:
+                _PAPERS_LIST_CACHES.pop(next(iter(_PAPERS_LIST_CACHES)), None)
+            _PAPERS_LIST_CACHES[db_key] = (db_epoch, {})
             return None
-        return _PAPERS_LIST_CACHE.get(query_key)
+        return entry[1].get(query_key)
 
 
 def _store_papers_list_cache(db_epoch: Tuple[Any, ...], query_key: Tuple[Any, ...], val: Tuple[str, bytes, bytes]) -> None:
     if db_epoch[2] <= 0:
         return
+    db_key = str(db_epoch[0])
     with _PAPERS_LIST_CACHE_LOCK:
-        if _PAPERS_LIST_CACHE_EPOCH == db_epoch:
-            if len(_PAPERS_LIST_CACHE) >= _PAPERS_LIST_CACHE_MAX:
-                _PAPERS_LIST_CACHE.clear()
-            _PAPERS_LIST_CACHE[query_key] = val
+        entry = _PAPERS_LIST_CACHES.get(db_key)
+        if entry is None or entry[0] != db_epoch:
+            if len(_PAPERS_LIST_CACHES) >= _PAPERS_LIST_MAX_LIBRARIES and db_key not in _PAPERS_LIST_CACHES:
+                _PAPERS_LIST_CACHES.pop(next(iter(_PAPERS_LIST_CACHES)), None)
+            _PAPERS_LIST_CACHES[db_key] = (db_epoch, {query_key: val})
+            return
+        bucket = entry[1]
+        if len(bucket) >= _PAPERS_LIST_CACHE_MAX:
+            bucket.clear()
+        bucket[query_key] = val
 
 
 @router.get("/api/papers")
@@ -269,7 +278,11 @@ async def get_papers(
             }
         }
         p_bytes = json.dumps(payload_dict, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        et = f'W/"{hashlib.sha256(p_bytes).hexdigest()[:16]}"'
+        etag_hasher = hashlib.sha256()
+        etag_hasher.update(str(db_epoch[0]).encode("utf-8"))
+        etag_hasher.update(b"\x00")
+        etag_hasher.update(p_bytes)
+        et = f'W/"{etag_hasher.hexdigest()[:16]}"'
         gz = _gzip_bytes_fast(p_bytes) if len(p_bytes) >= 1024 else b""
         return et, p_bytes, gz
 
@@ -2379,29 +2392,37 @@ def trigger_smart_sync():
     }
 
 _STATS_CACHE_LOCK = threading.Lock()
-_STATS_CACHE_EPOCH: Tuple[Any, ...] = ()
-_STATS_CACHE: Dict[Tuple[bool, bool], Dict[str, Any]] = {}
+_STATS_CACHES: Dict[str, Tuple[Tuple[Any, ...], Dict[Tuple[bool, bool], Dict[str, Any]]]] = {}
+_STATS_CACHE_MAX_LIBRARIES = 16
 
 
 def _peek_stats_cache(db_epoch: Tuple[Any, ...], qkey: Tuple[bool, bool]) -> Optional[Dict[str, Any]]:
-    global _STATS_CACHE_EPOCH
     if db_epoch[2] <= 0:
         return None
+    db_key = str(db_epoch[0])
     with _STATS_CACHE_LOCK:
-        if _STATS_CACHE_EPOCH != db_epoch:
-            _STATS_CACHE.clear()
-            _STATS_CACHE_EPOCH = db_epoch
+        entry = _STATS_CACHES.get(db_key)
+        if entry is None or entry[0] != db_epoch:
+            if len(_STATS_CACHES) >= _STATS_CACHE_MAX_LIBRARIES and db_key not in _STATS_CACHES:
+                _STATS_CACHES.pop(next(iter(_STATS_CACHES)), None)
+            _STATS_CACHES[db_key] = (db_epoch, {})
             return None
-        cached = _STATS_CACHE.get(qkey)
+        cached = entry[1].get(qkey)
         return dict(cached) if cached is not None else None
 
 
 def _store_stats_cache(db_epoch: Tuple[Any, ...], qkey: Tuple[bool, bool], result: Dict[str, Any]) -> None:
     if db_epoch[2] <= 0:
         return
+    db_key = str(db_epoch[0])
     with _STATS_CACHE_LOCK:
-        if _STATS_CACHE_EPOCH == db_epoch:
-            _STATS_CACHE[qkey] = dict(result)
+        entry = _STATS_CACHES.get(db_key)
+        if entry is None or entry[0] != db_epoch:
+            if len(_STATS_CACHES) >= _STATS_CACHE_MAX_LIBRARIES and db_key not in _STATS_CACHES:
+                _STATS_CACHES.pop(next(iter(_STATS_CACHES)), None)
+            _STATS_CACHES[db_key] = (db_epoch, {qkey: dict(result)})
+            return
+        entry[1][qkey] = dict(result)
 
 
 @router.get("/api/stats")

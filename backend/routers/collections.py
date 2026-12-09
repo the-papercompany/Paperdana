@@ -51,29 +51,37 @@ from starlette.concurrency import run_in_threadpool
 router = APIRouter(tags=["Collections"])
 
 _COLLECTIONS_CACHE_LOCK = threading.Lock()
-_COLLECTIONS_CACHE_EPOCH: tuple = ()
-_COLLECTIONS_CACHE: Dict[tuple, Dict[str, Any]] = {}
+_COLLECTIONS_CACHES: Dict[str, tuple] = {}
+_COLLECTIONS_CACHE_MAX_LIBRARIES = 16
 
 
 def _peek_collections_cache(db_epoch: tuple, qkey: tuple) -> Optional[Dict[str, Any]]:
-    global _COLLECTIONS_CACHE_EPOCH
     if db_epoch[2] <= 0:
         return None
+    db_key = str(db_epoch[0])
     with _COLLECTIONS_CACHE_LOCK:
-        if _COLLECTIONS_CACHE_EPOCH != db_epoch:
-            _COLLECTIONS_CACHE.clear()
-            _COLLECTIONS_CACHE_EPOCH = db_epoch
+        entry = _COLLECTIONS_CACHES.get(db_key)
+        if entry is None or entry[0] != db_epoch:
+            if len(_COLLECTIONS_CACHES) >= _COLLECTIONS_CACHE_MAX_LIBRARIES and db_key not in _COLLECTIONS_CACHES:
+                _COLLECTIONS_CACHES.pop(next(iter(_COLLECTIONS_CACHES)), None)
+            _COLLECTIONS_CACHES[db_key] = (db_epoch, {})
             return None
-        cached = _COLLECTIONS_CACHE.get(qkey)
+        cached = entry[1].get(qkey)
         return dict(cached) if cached is not None else None
 
 
 def _store_collections_cache(db_epoch: tuple, qkey: tuple, result: Dict[str, Any]) -> None:
     if db_epoch[2] <= 0:
         return
+    db_key = str(db_epoch[0])
     with _COLLECTIONS_CACHE_LOCK:
-        if _COLLECTIONS_CACHE_EPOCH == db_epoch:
-            _COLLECTIONS_CACHE[qkey] = dict(result)
+        entry = _COLLECTIONS_CACHES.get(db_key)
+        if entry is None or entry[0] != db_epoch:
+            if len(_COLLECTIONS_CACHES) >= _COLLECTIONS_CACHE_MAX_LIBRARIES and db_key not in _COLLECTIONS_CACHES:
+                _COLLECTIONS_CACHES.pop(next(iter(_COLLECTIONS_CACHES)), None)
+            _COLLECTIONS_CACHES[db_key] = (db_epoch, {qkey: dict(result)})
+            return
+        entry[1][qkey] = dict(result)
 
 
 @router.get("/api/collections")

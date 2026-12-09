@@ -247,6 +247,9 @@ function updateSelectionUI() {
         cleanMissingBtn.style.display = 'none';
       }
     }
+    if (fabar && window.PaperdanaCore && typeof window.PaperdanaCore.pruneOrphanDividers === 'function') {
+      window.PaperdanaCore.pruneOrphanDividers(fabar);
+    }
   } else {
     if (fabar) fabar.classList.remove('active');
     closeFabarMarkerPopover();

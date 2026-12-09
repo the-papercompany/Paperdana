@@ -18,7 +18,23 @@
     }
   }
 
+  function getLibraryIdFromUrl() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const direct = (params.get('lib') || '').trim();
+      if (direct) return direct;
+      const fileUrl = params.get('file') || '';
+      if (fileUrl && fileUrl.includes('?')) {
+        const inner = new URLSearchParams(fileUrl.slice(fileUrl.indexOf('?') + 1));
+        const fromFile = (inner.get('lib') || '').trim();
+        if (fromFile) return fromFile;
+      }
+    } catch (_) {}
+    return '';
+  }
+
   const paperId = getPaperIdFromUrl();
+  const viewerLibraryId = getLibraryIdFromUrl();
   if (!paperId) {
     // If not a Paperdana paper view, don't interfere
     return;
@@ -104,6 +120,9 @@
       const devId = localStorage.getItem('paperdana_device_id') || '';
       if (devId) out['X-Paperdana-Device-Id'] = devId;
     } catch (_) {}
+    if (viewerLibraryId) {
+      out['X-Paperdana-Library-Id'] = encodeURIComponent(viewerLibraryId);
+    }
     return out;
   }
 
@@ -623,8 +642,12 @@
       }
       try {
         const parentState = (window.parent && window.parent !== window && window.parent.state) ? window.parent.state : null;
-        const curLibId = (parentState && parentState.activeLibraryId) || localStorage.getItem('paperdana_active_lib_id') || '';
-        const curLibPath = (parentState && parentState.activeLibraryPath) || localStorage.getItem('paperdana_active_lib_path') || '';
+        const parentLibId = (parentState && parentState.activeLibraryId) || '';
+        const curLibId = viewerLibraryId || parentLibId || localStorage.getItem('paperdana_active_lib_id') || '';
+        const sameAsParent = !viewerLibraryId || !parentLibId || viewerLibraryId === parentLibId;
+        const curLibPath = sameAsParent
+          ? ((parentState && parentState.activeLibraryPath) || localStorage.getItem('paperdana_active_lib_path') || '')
+          : '';
         if (curLibId) headers['X-Paperdana-Library-Id'] = encodeURIComponent(String(curLibId).trim());
         if (curLibPath) headers['X-Paperdana-Library-Path'] = encodeURIComponent(String(curLibPath).trim());
       } catch (e) {}

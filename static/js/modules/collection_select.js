@@ -174,6 +174,7 @@
       globalEventsBound = true;
       document.addEventListener('mousedown', (e) => {
         if (!activeSelectEl || !menuEl || menuEl.hidden) return;
+        if (e.target && e.target.closest && e.target.closest('#textEditContextMenu')) return;
         const rec = registry.get(activeSelectEl);
         if (menuEl.contains(e.target) || (rec && rec.triggerEl && rec.triggerEl.contains(e.target))) return;
         close();

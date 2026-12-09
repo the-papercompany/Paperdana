@@ -188,6 +188,10 @@ textarea::placeholder {
   font-style: normal;
 }
 
+html {
+  overscroll-behavior-y: none;
+}
+
 body {
   background-color: var(--bg-primary);
   color: var(--text-main);
@@ -196,6 +200,7 @@ body {
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  overscroll-behavior-y: none;
   display: flex;
   flex-direction: column;
   /* body::before 의 mix-blend-mode 가 배경 그라디언트와 합성되도록

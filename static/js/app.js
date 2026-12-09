@@ -25,9 +25,14 @@ function saveExpandedCollections() {
 }
 
 let state = {
-  // Cross-Vault Collision Guard
-  activeLibraryId: localStorage.getItem('paperdana_active_lib_id') || '',
-  activeLibraryPath: localStorage.getItem('paperdana_active_lib_path') || '',
+  // Cross-Vault Collision Guard (URL ?lib= > sessionStorage tab > localStorage last)
+  activeLibraryId: (window.PaperdanaCore && typeof window.PaperdanaCore.getStoredActiveLibraryId === 'function')
+    ? window.PaperdanaCore.getStoredActiveLibraryId()
+    : (localStorage.getItem('paperdana_active_lib_id') || ''),
+  activeLibraryPath: (function () {
+    try { return sessionStorage.getItem('paperdana_tab_lib_path') || localStorage.getItem('paperdana_active_lib_path') || ''; }
+    catch (_) { return localStorage.getItem('paperdana_active_lib_path') || ''; }
+  })(),
 
   papers: [],
   selectedPaper: null,
@@ -95,10 +100,18 @@ window.CLIENT_INSTANCE_ID = CLIENT_INSTANCE_ID;
 // ==============================================================================
 window.PaperdanaStore = {
   getActiveLibraryId() {
-    return state.activeLibraryId || (typeof libraryState !== 'undefined' && libraryState?.current?.id) || localStorage.getItem('paperdana_active_lib_id') || '';
+    return state.activeLibraryId
+      || (typeof libraryState !== 'undefined' && libraryState?.current?.id)
+      || (window.PaperdanaCore && typeof window.PaperdanaCore.getStoredActiveLibraryId === 'function' ? window.PaperdanaCore.getStoredActiveLibraryId() : '')
+      || localStorage.getItem('paperdana_active_lib_id')
+      || '';
   },
   getActiveLibraryPath() {
-    return state.activeLibraryPath || (typeof libraryState !== 'undefined' && libraryState?.current?.path) || localStorage.getItem('paperdana_active_lib_path') || '';
+    return state.activeLibraryPath
+      || (typeof libraryState !== 'undefined' && libraryState?.current?.path)
+      || (function () { try { return sessionStorage.getItem('paperdana_tab_lib_path') || ''; } catch (_) { return ''; } })()
+      || localStorage.getItem('paperdana_active_lib_path')
+      || '';
   },
   setActiveLibrary(lib) {
     const id = (lib && lib.id) || '';
@@ -110,8 +123,12 @@ window.PaperdanaStore = {
       libraryState.current.id = id;
       libraryState.current.path = path;
     }
-    if (id) localStorage.setItem('paperdana_active_lib_id', id);
-    if (path) localStorage.setItem('paperdana_active_lib_path', path);
+    if (window.PaperdanaCore && typeof window.PaperdanaCore.setStoredActiveLibraryId === 'function') {
+      window.PaperdanaCore.setStoredActiveLibraryId(id, path);
+    } else {
+      if (id) localStorage.setItem('paperdana_active_lib_id', id);
+      if (path) localStorage.setItem('paperdana_active_lib_path', path);
+    }
   }
 };
 
@@ -123,7 +140,8 @@ if (window.PaperdanaCore && typeof window.PaperdanaCore.registerFetchInterceptor
     name: 'desktopLibraryGuard',
     onRequest(ctx) {
       const urlStr = ctx.url || '';
-      if (urlStr.startsWith('/api/')) {
+      const isApi = Boolean(ctx && (ctx.isApiReq || urlStr.startsWith('/api/')));
+      if (isApi) {
         const curLibId = window.PaperdanaStore.getActiveLibraryId();
         const curLibPath = window.PaperdanaStore.getActiveLibraryPath();
 
@@ -138,56 +156,78 @@ if (window.PaperdanaCore && typeof window.PaperdanaCore.registerFetchInterceptor
     },
     async onResponse(res, ctx) {
       const urlStr = ctx.url || '';
+      const apiPath = (ctx && ctx.pathname) || urlStr;
+      const isApi = Boolean(ctx && (ctx.isApiReq || urlStr.startsWith('/api/')));
 
-      // Active library header handling on successful responses (FE-05, DAT-01 261107)
+      // Active library header handling on successful responses (FE-05, DAT-01, Multi-Library)
       //
-      // 서버의 활성 서재 ID 를 '조용히' 채택하면, 다른 창·기기에서 서재가 바뀐 뒤 이 창의 다음 저장 요청이
-      // 새 ID 를 싣고 나가 교차 서재 가드(409)를 통과해 버린다(이전 서재 화면의 paper_id 로 새 서재의 다른
-      // 논문이 수정됨). 그래서 채택은 아래 두 경우로만 제한하고, 그 밖의 불일치는 사용자에게 알린다.
-      //  1) 이 창의 서재 상태가 아직 비어 있을 때(최초 부팅)
-      //  2) 이 창이 직접 서재를 전환·생성·복원하는 요청일 때(_isSwitchingLibrary 또는 서재/백업 관리 API)
-      if (res.ok && urlStr.startsWith('/api/')) {
+      // 다중 서재 동시 서빙 구조에서는 다른 탭·기기가 서재를 바꿔도 이 창의 서재는 바뀌지 않는다.
+      // 단, 부팅 전이거나 이 창이 직접 서재를 전환·생성·복원한 경우에만 서버 응답의 서재 ID 를 채택하고,
+      // 그 외에는 이 창의 state.activeLibraryId 를 덮어쓰지 않아 교차 서재 가드를 유지한다.
+      if (res.ok && isApi) {
         try {
-          const activeHeaderId = res.headers.get('X-Paperdana-Active-Library-Id');
-          const activeHeaderPath = res.headers.get('X-Paperdana-Active-Library-Path');
-          const activeHeaderName = res.headers.get('X-Paperdana-Active-Library-Name');
-          const isOwnLibraryAction = !!window._isSwitchingLibrary
-            || urlStr.startsWith('/api/libraries')
-            || urlStr.startsWith('/api/backups')
-            || urlStr.startsWith('/api/system/recovery');
-          // 부팅 단계(서재 정보를 아직 화면에 그리기 전)에는 저장되지 않은 작업이 없으므로 서버 서재를 그대로 따른다.
-          // (localStorage 에 남은 이전 서재 ID 때문에 새로고침 직후 전환 감지 창이 다시 뜨던 문제 방지)
-          const isBootPhase = !(typeof libraryState !== 'undefined' && libraryState && libraryState.current && libraryState.current.id);
-          const canAdopt = !state.activeLibraryId || isBootPhase || isOwnLibraryAction;
+          const isPublicLibraryAgnostic = apiPath.startsWith('/api/auth/')
+            || apiPath === '/api/version'
+            || apiPath === '/api/system/ping';
+          if (!isPublicLibraryAgnostic) {
+            const activeHeaderId = res.headers.get('X-Paperdana-Active-Library-Id');
+            const activeHeaderPath = res.headers.get('X-Paperdana-Active-Library-Path');
+            const isOwnLibraryAction = !!window._isSwitchingLibrary
+              || apiPath.startsWith('/api/libraries')
+              || apiPath.startsWith('/api/backups')
+              || apiPath.startsWith('/api/system/recovery');
+            const isBootPhase = !(typeof libraryState !== 'undefined' && libraryState && libraryState.current && libraryState.current.id);
+            const canAdopt = !state.activeLibraryId || isBootPhase || isOwnLibraryAction;
 
-          if (activeHeaderId && activeHeaderId !== state.activeLibraryId) {
-            if (canAdopt) {
+            if (activeHeaderId && activeHeaderId !== state.activeLibraryId && canAdopt) {
               state.activeLibraryId = activeHeaderId;
-              try { localStorage.setItem('paperdana_active_lib_id', activeHeaderId); } catch (_) { }
-            } else {
-              let serverName = '';
-              try { serverName = activeHeaderName ? decodeURIComponent(activeHeaderName) : ''; } catch (_) { }
-              let serverPath = '';
-              try { serverPath = activeHeaderPath ? decodeURIComponent(activeHeaderPath) : ''; } catch (_) { }
-              handleLibraryDrift(activeHeaderId, serverName, { serverPath });
+              if (window.PaperdanaCore && typeof window.PaperdanaCore.setStoredActiveLibraryId === 'function') {
+                window.PaperdanaCore.setStoredActiveLibraryId(activeHeaderId);
+              } else {
+                try { localStorage.setItem('paperdana_active_lib_id', activeHeaderId); } catch (_) { }
+              }
             }
-          }
-          if (activeHeaderPath && (canAdopt || activeHeaderId === state.activeLibraryId)) {
-            const decodedPath = decodeURIComponent(activeHeaderPath);
-            if (decodedPath !== state.activeLibraryPath) {
-              state.activeLibraryPath = decodedPath;
-              try { localStorage.setItem('paperdana_active_lib_path', decodedPath); } catch (_) { }
+            if (activeHeaderPath && (canAdopt || activeHeaderId === state.activeLibraryId)) {
+              const decodedPath = decodeURIComponent(activeHeaderPath);
+              if (decodedPath !== state.activeLibraryPath) {
+                state.activeLibraryPath = decodedPath;
+                try { sessionStorage.setItem('paperdana_tab_lib_path', decodedPath); } catch (_) { }
+                try { localStorage.setItem('paperdana_active_lib_path', decodedPath); } catch (_) { }
+              }
             }
           }
         } catch (_) { }
       }
 
-      if (urlStr.startsWith('/api/') && res.status === 409) {
+      // 원격 공유 해제(403 LIBRARY_ACCESS_DENIED / NO_SHARED_LIBRARY) 처리
+      if (isApi && res.status === 403 && !window._isSwitchingLibrary) {
+        try {
+          const clone403 = res.clone();
+          const err403 = await clone403.json();
+          if (err403 && err403.error_code === 'LIBRARY_ACCESS_DENIED') {
+            handleLibraryUnavailable('access_denied');
+          } else if (err403 && err403.error_code === 'NO_SHARED_LIBRARY') {
+            handleLibraryUnavailable('no_shared');
+          }
+        } catch (_) { }
+      }
+
+      // 서재 폴더 삭제·이동(404 LIBRARY_NOT_FOUND) 처리
+      if (isApi && res.status === 404 && !window._isSwitchingLibrary) {
+        try {
+          const clone404 = res.clone();
+          const err404 = await clone404.json();
+          if (err404 && err404.error_code === 'LIBRARY_NOT_FOUND') {
+            handleLibraryUnavailable('not_found');
+          }
+        } catch (_) { }
+      }
+
+      if (isApi && res.status === 409) {
         try {
           const clone = res.clone();
           const errJson = await clone.json();
           if (errJson && errJson.error_code === 'LIBRARY_MISMATCH') {
-            // Suppress mismatch modal if user is actively authenticating or switching libraries
             if (!window._isSwitchingLibrary && !window._isPromptingAdminAuth) {
               handleLibraryMismatchConflict(errJson);
             }
@@ -238,15 +278,12 @@ if (window.PaperdanaCore && typeof window.PaperdanaCore.registerFetchInterceptor
 }
 
 // ==============================================================================
-// Library Drift Notice (DAT-01, 261107 감사 수용 · 오너 결정 D-4: 알림 후 새 서재로 이동)
+// Multi-Library Unavailable Handler (공유 해제 403 · 서재 삭제/이동 404/409)
 // ==============================================================================
-// 다른 창·기기에서 서버의 활성 서재가 바뀐 것을 감지하면:
-//  1) 이 창에서 저장하지 않은 메모를 먼저 localStorage 에 보관하고
-//  2) 공용 확인 모달로 알린 뒤
-//  3) 사용자가 확인하면 새 서재로 다시 불러온다.
-// 사용자가 '이 화면 유지'를 고르면 이 창의 서재 ID 를 그대로 두므로, 이후 저장은 서버 가드(409)가 막는다.
-let _libraryDriftModalOpen = false;
-let _libraryDriftDismissedFor = '';
+// 다중 서재 동시 서빙에서는 타 창·기기의 서재 전환이 이 창에 영향을 주지 않는다.
+// 현재 서재 자체가 공유 해제(403)되거나 디스크에서 삭제/이동(404/409)된 경우에만
+// 미저장 메모를 먼저 브라우저에 보관하고 접근 가능한 서재로 안전하게 이동한다.
+let _libraryUnavailableHandled = false;
 const LIBRARY_DRIFT_BACKUP_KEY = 'paperdana_library_drift_notes_backup';
 
 function collectUnsavedNotesForLibraryDrift() {
@@ -268,161 +305,115 @@ function collectUnsavedNotesForLibraryDrift() {
 
 function backupUnsavedNotesBeforeLibraryDrift(items) {
   if (!items.length) return;
-  // 서재마다 paper_id 가 겹치므로 기존 paperdana_notes_snapshot_<id> 키와 섞지 않고 별도 키에 보관한다.
   const backup = { saved_at: new Date().toISOString(), library_id: state.activeLibraryId || '', items };
   try { localStorage.setItem(LIBRARY_DRIFT_BACKUP_KEY, JSON.stringify(backup)); } catch (_) { }
 }
 
-// '내 서재로 되돌리기': 서버의 활성 서재를 이 창의 서재로 다시 전환하고, 새로고침 없이 작업을 이어 간다.
-async function restoreMyLibraryAndResume(myLibPath, myLibName) {
-  window._isRestoringLibrary = true;
-  try {
-    const doFetch = window.adminFetch || fetch;  // 서재 전환은 시스템 관리 작업 — 원격이면 비밀번호 확인
-    const res = await doFetch('/api/libraries/switch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: myLibPath })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.detail || '서재를 되돌리지 못했습니다.');
-    }
-    if (data.library) {
-      state.activeLibraryId = data.library.id || state.activeLibraryId;
-      if (data.library.path) state.activeLibraryPath = data.library.path;
-      try { localStorage.setItem('paperdana_active_lib_id', state.activeLibraryId); } catch (_) { }
-    }
-    _libraryDriftDismissedFor = '';
-
-    // 막혀 있던 메모 저장을 이어서 수행한다(서버 메모와 화면 내용이 다르면 저장됨).
-    let savedCount = 0;
-    if (state.selectedPaper && dom.notesInput && state.selectedPaper.notes !== undefined
-        && dom.notesInput.value !== (state.selectedPaper.notes || '')) {
-      try { await saveDetailNotesImmediate(); savedCount += 1; } catch (_) { }
-    }
-    if (typeof readerNotesDirty !== 'undefined' && readerNotesDirty && typeof saveReaderNotesImmediate === 'function') {
-      try { await saveReaderNotesImmediate(); savedCount += 1; } catch (_) { }
-    }
-    if (!collectUnsavedNotesForLibraryDrift().length) {
-      try { localStorage.removeItem(LIBRARY_DRIFT_BACKUP_KEY); } catch (_) { }
-    }
-    if (typeof syncLatestLibraryEpoch === 'function') {
-      try { syncLatestLibraryEpoch(); } catch (_) { }
-    }
-    showToast(
-      savedCount
-        ? `'${myLibName}' 서재 복귀 (메모 저장됨)`
-        : `'${myLibName}' 서재 복귀`,
-      'success'
-    );
-  } catch (err) {
-    showToast(`서재 되돌리기 실패`, 'error');
-  } finally {
-    window._isRestoringLibrary = false;
-  }
-}
-
-function moveToServerLibrary(serverLibraryId, serverLibraryPath) {
-  // 새로고침 뒤 이전 서재 ID 로 부팅해 감지 창이 다시 뜨지 않도록 저장된 서재 상태를 먼저 갱신한다.
-  state.activeLibraryId = serverLibraryId;
-  try { localStorage.setItem('paperdana_active_lib_id', serverLibraryId); } catch (_) { }
-  if (serverLibraryPath) {
-    state.activeLibraryPath = serverLibraryPath;
-    try { localStorage.setItem('paperdana_active_lib_path', serverLibraryPath); } catch (_) { }
+function redirectToAvailableLibrary(fallbackLibraryId = '', fallbackLibraryPath = '') {
+  const nextId = String(fallbackLibraryId || '').trim();
+  const nextPath = String(fallbackLibraryPath || '').trim();
+  state.activeLibraryId = nextId;
+  state.activeLibraryPath = nextPath;
+  if (nextId && window.PaperdanaCore && typeof window.PaperdanaCore.setStoredActiveLibraryId === 'function') {
+    window.PaperdanaCore.setStoredActiveLibraryId(nextId, nextPath);
   } else {
-    try { localStorage.removeItem('paperdana_active_lib_path'); } catch (_) { }
+    try {
+      if (nextId) sessionStorage.setItem('paperdana_tab_lib_id', nextId);
+      else sessionStorage.removeItem('paperdana_tab_lib_id');
+    } catch (_) { }
+    try {
+      if (nextPath) sessionStorage.setItem('paperdana_tab_lib_path', nextPath);
+      else sessionStorage.removeItem('paperdana_tab_lib_path');
+    } catch (_) { }
+    try {
+      if (nextId) localStorage.setItem('paperdana_active_lib_id', nextId);
+      else localStorage.removeItem('paperdana_active_lib_id');
+    } catch (_) { }
+    try {
+      if (nextPath) localStorage.setItem('paperdana_active_lib_path', nextPath);
+      else localStorage.removeItem('paperdana_active_lib_path');
+    } catch (_) { }
   }
   if (typeof reloadToLibraryMain === 'function') {
-    reloadToLibraryMain(150);
+    reloadToLibraryMain(250);
   } else {
     window._isSwitchingLibrary = true;
-    window.location.reload();
+    setTimeout(() => { window.location.reload(); }, 250);
   }
 }
 
-// 다른 창·기기에서 서버의 활성 서재가 바뀐 것을 감지했을 때 (DAT-01, 오너 피드백 반영):
-//  - 내 서재로 되돌리기: 서버를 이 창의 서재로 재전환하고 막혀 있던 메모를 이어서 저장 (새로고침 없음)
-//  - 새 서재로 이동: 작성 중 메모는 브라우저에 보관하고 서버의 현재 서재로 다시 불러옴
-// opts.fromConflict: 저장 요청이 409(LIBRARY_MISMATCH)로 막혀 호출된 경우 — 이전에 닫았더라도 다시 묻는다.
-// opts.serverPath: 서버의 현재 서재 경로(본체 PC 응답에만 실림)
-function handleLibraryDrift(serverLibraryId, serverLibraryName, opts = {}) {
-  if (!serverLibraryId || serverLibraryId === state.activeLibraryId) return;
-  if (window._isSwitchingLibrary || window._isRestoringLibrary || _libraryDriftModalOpen) return;
-  if (!opts.fromConflict && _libraryDriftDismissedFor === serverLibraryId) return;
-  if (typeof openSystemConfirmModal !== 'function') return;
+function handleLibraryUnavailable(reason, opts = {}) {
+  if (window._isSwitchingLibrary || _libraryUnavailableHandled) return;
+  _libraryUnavailableHandled = true;
 
-  _libraryDriftModalOpen = true;
   const unsaved = collectUnsavedNotesForLibraryDrift();
   backupUnsavedNotesBeforeLibraryDrift(unsaved);
 
-  const myLibPath = state.activeLibraryPath
-    || (typeof libraryState !== 'undefined' && libraryState?.current?.path) || '';
-  let myName = (typeof libraryState !== 'undefined' && libraryState?.current?.name)
-    || localStorage.getItem('paperdana_current_lib_name') || '이 창의 서재';
-  let serverName = serverLibraryName || '다른 서재';
-  // 두 서재의 표시 이름이 같으면 ID 앞자리로 구별한다(기존 불일치 안내와 같은 규칙).
-  if (myName === serverName && state.activeLibraryId) {
-    myName = `${myName} (${String(state.activeLibraryId).slice(0, 8)})`;
-    serverName = `${serverName} (${String(serverLibraryId).slice(0, 8)})`;
+  const fallbackId = opts.fallbackLibraryId || '';
+  const fallbackPath = opts.fallbackLibraryPath || '';
+
+  if (reason === 'no_shared') {
+    try { sessionStorage.removeItem('paperdana_tab_lib_id'); } catch (_) { }
+    try { sessionStorage.removeItem('paperdana_tab_lib_path'); } catch (_) { }
+    if (typeof showToast === 'function') {
+      showToast('현재 원격으로 공유된 서재가 없습니다.', 'info');
+    }
+    setTimeout(() => { _libraryUnavailableHandled = false; }, 5000);
+    return;
   }
 
-  const notesLine = unsaved.length
-    ? `<div>작성 중이던 메모 ${unsaved.length}건이 있습니다. <strong>되돌리기</strong>를 고르면 그대로 이어서 저장되고, <strong>이동</strong>을 고르면 저장되지 않은 채 이 브라우저에만 임시 보관됩니다.</div>`
-    : '';
-  const restoreLine = myLibPath
-    ? '<div>되돌리면 서재를 바꾼 다른 창·기기에도 같은 안내가 표시됩니다.</div>'
-    : '<div>이 창의 서재 위치를 알 수 없어 되돌릴 수 없습니다. 새 서재로 이동해 주세요.</div>';
+  const isAccessDenied = (reason === 'access_denied');
+  // 공유 해제 시 미저장 메모가 없으면 토스트 안내 후 즉시 접근 가능한 서재로 이동
+  if (isAccessDenied && !unsaved.length) {
+    if (typeof showToast === 'function') {
+      showToast('현재 서재의 원격 공유가 해제되어 접근 가능한 서재로 이동합니다.', 'warning');
+    }
+    redirectToAvailableLibrary(fallbackId, fallbackPath);
+    return;
+  }
 
+  if (typeof openSystemConfirmModal !== 'function') {
+    redirectToAvailableLibrary(fallbackId, fallbackPath);
+    return;
+  }
+
+  const myName = (typeof libraryState !== 'undefined' && libraryState?.current?.name)
+    || localStorage.getItem('paperdana_current_lib_name') || '이 창의 서재';
+  const title = isAccessDenied ? '서재 공유 해제됨' : '서재를 찾을 수 없음';
+  const subtitle = isAccessDenied
+    ? '이 서재의 원격 공유가 해제되었습니다.'
+    : '이 창에서 열려 있던 서재가 삭제되었거나 이동되었습니다.';
+  const notesLine = unsaved.length
+    ? `<div>작성 중이던 메모 ${unsaved.length}건은 이 브라우저에 임시 보관했습니다.</div>`
+    : '';
   const bodyHtml = `
-    <div style="display: flex; flex-direction: column; gap: 0.85rem; line-height: 1.5; font-size: 0.92rem; color: var(--text-main);">
-      <div style="background: var(--bg-secondary); padding: 0.8rem 1rem; border-radius: var(--radius-paper-md); border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 0.35rem;">
-        <div>• <strong>이 창에서 쓰던 서재:</strong> <span style="color: var(--accent-blue); font-weight: 600;">${escapeHtml(myName)}</span></div>
-        <div>• <strong>서버의 현재 활성 서재:</strong> <span style="color: var(--warning-amber-text); font-weight: 600;">${escapeHtml(serverName)}</span></div>
+    <div style="display: flex; flex-direction: column; gap: 0.75rem; line-height: 1.5; font-size: 0.9rem; color: var(--text-main);">
+      <div style="background: var(--bg-secondary); padding: 0.75rem 1rem; border-radius: var(--radius-paper-md); border: 1px solid var(--border-subtle);">
+        • <strong>현재 서재:</strong> <span style="color: var(--accent-blue); font-weight: 600;">${escapeHtml(myName)}</span>
       </div>
-      <div style="font-size: 0.84rem; color: var(--text-dim); line-height: 1.45; display: flex; flex-direction: column; gap: 0.35rem;">
-        <div>서버는 한 번에 하나의 서재만 열 수 있습니다. 어느 서재로 계속할지 골라 주세요. 고르기 전까지 이 창의 저장은 차단됩니다.</div>
+      <div style="font-size: 0.84rem; color: var(--text-dim); display: flex; flex-direction: column; gap: 0.3rem;">
+        <div>${isAccessDenied ? '접근 가능한 다른 공유 서재로 이동합니다.' : '계속 작업하려면 접근 가능한 다른 서재로 이동해 주세요.'}</div>
         ${notesLine}
-        ${restoreLine}
       </div>
     </div>
   `;
 
-  const serverPath = opts.serverPath || '';
-  const goMove = () => { _libraryDriftModalOpen = false; moveToServerLibrary(serverLibraryId, serverPath); };
-  const onDismiss = () => {
-    // 바깥 클릭 등으로 닫은 경우: 같은 전환에 대해 폴링으로는 다시 묻지 않고, 다음 저장 시도(409) 때 다시 묻는다.
-    _libraryDriftModalOpen = false;
-    _libraryDriftDismissedFor = serverLibraryId;
-  };
-
-  if (myLibPath) {
-    openSystemConfirmModal({
-      title: '서재 전환 감지',
-      subtitle: '다른 창 또는 다른 기기에서 서재가 전환되었습니다.',
-      body: bodyHtml,
-      confirmText: '내 서재로 되돌리기',  // 서재 이름은 본문에 표시 — 버튼에는 짧은 동작명만 (긴 이름이 버튼을 밀어내지 않게)
-      confirmClass: 'btn-primary',
-      altText: '새 서재로 이동',
-      altClass: 'btn-secondary',
-      showCancel: false,
-      onConfirm: () => { _libraryDriftModalOpen = false; restoreMyLibraryAndResume(myLibPath, myName); },
-      onAlt: goMove,
-      onCancel: onDismiss
-    });
-  } else {
-    openSystemConfirmModal({
-      title: '서재 전환 감지',
-      subtitle: '다른 창 또는 다른 기기에서 서재가 전환되었습니다.',
-      body: bodyHtml,
-      confirmText: '새 서재로 이동',
-      confirmClass: 'btn-primary',
-      showCancel: false,
-      onConfirm: goMove,
-      onCancel: onDismiss
-    });
-  }
+  openSystemConfirmModal({
+    title,
+    subtitle,
+    body: bodyHtml,
+    confirmText: '접근 가능한 서재로 이동',
+    confirmClass: 'btn-primary',
+    showCancel: false,
+    onConfirm: () => {
+      redirectToAvailableLibrary(fallbackId, fallbackPath);
+    },
+    onCancel: () => {
+      _libraryUnavailableHandled = false;
+    },
+  });
 }
-window.handleLibraryDrift = handleLibraryDrift;
+window.handleLibraryUnavailable = handleLibraryUnavailable;
 
 // ==============================================================================
 // Unsaved Annotations & Settings Tab Close Guard (FE-02)
@@ -4290,7 +4281,7 @@ function getLibraryScrollContainer() {
 }
 window.getLibraryScrollContainer = getLibraryScrollContainer;
 
-function switchView(viewName, pushHistory = true) {
+function switchView(viewName, pushHistory = true, viewOpts = null) {
   const prevView = state.currentView;
   const mainContent = getLibraryScrollContainer();
   if (prevView === 'library' && mainContent) {
@@ -4420,20 +4411,28 @@ function switchView(viewName, pushHistory = true) {
   }
   document.body.classList.toggle('is-reader-view', viewName === 'reader');
 
-  // Integrated PDF Reader View: 좌측 사이드바 자동 숨김(persist=false) 및 이탈 시 원복 + 전체화면 자동 해제
-  if (viewName === 'reader' && prevView !== 'reader') {
-    state.leftSidebarStageBeforeReader = state.sidebarStage || 1;
-    if (state.sidebarStage !== 3 && typeof window.setSidebarStage === 'function') {
-      window.setSidebarStage(3, animateSidebars, false);
+  // Integrated PDF Reader View: 좌측 사이드바는 최초 진입 시 자동 숨김(3), 탭 전환 복귀 시 해당 탭의 직전 단계 복원, 이탈 시 리더 진입 전 단계 원복 + 전체화면 자동 해제
+  if (viewName === 'reader') {
+    if (prevView !== 'reader') {
+      state.leftSidebarStageBeforeReader = state.sidebarStage || 1;
     }
-    if (window.SidebarResize && typeof window.SidebarResize.apply === 'function') {
+    const requestedLeft = (viewOpts && [1, 2, 3].includes(Number(viewOpts.readerLeftSidebarStage)))
+      ? Number(viewOpts.readerLeftSidebarStage)
+      : 3;
+    const leftChanged = state.sidebarStage !== requestedLeft;
+    if (leftChanged && typeof window.setSidebarStage === 'function') {
+      window.setSidebarStage(requestedLeft, animateSidebars, false);
+    }
+    if ((prevView !== 'reader' || leftChanged) && window.SidebarResize && typeof window.SidebarResize.apply === 'function') {
       requestAnimationFrame(() => window.SidebarResize.apply());
     }
   } else if (prevView === 'reader' && viewName !== 'reader') {
     if (document.fullscreenElement) {
       try { document.exitFullscreen().catch(() => {}); } catch (_) { }
     }
-    const prevLeft = state.leftSidebarStageBeforeReader;
+    let fallbackLeft = 1;
+    try { fallbackLeft = Number(localStorage.getItem('paperdana_sidebar_stage')) || 1; } catch (_) { }
+    const prevLeft = state.leftSidebarStageBeforeReader || fallbackLeft;
     state.leftSidebarStageBeforeReader = null;
     if (prevLeft && prevLeft !== state.sidebarStage && typeof window.setSidebarStage === 'function') {
       window.setSidebarStage(prevLeft, animateSidebars, false);
@@ -5655,7 +5654,7 @@ function initEventListeners() {
     const isStageChange = (currentStage !== targetStage) || (domStage !== targetStage);
 
     state.sidebarStage = targetStage;
-    if (persist) {
+    if (persist && state.currentView !== 'reader') {
       try { localStorage.setItem('paperdana_sidebar_stage', state.sidebarStage); } catch (e) { }
     }
     if (!dom.appSidebar) return;
@@ -5665,7 +5664,7 @@ function initEventListeners() {
       return;
     }
 
-    // 단계 전환 애니메이션: 내용물 빠른 페이드 아웃 (~70ms) ➔ 너비 전환/상태 스위칭 ➔ 새 내용물 페이드 인
+    // 레이아웃 폭은 1회 즉시 스냅(리플로우 1회)하고 내부 콘텐츠만 부드럽게 페이드 인
     if (sidebarFadeTimer) clearTimeout(sidebarFadeTimer);
     if (sidebarCleanupTimer) clearTimeout(sidebarCleanupTimer);
     if (sidebarTransitionTimer) clearTimeout(sidebarTransitionTimer);
@@ -5673,53 +5672,27 @@ function initEventListeners() {
 
     const grid = dom.paperGrid;
     const ghostReposition = shouldGhostRepositionGrid(grid);
-
-    // 1. 고스트 리포지셔닝 (열 수 변동이 있는 카드형 전용 — 리스트·시트형은 딤 없이 자연 추종)
     const leftGridAnchor = ghostReposition ? captureGridAnchor() : null;
-    if (ghostReposition) {
-      const currentGridWidth = grid.offsetWidth;
-      if (currentGridWidth > 0) {
-        grid.style.width = `${currentGridWidth}px`;
-        grid.style.minWidth = `${currentGridWidth}px`;
-        grid.style.maxWidth = `${currentGridWidth}px`;
-      }
-      document.body.classList.add('sidebar-grid-dimmed');
-    }
 
-    freezeReaderPoolForSidebarTransition();
     document.body.classList.add('sidebar-transitioning');
     dom.appSidebar.classList.add('sidebar-transitioning');
+    dom.appSidebar.classList.remove('sidebar-fading-out');
 
-    dom.appSidebar.classList.remove('sidebar-fading-in');
-    dom.appSidebar.classList.add('sidebar-fading-out');
+    // 즉시 너비/단계 스냅 후 내용물만 GPU 페이드 인
+    applySidebarStageClasses(targetStage);
+    dom.appSidebar.classList.add('sidebar-fading-in');
 
-    sidebarFadeTimer = setTimeout(() => {
-      // 1. 내용물이 감춰진 상태에서 너비 및 모드 클래스 스위칭
-      applySidebarStageClasses(targetStage);
+    if (ghostReposition && leftGridAnchor) {
+      requestAnimationFrame(() => restoreGridAnchor(leftGridAnchor));
+    }
 
-      // 새 형태의 사이드바 내용물 부드럽게 페이드 인
-      dom.appSidebar.classList.remove('sidebar-fading-out');
-      dom.appSidebar.classList.add('sidebar-fading-in');
+    if (state.currentView === 'reader' && typeof window.notifyPdfViewerResize === 'function') {
+      requestAnimationFrame(() => window.notifyPdfViewerResize());
+    }
 
-      sidebarCleanupTimer = setTimeout(() => {
-        dom.appSidebar.classList.remove('sidebar-fading-in');
-      }, 160);
-    }, 70);
-
-    // 2. 사이드바 너비가 새 자리에 거의 도달했을 때 폭 동결 해제 및 카드를 부드럽게 0 ➔ 1.0 페이드 인
-    sidebarGridRevealTimer = setTimeout(() => {
-      if (ghostReposition && grid) {
-        grid.style.width = '';
-        grid.style.minWidth = '';
-        grid.style.maxWidth = '';
-        restoreGridAnchor(leftGridAnchor);
-      }
-      if (!dom.appSidebarRight?.classList.contains('sidebar-transitioning')) {
-        document.body.classList.remove('sidebar-grid-dimmed');
-      }
-    }, 210);
-
-    if (ghostReposition && leftGridAnchor) setTimeout(() => restoreGridAnchor(leftGridAnchor), 320);
+    sidebarCleanupTimer = setTimeout(() => {
+      dom.appSidebar.classList.remove('sidebar-fading-in');
+    }, 150);
 
     sidebarTransitionTimer = setTimeout(() => {
       dom.appSidebar.classList.remove('sidebar-transitioning');
@@ -5727,16 +5700,7 @@ function initEventListeners() {
         document.body.classList.remove('sidebar-transitioning');
         document.body.classList.remove('sidebar-grid-dimmed');
       }
-      unfreezeReaderPoolAfterSidebarTransition();
-      if (state.currentView === 'reader' && typeof window.notifyPdfViewerResize === 'function') {
-        window.notifyPdfViewerResize();
-      }
-      if (ghostReposition && grid) {
-        grid.style.width = '';
-        grid.style.minWidth = '';
-        grid.style.maxWidth = '';
-      }
-    }, 250);
+    }, 160);
   }
 
   function updateSidebarBackdrop() {
@@ -5766,7 +5730,9 @@ function initEventListeners() {
     if (typeof updateSubcollectionsToggleUI === 'function') {
       updateSubcollectionsToggleUI();
     }
-    syncLeftSidebarSettingsUI(stage);
+    if (state.currentView !== 'reader') {
+      syncLeftSidebarSettingsUI(stage);
+    }
   }
 
   function syncLeftSidebarSettingsUI(stage) {
@@ -5855,7 +5821,17 @@ function initEventListeners() {
       dom.searchFilterFAB.style.top = '';
       dom.searchFilterFAB.style.right = '';
     }
-    if (dom.btnRightRailClose) {
+    function collapseRightInspectorFromHeader() {
+    state.isRightSidebarAutoPeeking = false;
+    state.prevRightSidebarStageBeforeAutoPeek = null;
+    if (state.rightSidebarStage === 1) {
+      markRightSidebarUserClosedDuringSearch();
+      setRightSidebarStage(2);
+    }
+  }
+  window.collapseRightInspectorFromHeader = collapseRightInspectorFromHeader;
+
+  if (dom.btnRightRailClose) {
       const isExpanded = (targetStage === 1);
       const nextIcon = isExpanded ? 'chevron-right' : 'chevron-left';
       dom.btnRightRailClose.setAttribute('aria-label', isExpanded ? '인스펙터 접기' : '인스펙터 펼치기');
@@ -5953,7 +5929,7 @@ function initEventListeners() {
       return;
     }
 
-    // 단계 전환 애니메이션: 내용물 빠른 페이드 아웃 (~70ms) ➔ 너비 전환/상태 스위칭 ➔ 새 내용물 페이드 인
+    // 도크 폭은 1회 즉시 스냅(리플로우 1회)하고 내부 .sidebar-right-full만 GPU transform/opacity 슬라이드
     if (rightSidebarFadeTimer) clearTimeout(rightSidebarFadeTimer);
     if (rightSidebarCleanupTimer) clearTimeout(rightSidebarCleanupTimer);
     if (rightSidebarTransitionTimer) clearTimeout(rightSidebarTransitionTimer);
@@ -5963,32 +5939,20 @@ function initEventListeners() {
     const ghostReposition = shouldGhostRepositionGrid(grid);
     const gridAnchor = ghostReposition ? captureGridAnchor() : null;
 
-    // 1. 카드형에서만 고스트 리포지셔닝(딤+폭 동결) 수행 — 리스트·시트형은 본문 깜빡임 없이 자연 추종
-    if (ghostReposition) {
-      const currentGridWidth = grid.offsetWidth;
-      if (currentGridWidth > 0) {
-        grid.style.width = `${currentGridWidth}px`;
-        grid.style.minWidth = `${currentGridWidth}px`;
-        grid.style.maxWidth = `${currentGridWidth}px`;
-      }
-      document.body.classList.add('sidebar-grid-dimmed');
-    }
-
     const wasExpanded = dom.appSidebarRight.classList.contains('sidebar-expanded');
     const isExpanding = !wasExpanded && targetStage === 1;
     const isCollapsing = wasExpanded && targetStage !== 1;
-    freezeReaderPoolForSidebarTransition();
     document.body.classList.add('sidebar-transitioning');
     dom.appSidebarRight.classList.add('sidebar-transitioning');
     dom.appSidebarRight.classList.remove('sidebar-fading-in', 'sidebar-fading-out');
-    dom.appSidebarRight.classList.toggle('sidebar-collapsing-full', isCollapsing);
+    dom.appSidebarRight.classList.toggle('sidebar-collapsing-full', false);
     if (dom.rightPanelDock) {
       dom.rightPanelDock.classList.add('is-transitioning');
-      dom.rightPanelDock.classList.toggle('is-collapsing', isCollapsing);
+      dom.rightPanelDock.classList.toggle('is-collapsing', false);
       dom.rightPanelDock.classList.toggle('is-expanding', isExpanding);
     }
 
-    // 안 1: 플로팅형 도킹 카드가 미니 레일 방향에서 슬라이드+페이드로 자연스럽게 등장/퇴장
+    // 즉시 도크 폭 스냅 + 펼침 시 내부 카드만 우측에서 부드럽게 슬라이드 인
     applyRightSidebarStageClasses(targetStage);
     if (isExpanding && dom.rightPanelDock) {
       void dom.rightPanelDock.offsetWidth;
@@ -5997,19 +5961,13 @@ function initEventListeners() {
       });
     }
 
-    // 2. 카드형 폭 동결 해제 및 앵커 복원
-    rightSidebarGridRevealTimer = setTimeout(() => {
-      if (ghostReposition && grid) {
-        grid.style.width = '';
-        grid.style.minWidth = '';
-        grid.style.maxWidth = '';
-        restoreGridAnchor(gridAnchor);
-      }
-      if (!dom.appSidebar?.classList.contains('sidebar-transitioning')) {
-        document.body.classList.remove('sidebar-grid-dimmed');
-      }
-    }, 210);
-    if (ghostReposition && gridAnchor) setTimeout(() => restoreGridAnchor(gridAnchor), 320);
+    if (ghostReposition && gridAnchor) {
+      requestAnimationFrame(() => restoreGridAnchor(gridAnchor));
+    }
+
+    if (state.currentView === 'reader' && typeof window.notifyPdfViewerResize === 'function') {
+      requestAnimationFrame(() => window.notifyPdfViewerResize());
+    }
 
     rightSidebarTransitionTimer = setTimeout(() => {
       dom.appSidebarRight.classList.remove('sidebar-transitioning', 'sidebar-collapsing-full');
@@ -6020,16 +5978,7 @@ function initEventListeners() {
         document.body.classList.remove('sidebar-transitioning');
         document.body.classList.remove('sidebar-grid-dimmed');
       }
-      unfreezeReaderPoolAfterSidebarTransition();
-      if (state.currentView === 'reader' && typeof window.notifyPdfViewerResize === 'function') {
-        window.notifyPdfViewerResize();
-      }
-      if (ghostReposition && grid) {
-        grid.style.width = '';
-        grid.style.minWidth = '';
-        grid.style.maxWidth = '';
-      }
-    }, 250);
+    }, isExpanding ? 200 : 40);
   }
 
   function setRightSidebarHidden(hidden, animate = true) {
@@ -6055,6 +6004,16 @@ function initEventListeners() {
 
   // 부팅 시 이전 세션 종료 상태와 무관하게 오른쪽 사이드바는 항상 확장(1단계)으로 시작한다
   setRightSidebarStage(1, false, true);
+
+  function collapseRightInspectorFromHeader() {
+    state.isRightSidebarAutoPeeking = false;
+    state.prevRightSidebarStageBeforeAutoPeek = null;
+    if (state.rightSidebarStage === 1) {
+      markRightSidebarUserClosedDuringSearch();
+      setRightSidebarStage(2);
+    }
+  }
+  window.collapseRightInspectorFromHeader = collapseRightInspectorFromHeader;
 
   if (dom.btnRightRailClose) {
     dom.btnRightRailClose.addEventListener('click', (e) => {
@@ -6147,10 +6106,21 @@ function initEventListeners() {
   function generateInspectorHtml(paper) {
     if (!paper) return '';
 
+    const metaSpec = typeof getActiveMetaHighlightSpec === 'function' ? getActiveMetaHighlightSpec() : null;
+    const hlField = (text, fieldName) => {
+      if (!text) return '';
+      if (metaSpec && metaSpec.active && typeof getMetaHighlightTerms === 'function' && typeof highlightMetaTextHtml === 'function') {
+        const terms = getMetaHighlightTerms(metaSpec, fieldName);
+        if (terms.length) return highlightMetaTextHtml(text, terms).html;
+      }
+      return escapeHtml(text);
+    };
+
     // 1. Title & Subtitle
-    const title = escapeHtml(paper.title || paper.filename || '제목 없음');
+    const rawInspectorTitle = paper.title || paper.filename || '제목 없음';
+    const title = hlField(rawInspectorTitle, paper.title ? 'title' : 'filename');
     const subtitleHtml = (paper.subtitle && paper.subtitle.trim())
-      ? `<div class="detail-subtitle inspector-subtitle">${escapeHtml(paper.subtitle.trim())}</div>`
+      ? `<div class="detail-subtitle inspector-subtitle">${hlField(paper.subtitle.trim(), 'subtitle')}</div>`
       : '';
 
     // 2. Biblio Meta Line
@@ -6165,7 +6135,7 @@ function initEventListeners() {
     if (authorList.length > 0) {
       hasAuthors = true;
       authorHtml = `<div class="author-links">` + authorList.map((a, idx) => {
-        return `${idx > 0 ? ', ' : ''}<span class="author-link" data-author="${escapeHtml(a)}" data-tooltip="'author:${escapeHtml(a)}'(으)로 검색">${escapeHtml(a)}</span>`;
+        return `${idx > 0 ? ', ' : ''}<span class="author-link" data-author="${escapeHtml(a)}" data-tooltip="'author:${escapeHtml(a)}'(으)로 검색">${hlField(a, 'authors')}</span>`;
       }).join('') + `</div>`;
     }
     if (!hasAuthors) {
@@ -6196,7 +6166,7 @@ function initEventListeners() {
     const rawDateStr = formatBiblioYear(validYear, paper.month);
     const dateStr = rawDateStr || '(연도 미상)';
     const yearHtml = validYear
-      ? `<span class="biblio-year" data-year="${escapeHtml(validYear)}" data-tooltip="'year:${escapeHtml(validYear)}'(으)로 검색">${escapeHtml(dateStr)}</span>`
+      ? `<span class="biblio-year" data-year="${escapeHtml(validYear)}" data-tooltip="'year:${escapeHtml(validYear)}'(으)로 검색">${hlField(dateStr, 'year')}</span>`
       : `<span class="biblio-year">${escapeHtml(dateStr)}</span>`;
 
     const journalName = isInspectorBookLike
@@ -6217,10 +6187,10 @@ function initEventListeners() {
     const hasJournalOrVol = Boolean(journalName || volPart);
     if (hasJournalOrVol) {
       const jNameHtml = journalName
-        ? `<span class="biblio-clickable biblio-journal-name" data-journal="${escapeHtml(journalName)}" data-tooltip="'journal:${escapeHtml(journalName)}'(으)로 검색">${escapeHtml(journalName)}</span>`
+        ? `<span class="biblio-clickable biblio-journal-name" data-journal="${escapeHtml(journalName)}" data-tooltip="'journal:${escapeHtml(journalName)}'(으)로 검색">${hlField(journalName, 'journal_name')}</span>`
         : (!volPart ? `<span class="biblio-clickable biblio-journal-name">-</span>` : '');
       const vPartHtml = volPart
-        ? `<span class="biblio-clickable biblio-vol-issue" data-journal="${escapeHtml(journalName)}" data-vol="${escapeHtml(volPart)}" data-tooltip="${journalName ? `'journal:${escapeHtml(journalName)} vol:${escapeHtml(volPart)}'(으)로 검색` : `'vol:${escapeHtml(volPart)}'(으)로 검색`}">${escapeHtml(volPart)}</span>`
+        ? `<span class="biblio-clickable biblio-vol-issue" data-journal="${escapeHtml(journalName)}" data-vol="${escapeHtml(volPart)}" data-tooltip="${journalName ? `'journal:${escapeHtml(journalName)} vol:${escapeHtml(volPart)}'(으)로 검색` : `'vol:${escapeHtml(volPart)}'(으)로 검색`}">${hlField(volPart, 'volume')}</span>`
         : '';
       journalVolHtml = `<span class="biblio-journal-vol">${jNameHtml}${vPartHtml ? ' ' + vPartHtml : ''}</span>`;
     }
@@ -6231,7 +6201,7 @@ function initEventListeners() {
       : (publisher || (isInspectorBookLike ? inspectorCity : ''));
     const publisherHtml = pubDisplayText
       ? (publisher
-        ? `<span class="biblio-publisher" data-publisher="${escapeHtml(publisher)}" data-tooltip="'publisher:${escapeHtml(publisher)}'(으)로 검색">${escapeHtml(pubDisplayText)}</span>`
+        ? `<span class="biblio-publisher" data-publisher="${escapeHtml(publisher)}" data-tooltip="'publisher:${escapeHtml(publisher)}'(으)로 검색">${hlField(pubDisplayText, 'publisher')}</span>`
         : `<span class="biblio-publisher">${escapeHtml(pubDisplayText)}</span>`)
       : '';
 
@@ -6317,13 +6287,14 @@ function initEventListeners() {
 
     // 5. Abstract
     const abstractText = (paper.abstract && paper.abstract.trim()) ? paper.abstract.trim() : '';
+    const abstractHtml = abstractText ? hlField(abstractText, 'abstract') : '';
 
     // 6. Keywords
     const rawKeywords = paper.keywords || '';
     const kwList = rawKeywords ? rawKeywords.split(',').map(k => k.trim()).filter(Boolean) : [];
     let keywordsHtml = '';
     if (kwList.length > 0) {
-      keywordsHtml = kwList.map(kw => `<span class="keyword-chip" data-keyword="${escapeHtml(kw)}" data-tooltip="'${escapeHtml(kw)}'(으)로 검색">${escapeHtml(kw)}</span>`).join('');
+      keywordsHtml = kwList.map(kw => `<span class="keyword-chip" data-keyword="${escapeHtml(kw)}" data-tooltip="'${escapeHtml(kw)}'(으)로 검색">${hlField(kw, 'keywords')}</span>`).join('');
     }
 
     const collectionsHtml = inspectorCollectionsHtml(paper);
@@ -6402,7 +6373,7 @@ function initEventListeners() {
             </div>
           </div>
           <div class="detail-abstract-content inspector-abstract-content">
-            <p>${escapeHtml(abstractText)}</p>
+            <p>${abstractHtml}</p>
           </div>
         </div>
         ` : ''}
@@ -6535,9 +6506,10 @@ function initEventListeners() {
         const attId = Number(btn.getAttribute('data-att-id'));
         if (attId) {
           if (typeof handleOpenAttachmentById === 'function') {
-            handleOpenAttachmentById(attId);
+            handleOpenAttachmentById(attId, paper);
           } else {
-            window.open(`/api/papers/${paper.id}/attachments/${attId}/view`, '_blank');
+            const attViewUrl = `/api/papers/${paper.id}/attachments/${attId}/view`;
+            window.open(window.PaperdanaCore?.withLibParam ? window.PaperdanaCore.withLibParam(attViewUrl) : attViewUrl, '_blank');
           }
         }
       });
@@ -6548,11 +6520,43 @@ function initEventListeners() {
     }
   }
 
+  function inspectorCollapseNavHtml() {
+    return `<div class="addon-header-nav"><button type="button" class="addon-header-icon-btn is-close" data-inspector-collapse="1" data-tooltip="인스펙터 접기" data-tooltip-pos="bottom" aria-label="인스펙터 접기">${lucideIcon('x', 'width="15" height="15"')}</button></div>`;
+  }
+
+  function bindInspectorHeaderCollapseOnce(el) {
+    if (!el || el.dataset.collapseBound === '1') return;
+    el.dataset.collapseBound = '1';
+    el.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('[data-inspector-collapse]') : null;
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      collapseRightInspectorFromHeader();
+      btn.blur();
+    });
+  }
+
+  function ensureInspectorHeaderCloseBtn(targetEl = null) {
+    const el = targetEl || document.getElementById('sidebarRightHeaderTitle');
+    if (!el) return;
+    bindInspectorHeaderCollapseOnce(el);
+    if (el.querySelector('.addon-header-nav, .ssp-header-back, [data-inspector-collapse], [data-addon-back]')) {
+      return;
+    }
+    el.insertAdjacentHTML('afterbegin', inspectorCollapseNavHtml());
+  }
+  window.ensureInspectorHeaderCloseBtn = ensureInspectorHeaderCloseBtn;
+
   function renderInspectorHeaderNav(targetEl = null) {
     const el = targetEl || document.getElementById('sidebarRightHeaderTitle');
     if (!el) return;
-    if (state.currentView !== 'library' || (window.Addons && window.Addons.overlayOpen())) {
-      el.innerHTML = '';
+    bindInspectorHeaderCollapseOnce(el);
+    if (window.Addons && window.Addons.overlayOpen()) {
+      return;
+    }
+    if (state.currentView !== 'library') {
+      el.innerHTML = inspectorCollapseNavHtml();
       el.removeAttribute('data-tooltip');
       return;
     }
@@ -6566,6 +6570,11 @@ function initEventListeners() {
     const nextDisabled = (total === 0 || (idx > 0 && idx >= total)) ? 'disabled' : '';
     el.removeAttribute('data-tooltip');
     el.innerHTML = `
+      <div class="addon-header-nav">
+        <button type="button" class="addon-header-icon-btn is-close" id="btnInspectorHeaderClose" data-inspector-collapse="1" data-tooltip="인스펙터 접기" data-tooltip-pos="bottom" aria-label="인스펙터 접기">
+          ${lucideIcon('x', 'width="15" height="15"')}
+        </button>
+      </div>
       <div class="inspector-header-nav">
         <button type="button" class="btn-inspector-nav" id="btnInspectorPrevPaper" aria-label="이전 논문" ${prevDisabled}>
           ${lucideIcon('chevron-left', 'width="15" height="15"')}
@@ -6576,8 +6585,17 @@ function initEventListeners() {
         </button>
       </div>
     `;
+    const btnClose = el.querySelector('#btnInspectorHeaderClose');
     const btnPrev = el.querySelector('#btnInspectorPrevPaper');
     const btnNext = el.querySelector('#btnInspectorNextPaper');
+    if (btnClose) {
+      btnClose.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        collapseRightInspectorFromHeader();
+        btnClose.blur();
+      });
+    }
     if (btnPrev) {
       btnPrev.addEventListener('click', () => {
         if (typeof window.navigateShelfPaper === 'function') window.navigateShelfPaper(-1);
@@ -6717,24 +6735,28 @@ function initEventListeners() {
       renderInspectorFooter(null);
       if (window.FulltextInspector) window.FulltextInspector.updateHeaderTitle();
       window.SettingsSidePanel.render(contentEl);
+      ensureInspectorHeaderCloseBtn();
       return;
     }
     // 추가 기능 관리 화면 (v0.10.28): 정보 창 = 추가 기능 목록 + 자세히 설정
     if (state.currentView === 'addons' && window.Addons) {
       renderInspectorFooter(null);
       window.Addons.renderInspector(contentEl);
+      ensureInspectorHeaderCloseBtn();
       return;
     }
     // 종합 안내 화면: 정보 창 = 현재 안내 탭 섹션 목차
     if (state.currentView === 'help' && window.HelpView) {
       renderInspectorFooter(null);
       window.HelpView.renderInspector(contentEl);
+      ensureInspectorHeaderCloseBtn();
       return;
     }
     // 그 밖의 화면: 논문 정보는 보여 주지 않는다 (서가 문맥이 낡은 채 남지 않게, v0.10.4)
     if (state.currentView !== 'library') {
       renderInspectorFooter(null);
       if (window.FulltextInspector) window.FulltextInspector.updateHeaderTitle();
+      ensureInspectorHeaderCloseBtn();
       contentEl.innerHTML = `
         <div class="sidebar-inspector-empty">
           <span class="inspector-empty-text">${state.currentView === 'settings' ? '설정 화면: 인스펙터 내용 없음' : '선택된 항목 없음'}</span>
@@ -6924,8 +6946,23 @@ function initEventListeners() {
     }
   });
 
-  // 뷰포트 크기 변경 시 백드롭 및 복원/펼침 FAB 노출 상태 동기화
+  // 뷰포트 크기 변경 시 백드롭·FAB 동기화 + 넓은 창→좁은 창 경계 통과 시 1회 자동 미니레일 축소
+  const NARROW_AUTO_MINI_WIDTH = 1080;
+  let wasNarrowViewport = window.innerWidth <= NARROW_AUTO_MINI_WIDTH;
   window.addEventListener('resize', () => {
+    const isNowNarrow = window.innerWidth <= NARROW_AUTO_MINI_WIDTH;
+    if (!wasNarrowViewport && isNowNarrow) {
+      if (Number(state.sidebarStage) === 1) {
+        setSidebarStage(2, true, false);
+      }
+      if (Number(state.leftSidebarStageBeforeReader) === 1) {
+        state.leftSidebarStageBeforeReader = 2;
+      }
+      if (Number(state.rightSidebarStage) === 1) {
+        setRightSidebarStage(2, true, false);
+      }
+    }
+    wasNarrowViewport = isNowNarrow;
     updateSidebarBackdrop();
     syncSidebarEdgeFABVisibility();
   });
@@ -8865,8 +8902,11 @@ function createPaperCardElement(paper, layoutMode) {
   const authorDisplay = escapeHtml(isCardAuthorUnknown ? '(저자 미상)' : rawCardAuthors);
   const pagesDisplay = paper.page_count ? `${paper.page_count}p` : '';
 
-  // Poster URL (Cache-busting with updated_at / file_hash)
-  const posterUrl = `/api/papers/${paper.id}/thumbnail?t=${encodeURIComponent(paper.updated_at || paper.file_hash || '')}`;
+  // Poster URL (Cache-busting with updated_at / file_hash + multi-library ?lib=)
+  const rawPosterUrl = `/api/papers/${paper.id}/thumbnail?t=${encodeURIComponent(paper.updated_at || paper.file_hash || '')}`;
+  const posterUrl = (window.PaperdanaCore && typeof window.PaperdanaCore.withLibParam === 'function')
+    ? window.PaperdanaCore.withLibParam(rawPosterUrl)
+    : rawPosterUrl;
 
   // Card Markers (star, heart, check, circle, cross)
   const hasMarkers = paper.is_starred || paper.is_favorite || paper.is_checked || paper.is_circle || paper.is_cross;
@@ -8917,8 +8957,41 @@ function createPaperCardElement(paper, layoutMode) {
   ` : '';
 
   // 261108 PDF 인덱싱 계획 §7.2: '본문도' 검색에서 본문·주석이 일치한 카드에만 아이콘 칩 하나
+  // 261209 서지 검색 강조 (A+B): 보이는 서지는 인라인 <mark> + 스마트 윈도잉, 비노출 서지만 일치 시 search-check 칩
+  const metaSpec = getActiveMetaHighlightSpec();
+  const hlMeta = (rawText, fieldName, isMultiline = false) => {
+    const str = rawText === null || rawText === undefined ? '' : String(rawText);
+    if (!str) return { html: '', attrs: '' };
+    if (metaSpec && metaSpec.active && typeof getMetaHighlightTerms === 'function' && typeof highlightMetaTextHtml === 'function') {
+      const terms = getMetaHighlightTerms(metaSpec, fieldName);
+      if (terms.length) {
+        const res = highlightMetaTextHtml(str, terms);
+        if (res.hasHit) {
+          return {
+            html: res.html,
+            attrs: ` data-meta-hl-field="${fieldName}" data-meta-hl-raw="${escapeHtml(str)}"${isMultiline ? ' data-meta-hl-multiline="1"' : ''}`
+          };
+        }
+      }
+    }
+    return { html: escapeHtml(str), attrs: '' };
+  };
+
+  const rawTitleDisplay = paper.title || paper.filename;
+  const titleHlField = paper.title ? 'title' : 'filename';
+  const listTitleHl = hlMeta(rawTitleDisplay, titleHlField, false);
+  const cardTitleHl = hlMeta(rawTitleDisplay, titleHlField, true);
+  const authorHl = isCardAuthorUnknown
+    ? { html: authorDisplay, attrs: '' }
+    : hlMeta(rawCardAuthors, 'authors', false);
+  const yearHl = isCardYearUnknown
+    ? { html: yearDisplay, attrs: '' }
+    : hlMeta(rawCardYear, 'year', false);
+  const journalHl = journalCite ? hlMeta(journalCite, 'journal', false) : { html: '', attrs: '' };
+
   const bodyHitChipHtml = typeof buildBodyHitChipHtml === 'function' ? buildBodyHitChipHtml(paper) : '';
-  const systemIndicatorsInner = buildSystemIndicatorsInner(paper, bodyHitChipHtml, isRowLike);
+  const metaHitChipHtml = buildMetaHitChipHtml(paper, mode);
+  const systemIndicatorsInner = buildSystemIndicatorsInner(paper, bodyHitChipHtml, isRowLike, metaHitChipHtml);
   const systemIndicatorsHtml = systemIndicatorsInner
     ? `<div class="card-system-indicators">${systemIndicatorsInner}</div>` : '';
 
@@ -8935,7 +9008,8 @@ function createPaperCardElement(paper, layoutMode) {
       hasMarkers,
       systemIndicatorsHtml,
       docTypeLabels: DOC_TYPE_LABELS,
-      languageLabels: LANGUAGE_LABELS
+      languageLabels: LANGUAGE_LABELS,
+      metaSpec
     });
   } else if (isListLayout) {
     card.innerHTML = `
@@ -8944,7 +9018,7 @@ function createPaperCardElement(paper, layoutMode) {
           <div class="list-title-left">
             <div class="list-col-status">${statusBadgesHtml}</div>
             <div class="list-col-title">
-              <span class="list-title-text">${escapeHtml(paper.title || paper.filename)}</span>
+              <span class="list-title-text"${listTitleHl.attrs}>${listTitleHl.html}</span>
             </div>
           </div>
           <div class="list-title-right">
@@ -8955,12 +9029,12 @@ function createPaperCardElement(paper, layoutMode) {
         </div>
         <div class="list-row-bottom">
           <div class="list-meta-left">
-            <span class="list-col-author list-author-text">${authorDisplay}</span>
+            <span class="list-col-author list-author-text"${authorHl.attrs}>${authorHl.html}</span>
             <span class="list-meta-sep">•</span>
-            <span class="list-col-year">${yearDisplay}</span>
+            <span class="list-col-year"${yearHl.attrs}>${yearHl.html}</span>
             ${journalCite ? `
               <span class="list-meta-sep">•</span>
-              <span class="list-col-journal list-journal-text">${escapeHtml(journalCite)}</span>
+              <span class="list-col-journal list-journal-text"${journalHl.attrs}>${journalHl.html}</span>
             ` : ''}
           </div>
           <div class="list-meta-right">
@@ -8982,16 +9056,16 @@ function createPaperCardElement(paper, layoutMode) {
         <img src="${posterUrl}" alt="${escapeHtml(paper.title || '논문')}" loading="lazy" decoding="async">
       </div>
       <div class="card-content">
-        <h3 class="card-title">
-          ${escapeHtml(paper.title || paper.filename)}
+        <h3 class="card-title"${cardTitleHl.attrs}>
+          ${cardTitleHl.html}
         </h3>
         <div class="card-author-row">
-          <span class="card-author">${authorDisplay}</span>
+          <span class="card-author"${authorHl.attrs}>${authorHl.html}</span>
           <span class="card-year-sep">•</span>
-          <span class="card-year">${yearDisplay}</span>
+          <span class="card-year"${yearHl.attrs}>${yearHl.html}</span>
         </div>
         <div class="card-meta-row">
-          ${journalCite ? `<p class="card-journal">${escapeHtml(journalCite)}</p>` : `<span class="card-journal-empty"></span>`}
+          ${journalCite ? `<p class="card-journal"${journalHl.attrs}>${journalHl.html}</p>` : `<span class="card-journal-empty"></span>`}
           ${systemIndicatorsHtml}
         </div>
       </div>
@@ -9033,6 +9107,7 @@ function renderNextGridChunk() {
   }
 
   renderedCardCount += nextBatch.length;
+  scheduleSmartSearchWindowing();
 
   if (renderedCardCount >= currentGridPapers.length) {
     if (gridScrollObserver) {
@@ -9061,12 +9136,15 @@ function renderGrid(papers, opts = {}) {
   const isListLayout = (activeLayout === 'list');
   const isRowLike = isListLayout || isSheetLayout;
   const hasBodyHitCol = isRowLike && listBodyHitColumnActive();
+  const hasMetaHitCol = isRowLike && listMetaHitColumnActive(activeLayout);
+  const hitColCount = (hasBodyHitCol ? 1 : 0) + (hasMetaHitCol ? 1 : 0);
 
   dom.paperGrid.classList.toggle('view-layout-list', isListLayout);
   dom.paperGrid.classList.toggle('view-layout-sheet', isSheetLayout);
   if (dom.libraryView) dom.libraryView.classList.toggle('is-sheet-mode', isSheetLayout);
-  // v0.10.9: 리스트/시트형 검색 중 본문 일치 열이 있으면 마커도 한 칸 비킨다 (오른쪽 끝 세로 줄 = 본문 일치만)
-  dom.paperGrid.classList.toggle('has-bodyhit-column', hasBodyHitCol);
+  // v0.10.9 + 261209: 리스트/시트형 검색 중 일치 칩 열이 있으면 마커도 비킨다 (1열 = 23px, 2열 = 46px)
+  dom.paperGrid.classList.toggle('has-bodyhit-column', hitColCount === 1);
+  dom.paperGrid.classList.toggle('has-dual-hit-columns', hitColCount >= 2);
   renderedCardCount = 0;
 
   // 현재 필터/검색 결과 화면에 표시되는 논문만 선택 상태를 유지하고, 보이지 않게 된 논문은 안전하게 선택 해제
@@ -9098,10 +9176,10 @@ function renderGrid(papers, opts = {}) {
   dom.emptyState.style.display = 'none';
 
   if (isSheetLayout && window.SheetView) {
-    window.SheetView.applyGridCssVars(dom.paperGrid, hasBodyHitCol);
+    window.SheetView.applyGridCssVars(dom.paperGrid, hitColCount);
     const headerEl = window.SheetView.renderHeaderElement(state.sortBy);
     dom.paperGrid.appendChild(headerEl);
-    window.SheetView.attachHeaderListeners(dom.paperGrid, headerEl, hasBodyHitCol, {
+    window.SheetView.attachHeaderListeners(dom.paperGrid, headerEl, hitColCount, {
       getCurrentSort: () => state.sortBy,
       getPapers: () => currentGridPapers,
       getCellContext: () => ({ docTypeLabels: DOC_TYPE_LABELS, languageLabels: LANGUAGE_LABELS }),
@@ -9149,6 +9227,8 @@ function renderGrid(papers, opts = {}) {
   });
   dom.paperGrid.appendChild(fragment);
   renderedCardCount = initialBatch.length;
+  scheduleSmartSearchWindowing();
+  ensurePaperGridWindowingObserver();
 
   // 남은 카드가 있다면 센서 감시자 부착 (화면 하단 600px 전 미리 청크 로드)
   if (renderedCardCount < currentGridPapers.length) {
@@ -9331,7 +9411,10 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
     // (R2) 표지 포스터 (너비 100%, 첫 페이지 원본 비율 유지)
     if (dom.detailPosterCard && dom.detailPosterImg) {
       if (paper.thumbnail_path) {
-        dom.detailPosterImg.src = `/api/papers/${paper.id}/thumbnail?t=${encodeURIComponent(paper.updated_at || paper.file_hash || Date.now())}`;
+        const rawDetailPoster = `/api/papers/${paper.id}/thumbnail?t=${encodeURIComponent(paper.updated_at || paper.file_hash || Date.now())}`;
+        dom.detailPosterImg.src = (window.PaperdanaCore && typeof window.PaperdanaCore.withLibParam === 'function')
+          ? window.PaperdanaCore.withLibParam(rawDetailPoster)
+          : rawDetailPoster;
         dom.detailPosterCard.style.display = 'block';
         dom.detailPosterImg.onerror = () => {
           dom.detailPosterCard.style.display = 'none';
@@ -9434,7 +9517,27 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
     }
 
     // (R5) PDF 파일 정보 ('파일 이름', 단위 '쪽', 전체 SHA-256 해시)
-    if (dom.detailFilename) dom.detailFilename.textContent = paper.filename || '-';
+    const detailMetaSpec = getActiveMetaHighlightSpec();
+    const setDetailHighlightedText = (elNode, rawVal, fieldName, fallback = '') => {
+      if (!elNode) return;
+      const str = (rawVal !== null && rawVal !== undefined && String(rawVal).trim()) ? String(rawVal) : '';
+      if (!str) {
+        elNode.textContent = fallback;
+        return;
+      }
+      if (detailMetaSpec && detailMetaSpec.active && typeof getMetaHighlightTerms === 'function' && typeof highlightMetaTextHtml === 'function') {
+        const terms = getMetaHighlightTerms(detailMetaSpec, fieldName);
+        if (terms.length) {
+          const hl = highlightMetaTextHtml(str, terms);
+          if (hl.hasHit) {
+            elNode.innerHTML = hl.html;
+            return;
+          }
+        }
+      }
+      elNode.textContent = str;
+    };
+    setDetailHighlightedText(dom.detailFilename, paper.filename, 'filename', '-');
     if (dom.detailPages) {
       const pCount = paper.page_count || paper.total_pages;
       dom.detailPages.textContent = pCount ? `${pCount}쪽` : '-';
@@ -9516,10 +9619,10 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
     }
 
     // (L1) 제목 & 부제목 (부제 없을 시 영역 미표시)
-    if (dom.detailTitle) dom.detailTitle.textContent = paper.title || paper.filename;
+    setDetailHighlightedText(dom.detailTitle, paper.title || paper.filename, paper.title ? 'title' : 'filename', '');
     if (dom.detailSubtitle) {
       if (typeof paper.subtitle === 'string' && paper.subtitle.trim()) {
-        dom.detailSubtitle.textContent = paper.subtitle.trim();
+        setDetailHighlightedText(dom.detailSubtitle, paper.subtitle.trim(), 'subtitle', '');
         dom.detailSubtitle.style.display = 'block';
       } else {
         dom.detailSubtitle.textContent = '';
@@ -9544,7 +9647,7 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
           }
           const aLink = document.createElement('span');
           aLink.className = 'author-link';
-          aLink.textContent = authorName;
+          setDetailHighlightedText(aLink, authorName, 'authors', authorName);
           aLink.setAttribute('data-tooltip', `'author:${authorName}'(으)로 검색`);
           aLink.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -9568,7 +9671,11 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
     const validDetailYear = isDetailUnknownYear ? '' : rawDetailYear;
     const dateStr = formatBiblioYear(validDetailYear, paper.month) || '(연도 미상)';
     if (dom.detailYear) {
-      dom.detailYear.textContent = dateStr;
+      if (validDetailYear) {
+        setDetailHighlightedText(dom.detailYear, dateStr, 'year', dateStr);
+      } else {
+        dom.detailYear.textContent = dateStr;
+      }
       dom.detailYear.style.display = 'inline';
       if (validDetailYear) {
         dom.detailYear.setAttribute('data-tooltip', `'year:${validDetailYear}'(으)로 검색`);
@@ -9603,7 +9710,11 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
     }
 
     if (dom.detailJournalName) {
-      dom.detailJournalName.textContent = journalName || (volPart ? '' : '-');
+      if (journalName) {
+        setDetailHighlightedText(dom.detailJournalName, journalName, 'journal_name', journalName);
+      } else {
+        dom.detailJournalName.textContent = volPart ? '' : '-';
+      }
       dom.detailJournalName.style.display = (journalName || !volPart) ? 'inline' : 'none';
       if (journalName) {
         dom.detailJournalName.setAttribute('data-tooltip', `'journal:${journalName}'(으)로 검색`);
@@ -9619,7 +9730,7 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
 
     if (dom.detailVolIssue) {
       if (volPart) {
-        dom.detailVolIssue.textContent = volPart;
+        setDetailHighlightedText(dom.detailVolIssue, volPart, 'volume', volPart);
         dom.detailVolIssue.style.display = 'inline';
         const volTooltip = journalName ? `'journal:${journalName} vol:${volPart}'(으)로 검색` : `'vol:${volPart}'(으)로 검색`;
         dom.detailVolIssue.setAttribute('data-tooltip', volTooltip);
@@ -9642,7 +9753,7 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
       : (rawPubName || (isDetailBookLike ? detailPublishCityVal : ''));
     if (dom.detailPublisher) {
       if (pubDisplayText) {
-        dom.detailPublisher.textContent = pubDisplayText;
+        setDetailHighlightedText(dom.detailPublisher, pubDisplayText, 'publisher', pubDisplayText);
         dom.detailPublisher.style.display = 'inline';
         if (rawPubName) {
           dom.detailPublisher.setAttribute('data-tooltip', `'publisher:${rawPubName}'(으)로 검색`);
@@ -9681,7 +9792,7 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
         kwList.forEach(kw => {
           const chip = document.createElement('span');
           chip.className = 'keyword-chip';
-          chip.textContent = kw;
+          setDetailHighlightedText(chip, kw, 'keywords', kw);
           chip.setAttribute('data-tooltip', `'${kw}'(으)로 검색`);
           chip.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -9702,7 +9813,7 @@ async function openDetailModal(paperId, pushHistory = true, forceRefresh = false
       absBox.style.display = cleanAbstract ? '' : 'none';
     }
     if (dom.detailAbstract) {
-      dom.detailAbstract.textContent = cleanAbstract;
+      setDetailHighlightedText(dom.detailAbstract, cleanAbstract, 'abstract', '');
     }
 
     // Download button link in PDF file info card
@@ -10763,7 +10874,7 @@ function setupMultiDeviceSync() {
       const activeEl = document.activeElement;
       const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
 
-      // 1. 타 기기 서재 전환(Vault Switch) 감지: 서버 활성 서재(data.library_id)와 현재 클라이언트 서재 ID 불일치 검사
+      // 1. 이 탭의 서재 ID 와 일치하는 sync-status 응답만 에포크 비교에 사용 (다중 서재 동시 서빙)
       const currentLibId = (typeof PaperdanaStore !== 'undefined' && PaperdanaStore.getActiveLibraryId)
         ? PaperdanaStore.getActiveLibraryId()
         : (state.activeLibraryId || localStorage.getItem('paperdana_active_lib_id') || '');
@@ -10772,12 +10883,7 @@ function setupMultiDeviceSync() {
         state.activeLibraryId = data.library_id;
         try { localStorage.setItem('paperdana_active_lib_id', data.library_id); } catch (_) { }
       } else if (data.library_id && currentLibId && data.library_id !== currentLibId) {
-        // 서버의 활성 서재가 다른 기기/창에서 변경됨
-        // DAT-01 / D-4 (261107): 이 창의 서재 ID 는 덮어쓰지 않는다(덮어쓰면 서버 409 가드가 무력화됨).
-        // 작성 중 메모를 보관하고 알린 뒤, 사용자가 확인하면 새 서재로 이동한다.
-        // (보통은 같은 응답을 처리한 fetch 인터셉터가 이미 알림을 띄웠으므로 여기서는 중복 없이 무시된다.)
-        pendingVaultReload = true;
-        handleLibraryDrift(data.library_id, '');
+        // 이 창의 서재 ID 는 덮어쓰지 않고(DAT-01 교차 서재 보호 유지), 해당 응답의 에포크 비교만 건너뛴다.
         return;
       }
 
@@ -11335,7 +11441,8 @@ function handleOpenAttachment() {
   if (!state.selectedPaper || !state.selectedPaper.attachment) return;
   const paperId = state.selectedPaper.id;
   // Open in client browser tab
-  window.open(`/api/papers/${paperId}/attachment/view`, '_blank');
+  const legacyAttViewUrl = `/api/papers/${paperId}/attachment/view`;
+  window.open(window.PaperdanaCore?.withLibParam ? window.PaperdanaCore.withLibParam(legacyAttViewUrl) : legacyAttViewUrl, '_blank');
 }
 
 async function handleUnlinkAttachment() {
@@ -11522,6 +11629,84 @@ window.highlightMemoSearchTerms = highlightMemoSearchTerms;
  * - 리스트형 검색 중에는 첫 줄의 커스텀 마커도 한 칸 비켜, 오른쪽 끝 세로 줄에 본문 일치만 남는다(.has-bodyhit-column).
  * 리스트형은 늘 묶음을 그리고(고정 칸), 카드형은 표시가 하나도 없으면 '' 를 돌려준다.
  */
+let activeMetaSpecCache = { query: null, spec: null };
+function getActiveMetaHighlightSpec() {
+  const q = String(state.searchQuery || '').trim();
+  if (activeMetaSpecCache.query !== q) {
+    activeMetaSpecCache = {
+      query: q,
+      spec: (typeof parseMetaHighlightSpec === 'function')
+        ? parseMetaHighlightSpec(q)
+        : { active: false, query: '', free: [] }
+    };
+  }
+  return activeMetaSpecCache.spec;
+}
+
+function getDesktopVisibleMetaFields(layoutMode) {
+  const mode = layoutMode || getActiveViewLayout();
+  if (mode === 'sheet' && window.SheetView && typeof window.SheetView.getVisibleMetaFields === 'function') {
+    return window.SheetView.getVisibleMetaFields();
+  }
+  return ['title', 'authors', 'year', 'journal'];
+}
+
+function buildMetaHitChipHtml(paper, layoutMode) {
+  const spec = getActiveMetaHighlightSpec();
+  if (!spec || !spec.active || typeof getHiddenMetaHitInfo !== 'function') return '';
+  const info = getHiddenMetaHitInfo(paper, spec, getDesktopVisibleMetaFields(layoutMode));
+  if (!info) return '';
+  return `<span class="sys-chip chip-metahit" data-tooltip="${escapeHtml(info.tooltip)}">${lucideIcon('search-check', 'width="14" height="14"')}</span>`;
+}
+
+let listMetaHitColumnCache = { papers: null, query: '', layout: '', active: false };
+function listMetaHitColumnActive(layoutMode) {
+  const spec = getActiveMetaHighlightSpec();
+  if (!spec || !spec.active || typeof getHiddenMetaHitInfo !== 'function') return false;
+  const mode = layoutMode || getActiveViewLayout();
+  const q = spec.query;
+  if (
+    listMetaHitColumnCache.papers !== state.papers
+    || listMetaHitColumnCache.query !== q
+    || listMetaHitColumnCache.layout !== mode
+  ) {
+    const visibleFields = getDesktopVisibleMetaFields(mode);
+    const active = (state.papers || []).some(p => Boolean(getHiddenMetaHitInfo(p, spec, visibleFields)));
+    listMetaHitColumnCache = { papers: state.papers, query: q, layout: mode, active };
+  }
+  return listMetaHitColumnCache.active;
+}
+
+let smartWindowingRafId = 0;
+function scheduleSmartSearchWindowing() {
+  if (typeof applySmartSearchWindowing !== 'function' || !dom.paperGrid) return;
+  const spec = getActiveMetaHighlightSpec();
+  if (!spec || !spec.active) return;
+  if (smartWindowingRafId) cancelAnimationFrame(smartWindowingRafId);
+  smartWindowingRafId = requestAnimationFrame(() => {
+    smartWindowingRafId = 0;
+    if (!dom.paperGrid) return;
+    applySmartSearchWindowing(dom.paperGrid, getActiveMetaHighlightSpec());
+  });
+}
+window.scheduleSmartSearchWindowing = scheduleSmartSearchWindowing;
+
+let paperGridWindowingResizeObserver = null;
+let paperGridWindowingResizeTimer = null;
+function ensurePaperGridWindowingObserver() {
+  if (paperGridWindowingResizeObserver || !dom.paperGrid || typeof ResizeObserver !== 'function') return;
+  paperGridWindowingResizeObserver = new ResizeObserver(() => {
+    const spec = getActiveMetaHighlightSpec();
+    if (!spec || !spec.active) return;
+    if (paperGridWindowingResizeTimer) clearTimeout(paperGridWindowingResizeTimer);
+    paperGridWindowingResizeTimer = setTimeout(() => {
+      paperGridWindowingResizeTimer = null;
+      scheduleSmartSearchWindowing();
+    }, 80);
+  });
+  paperGridWindowingResizeObserver.observe(dom.paperGrid);
+}
+
 let listBodyHitColumnCache = { papers: null, active: false };
 function listBodyHitColumnActive() {
   const FI = window.FulltextInspector;
@@ -11542,7 +11727,7 @@ function formatDesktopReadingProgressLabel(paper) {
   return total > 0 ? `${page}/${total}쪽` : `${page}쪽`;
 }
 
-function buildSystemIndicatorsInner(paper, bodyHitChipHtml, isListLayout) {
+function buildSystemIndicatorsInner(paper, bodyHitChipHtml, isListLayout, metaHitChipHtml = '') {
   const hasNotes = !!(paper.has_notes || (paper.notes && String(paper.notes).trim().length > 0));
   const hasWebLinks = !!(paper.link_url || paper.google_doc_url || (paper.web_links && paper.web_links.length > 0));
   const hasLinkedFiles = !!(paper.has_attachment || paper.attachment || paper.has_attachments || paper.has_linked_files || hasWebLinks);
@@ -11570,12 +11755,13 @@ function buildSystemIndicatorsInner(paper, bodyHitChipHtml, isListLayout) {
     ? `<span class="sys-chip chip-files" data-tooltip="첨부: ${escapeHtml(linkedFileName || '별도 문서 연결됨')}">${getMarkerSvg('attachment')}</span>` : '';
   const slot = '<span class="sys-chip sys-chip-slot" aria-hidden="true"></span>';
   if (isListLayout) {
+    const metaCol = listMetaHitColumnActive() ? (metaHitChipHtml || slot) : '';
     const bodyCol = listBodyHitColumnActive() ? (bodyHitChipHtml || slot) : '';
-    return `${progressBadgeHtml}${notesChip || slot}${filesChip || slot}${bodyCol}`;
+    return `${progressBadgeHtml}${notesChip || slot}${filesChip || slot}${metaCol}${bodyCol}`;
   }
-  if (!progressBadgeHtml && !notesChip && !filesChip && !bodyHitChipHtml) return '';
-  // v0.10.9: 카드형도 본문 일치는 맨 오른쪽 (v0.10.8 의 맨 왼쪽 배치를 되돌림, 오너 판단)
-  return `${progressBadgeHtml}${notesChip}${filesChip}${bodyHitChipHtml || ''}`;
+  if (!progressBadgeHtml && !notesChip && !filesChip && !metaHitChipHtml && !bodyHitChipHtml) return '';
+  // v0.10.9 + 261209: 카드형도 검색 일치 칩(비노출 서지 -> 본문 일치)은 맨 오른쪽
+  return `${progressBadgeHtml}${notesChip}${filesChip}${metaHitChipHtml || ''}${bodyHitChipHtml || ''}`;
 }
 
 function updateCardAttachmentInGrid(paperId, paper) {
@@ -11589,13 +11775,15 @@ function updateCardAttachmentInGrid(paperId, paper) {
 
   // 첨부 갱신 때 search_hits 가 없는 응답이 와도 현재 검색의 본문 일치 칩은 유지한다
   const listed = (state.papers || []).find(p => p.id === paperId);
+  const mergedPaper = paper.search_hits ? paper : (listed ? { ...listed, ...paper } : paper);
   const bodyHitChipHtml = typeof buildBodyHitChipHtml === 'function'
-    ? buildBodyHitChipHtml(paper.search_hits ? paper : (listed || paper)) : '';
-  const isRowLikeLayout = !!(dom.paperGrid && (
-    dom.paperGrid.classList.contains('view-layout-list')
-    || dom.paperGrid.classList.contains('view-layout-sheet')
-  ));
-  const innerHtml = buildSystemIndicatorsInner(paper, bodyHitChipHtml, isRowLikeLayout);
+    ? buildBodyHitChipHtml(mergedPaper) : '';
+  const activeMode = dom.paperGrid && dom.paperGrid.classList.contains('view-layout-sheet')
+    ? 'sheet'
+    : (dom.paperGrid && dom.paperGrid.classList.contains('view-layout-list') ? 'list' : 'card');
+  const metaHitChipHtml = buildMetaHitChipHtml(mergedPaper, activeMode);
+  const isRowLikeLayout = (activeMode === 'list' || activeMode === 'sheet');
+  const innerHtml = buildSystemIndicatorsInner(mergedPaper, bodyHitChipHtml, isRowLikeLayout, metaHitChipHtml);
   let indicatorsContainer = card.querySelector('.card-system-indicators');
   if (innerHtml) {
     if (!indicatorsContainer) {
@@ -11989,10 +12177,19 @@ function initDragAndDrop() {
     // Only allow main library PDF drag-and-drop if current view is library
     if (state.currentView !== 'library') return true;
 
-    // Ignore if dragging over detail views, settings, active modals, or attachment dropzones
-    if (e.target && e.target.closest && e.target.closest('#paperDetailView, #collectionDetailView, #settingsView, .modal-backdrop, #attachmentDropzone, #colDetailAttachmentsDropzone')) {
+    const target = e && e.target && e.target.closest ? e.target : null;
+    if (!target) return false;
+
+    // Ignore if dragging over detail views, settings, active modals, attachment dropzones, or addon surfaces
+    if (target.closest('#paperDetailView, #collectionDetailView, #settingsView, #addonsView, #addonPageView, #addonOverlayLayer, .modal-backdrop, #attachmentDropzone, #colDetailAttachmentsDropzone, [data-addon-dropzone], .addon-panel')) {
       return true;
     }
+
+    // 애드온 인스펙터가 열려 있을 때 우측 도킹 패널 영역으로 끌어넣는 파일은 애드온에 양보
+    if (target.closest('#rightPanelDock') && window.Addons && typeof window.Addons.overlayOpen === 'function' && window.Addons.overlayOpen()) {
+      return true;
+    }
+
     return false;
   }
 
@@ -12012,6 +12209,8 @@ function initDragAndDrop() {
       return;
     }
     if (isIgnoredDropTarget(e)) {
+      if (dom.dragDropOverlay) dom.dragDropOverlay.classList.remove('active');
+      dragCounter = 0;
       return;
     }
     e.preventDefault();
@@ -12058,11 +12257,11 @@ function initDragAndDrop() {
     }
     dragCounter = 0;
     if (dom.dragDropOverlay) dom.dragDropOverlay.classList.remove('active');
-    if (typeof PaperdanaCore !== 'undefined' && typeof PaperdanaCore.hasCapability === 'function' && !PaperdanaCore.hasCapability('upload_pdf')) {
-      e.preventDefault();
+    if (e.defaultPrevented || isIgnoredDropTarget(e)) {
       return;
     }
-    if (isIgnoredDropTarget(e)) {
+    if (typeof PaperdanaCore !== 'undefined' && typeof PaperdanaCore.hasCapability === 'function' && !PaperdanaCore.hasCapability('upload_pdf')) {
+      e.preventDefault();
       return;
     }
     e.preventDefault();
@@ -12074,8 +12273,103 @@ function initDragAndDrop() {
 }
 
 /* ==========================================================================
-   Utilities & Toast
+   Client Error Log Ring Buffer & Toast
    ========================================================================== */
+const PaperdanaErrorLog = (() => {
+  const MAX_ENTRIES = 40;
+  const entries = [];
+
+  function formatTime(d) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function record(level, message, source = 'ui') {
+    const clean = String(message == null ? '' : message).replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const lv = String(level || 'ERROR').toUpperCase();
+    const src = String(source || 'ui').trim() || 'ui';
+    const last = entries[entries.length - 1];
+    const now = Date.now();
+    // 2초 이내 동일 메시지 연속 중복 방지
+    if (last && last.level === lv && last.message === clean && (now - last.ts) < 2000) {
+      return;
+    }
+    entries.push({
+      ts: now,
+      time: formatTime(new Date(now)),
+      level: lv,
+      source: src,
+      message: clean.length > 400 ? `${clean.slice(0, 397)}...` : clean,
+    });
+    if (entries.length > MAX_ENTRIES) {
+      entries.splice(0, entries.length - MAX_ENTRIES);
+    }
+  }
+
+  function list() {
+    return entries.map((e) => Object.assign({}, e));
+  }
+
+  function count() {
+    return entries.length;
+  }
+
+  function format(maxItems = 25) {
+    if (!entries.length) return '';
+    return entries
+      .slice(-maxItems)
+      .map((e) => `[${e.time} ${e.level} ${e.source}] ${e.message}`)
+      .join('\n');
+  }
+
+  function clear() {
+    entries.length = 0;
+  }
+
+  window.addEventListener('error', (ev) => {
+    const msg = (ev && ev.message) ? ev.message : 'Uncaught script error';
+    const loc = (ev && ev.filename) ? ` (${String(ev.filename).split('/').pop()}:${ev.lineno || 0})` : '';
+    record('JS_ERROR', `${msg}${loc}`, 'window');
+  });
+
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev ? ev.reason : null;
+    const msg = (reason && reason.message) ? reason.message : String(reason || 'Unhandled promise rejection');
+    record('JS_ERROR', msg, 'promise');
+  });
+
+  return { record, list, count, format, clear };
+})();
+window.PaperdanaErrorLog = PaperdanaErrorLog;
+
+async function copyTextWithFallback(text) {
+  const value = String(text == null ? '' : text);
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch (_) {
+      // HTTP 원격 접속 등에서는 execCommand 폴백 사용
+    }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = value;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (_) {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  return ok;
+}
+
 function getToastIconHtml(type) {
   const iconMap = {
     info: `${lucideIcon('info', `width="16" height="16"`)}`,
@@ -12086,26 +12380,52 @@ function getToastIconHtml(type) {
   return iconMap[type] || iconMap.info;
 }
 
-function showToast(message, type = 'info', duration = 4000, action = null) {
+function showToast(message, type = 'info', duration = undefined, action = null) {
+  if (type === 'error' || type === 'warning') {
+    PaperdanaErrorLog.record(type === 'error' ? 'ERROR' : 'WARN', message, 'toast');
+  }
   if (!dom.toastContainer) return null;
 
   const icon = getToastIconHtml(type);
+  const rawMessage = String(message == null ? '' : message);
 
   const toast = document.createElement('div');
   toast.className = `toast ${type}`;
   toast.innerHTML = `
     <span class="toast-icon">${icon}</span>
-    <span class="toast-msg">${escapeHtml(message)}</span>
+    <span class="toast-msg">${escapeHtml(rawMessage)}</span>
   `;
 
   let dismissed = false;
+  let dismissTimer = null;
+  let remainingMs = (typeof duration === 'number')
+    ? duration
+    : (type === 'error' ? 7000 : 4000);
+  let timerStartedAt = 0;
+
+  const clearDismissTimer = () => {
+    if (dismissTimer) {
+      clearTimeout(dismissTimer);
+      dismissTimer = null;
+    }
+  };
+
   const dismiss = () => {
     if (dismissed) return;
     dismissed = true;
+    clearDismissTimer();
     toast.style.opacity = '0';
     toast.style.transform = 'translateX(-100%)';
     toast.style.transition = 'all 0.22s cubic-bezier(0.4, 0, 1, 1)';
     setTimeout(() => toast.remove(), 230);
+  };
+
+  const scheduleDismiss = (ms) => {
+    clearDismissTimer();
+    if (dismissed || ms <= 0) return;
+    remainingMs = ms;
+    timerStartedAt = Date.now();
+    dismissTimer = setTimeout(dismiss, ms);
   };
 
   if (action && typeof action.onClick === 'function') {
@@ -12119,13 +12439,72 @@ function showToast(message, type = 'info', duration = 4000, action = null) {
       if (!action.keepOpen) toast.remove();
     };
     toast.appendChild(btnAction);
-    if (duration === 4000) duration = 6000;
+    if (typeof duration !== 'number' && remainingMs < 6000) remainingMs = 6000;
   }
+
+  if (type === 'error' || type === 'warning') {
+    const utilGroup = document.createElement('span');
+    utilGroup.className = 'toast-util-group';
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'toast-util-btn';
+    copyBtn.setAttribute('aria-label', '오류 메시지 복사');
+    copyBtn.setAttribute('data-tooltip', '메시지 복사');
+    copyBtn.innerHTML = lucideIcon('copy', 'width="13" height="13"');
+    copyBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const ok = await copyTextWithFallback(rawMessage);
+      if (ok) {
+        copyBtn.classList.add('is-copied');
+        copyBtn.innerHTML = lucideIcon('check', 'width="13" height="13"');
+        setTimeout(() => {
+          if (copyBtn.isConnected) {
+            copyBtn.classList.remove('is-copied');
+            copyBtn.innerHTML = lucideIcon('copy', 'width="13" height="13"');
+          }
+        }, 1400);
+      }
+    });
+    utilGroup.appendChild(copyBtn);
+
+    if (type === 'error' && typeof window.openHelpFeedbackSection === 'function') {
+      const logBtn = document.createElement('button');
+      logBtn.type = 'button';
+      logBtn.className = 'toast-util-btn';
+      logBtn.setAttribute('aria-label', '오류 로그 보기 및 버그 제보');
+      logBtn.setAttribute('data-tooltip', '오류 로그 · 버그 제보');
+      logBtn.innerHTML = lucideIcon('bug', 'width="13" height="13"');
+      logBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dismiss();
+        window.openHelpFeedbackSection({ category: 'bug', includeLog: true });
+      });
+      utilGroup.appendChild(logBtn);
+    }
+
+    toast.appendChild(utilGroup);
+  }
+
+  // 마우스 호버·텍스트 선택 중 자동 닫힘 일시정지
+  toast.addEventListener('mouseenter', () => {
+    if (dismissTimer) {
+      const elapsed = Date.now() - timerStartedAt;
+      remainingMs = Math.max(1800, remainingMs - elapsed);
+      clearDismissTimer();
+    }
+  });
+  toast.addEventListener('mouseleave', () => {
+    if (dismissed || remainingMs <= 0) return;
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && toast.contains(sel.anchorNode)) return;
+    scheduleDismiss(Math.max(1800, remainingMs));
+  });
 
   dom.toastContainer.appendChild(toast);
 
-  if (typeof duration !== 'number' || duration > 0) {
-    setTimeout(dismiss, typeof duration === 'number' ? duration : 4000);
+  if (remainingMs > 0) {
+    scheduleDismiss(remainingMs);
   }
 
   return { element: toast, dismiss };
@@ -12351,14 +12730,20 @@ function renderDetailTags(tagsStr) {
     emptySpan.textContent = '등록된 태그 없음';
     dom.detailTagsList.appendChild(emptySpan);
   } else {
+    const tagSpec = getActiveMetaHighlightSpec();
+    const tagTerms = (tagSpec && tagSpec.active && typeof getMetaHighlightTerms === 'function')
+      ? getMetaHighlightTerms(tagSpec, 'tags') : [];
     rawTags.forEach(tag => {
       const chip = document.createElement('span');
       chip.className = 'detail-tag-chip';
       chip.setAttribute('role', 'button');
       chip.setAttribute('tabindex', '0');
       chip.setAttribute('title', `'tag:${tag}' 검색으로 서재 필터링`);
+      const tagHtml = (tagTerms.length && typeof highlightMetaTextHtml === 'function')
+        ? highlightMetaTextHtml(tag, tagTerms).html
+        : escapeHtml(tag);
       chip.innerHTML = `
-        <span class="tag-text">${escapeHtml(tag)}</span>
+        <span class="tag-text">${tagHtml}</span>
         <button type="button" class="tag-remove-btn" aria-label="태그 삭제">
           ${lucideIcon('x', `width="10" height="10"`)}
         </button>

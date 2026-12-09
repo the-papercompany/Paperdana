@@ -3546,7 +3546,35 @@
           </div>
         </div>
 
-        <div class="settings-page-container">
+        <div class="settings-page-container addons-page-container" id="addonsPageContainer">
+          <!-- 애드온 검색 · 정렬 · 보기 전환(카드/리스트) · 상태/카테고리 필터 -->
+          <div class="addons-toolbar" id="addonsToolbar">
+            <div class="addons-toolbar-row">
+              <div class="addons-search-box">
+                <i data-lucide="search" width="14" height="14" class="addons-search-icon"></i>
+                <input type="text" id="addonsSearchInput" class="addons-search-input" placeholder="애드온 이름, 설명, 제작자 검색..." autocomplete="off" spellcheck="false" aria-label="애드온 검색">
+                <button type="button" id="btnAddonsSearchClear" class="addons-search-clear" hidden aria-label="검색어 지우기" data-tooltip="검색어 지우기">
+                  <i data-lucide="x" width="13" height="13"></i>
+                </button>
+              </div>
+              <div class="addons-toolbar-controls">
+                <div class="addons-toolbar-sort-group" id="addonsToolbarSortGroup" role="group" aria-label="애드온 정렬"></div>
+                <div class="addons-view-toggle" id="addonsViewModeToggle" role="group" aria-label="보기 방식">
+                  <button type="button" class="btn-addons-view-mode active" data-addon-view-mode="card" aria-label="카드형" data-tooltip="카드형" data-tooltip-pos="bottom">
+                    <i data-lucide="layout-grid" width="15" height="15"></i>
+                  </button>
+                  <button type="button" class="btn-addons-view-mode" data-addon-view-mode="list" aria-label="리스트형" data-tooltip="리스트형" data-tooltip-pos="bottom">
+                    <i data-lucide="list" width="15" height="15"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="addons-filter-bar" id="addonsFilterBar">
+              <div class="addons-filter-chips" id="addonsFilterChips"></div>
+              <span class="addons-result-count" id="addonsResultCount"></span>
+            </div>
+          </div>
+
           <!-- v0.10.26 추가 기능 토대: 카드는 static/js/modules/addons.js 가 /api/addons 로 그린다 -->
           <div class="settings-tab-panel active" id="panelAddonsInstalled" data-addon-panel-tab="installed">
             <div id="addonsInstalledList" class="addons-list"></div>
@@ -5977,6 +6005,22 @@
               <input type="text" id="modalSettingAllowedHosts" class="form-input remote-cfg-hosts" placeholder="ex. my-pc.tailnet.ts.net" autocomplete="off" spellcheck="false">
             </div>
           </div>
+
+          <div class="settings-row-divider"></div>
+
+          <!-- 원격 공유 서재 (서재별 ON/OFF, 접이식 아코디언) -->
+          <details class="remote-roles-perms-details" id="remoteSharedLibsDetails">
+            <summary class="remote-roles-perms-summary">
+              <span class="settings-row-title">원격 공유 서재</span>
+              <span class="remote-roles-perms-summary-right">
+                <span id="remoteSharedLibsStatusTag" class="sys-remote-badge">0개 공유</span>
+                <i data-lucide="chevron-down" width="14" height="14" class="remote-roles-perms-chevron"></i>
+              </span>
+            </summary>
+            <div class="remote-roles-perms-body">
+              <div class="remote-shared-libs-list" id="remoteSharedLibsList"></div>
+            </div>
+          </details>
 
           <div class="settings-row-divider"></div>
 

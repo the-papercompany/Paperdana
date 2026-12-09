@@ -98,6 +98,8 @@ def _install_sensitive_log_filter() -> None:
 
 
 _install_sensitive_log_filter()
+from backend.telemetry import install_runtime_error_log_capture as _install_runtime_error_log_capture
+_install_runtime_error_log_capture()
 
 # Import 5 Domain Routers
 from backend.routers.system import router as system_router
@@ -129,6 +131,15 @@ async def lifespan(app: FastAPI):
 
     # Only initialize DB and scan papers if library setup has been completed!
     if is_library_setup_completed():
+        try:
+            from backend.library_runtime import runtime_manager, bind_request_runtime
+            from backend.config import live_snapshot, get_or_create_library_id
+            _boot_snap = live_snapshot()
+            _boot_lid = _boot_snap.library_id or get_or_create_library_id(_boot_snap.root)
+            _boot_rt = runtime_manager.get_or_create_for_snapshot(_boot_snap, library_id=_boot_lid)
+            bind_request_runtime(_boot_rt)
+        except Exception as exc:
+            logger.debug("[Lifespan] Default runtime registration skipped: %s", exc)
         lock_state = acquire_or_check_library_lock(force=False)
         if not lock_state.get("read_only"):
             ensure_library_structure()
@@ -145,6 +156,11 @@ async def lifespan(app: FastAPI):
                     logger.error(f"[Lifespan] CRITICAL: init_db failed: {e}")
                     set_system_recovery_state(True, str(e), str(DB_PATH))
                     set_library_read_only(True)
+            try:
+                from backend.library_runtime import current_runtime
+                current_runtime().mount_initialized = True
+            except Exception as exc:
+                logger.debug("[Lifespan] mount_initialized flag skipped: %s", exc)
             if not is_system_in_recovery_mode():
                 # Non-blocking background startup scan (DB-06): allows immediate port binding & UI responsiveness
                 def _async_startup_scan():
@@ -155,6 +171,12 @@ async def lifespan(app: FastAPI):
                     except Exception as e:
                         logger.error(f"[StartupScan] Error during initial background scan: {e}")
                 threading.Thread(target=_async_startup_scan, daemon=True, name="PaperdanaStartupScan").start()
+        else:
+            try:
+                from backend.library_runtime import current_runtime
+                current_runtime().mount_initialized = True
+            except Exception as exc:
+                logger.debug("[Lifespan] mount_initialized flag (ro) skipped: %s", exc)
     else:
         logger.info("[Lifespan] First run detected. Waiting for user Welcome Setup Wizard onboarding.")
 
@@ -168,9 +190,12 @@ async def lifespan(app: FastAPI):
     stop_telemetry_worker()
     stop_fulltext_indexer()
 
-    # Shutdown: 미백업 변경분 백업, WAL 체크포인트 정리 후 본인 점유 락 해제
+    # Shutdown: 마운트된 모든 서재의 미백업 변경분 백업, WAL 체크포인트 정리 후 본인 점유 락 해제
     try:
-        if not is_library_read_only():
+        from backend.library_runtime import runtime_manager
+        if runtime_manager.list_mounted():
+            runtime_manager.shutdown_all()
+        elif not is_library_read_only():
             maybe_create_auto_backup(min_interval_sec=0, force_if_modified=True)
             from backend.db.connection import checkpoint_and_close_wal
             checkpoint_and_close_wal(DB_PATH)
@@ -321,7 +346,7 @@ _CSP_POLICY = (
     "default-src 'self'; "
     # FE-01 (261107): 인라인 부트스트랩 스크립트를 static/js/boot/ 로 옮겨 해시 목록이 필요 없다.
     # 인라인 <script> 를 다시 추가하면 브라우저가 차단한다(check_frontend.py 가 0건을 강제).
-    "script-src 'self' https://static.cloudflareinsights.com; "
+    "script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; "
     "style-src 'self' 'unsafe-inline'; "
     "font-src 'self' data:; "
     "img-src 'self' data: blob:; "
@@ -432,10 +457,149 @@ _EXEMPT_ACTIVE_LIB_MUTATION_PATHS = frozenset({
     "/api/system/view-mode",
     "/api/system/update",
     "/api/system/restart",
+    "/api/system/clipboard/read",
+    "/api/system/clipboard/write",
     "/api/citations/render",
     "/api/metadata/lookup",
     "/api/doi/lookup",
 })
+
+_LIBRARY_SHARING_PATH_RE = re.compile(r"^/api/libraries/[^/]+/sharing$")
+
+# 브라우저가 커스텀 헤더(X-Paperdana-Library-Id)를 붙일 수 없는 읽기 전용 리소스 GET 경로에 한해 ?lib= 허용
+_LIB_QUERY_ALLOWED_PATTERNS = (
+    re.compile(r"^/api/papers/\d+/(?:thumbnail|view|download|bundle)$"),
+    re.compile(r"^/api/papers/\d+/export/excel$"),
+    re.compile(r"^/api/papers/\d+/attachments/\d+/(?:view|download)$"),
+    re.compile(r"^/api/papers/\d+/attachment/(?:view|download)$"),
+    re.compile(r"^/api/collections/\d+/attachments/\d+/(?:view|download)$"),
+    re.compile(r"^/api/export/"),
+)
+
+_NO_SHARED_LIB_EXEMPT_PATHS = frozenset({
+    "/",
+    "/index.html",
+    "/mobile.html",
+    "/favicon.ico",
+    "/manifest.webmanifest",
+    "/sw.js",
+    "/api/version",
+    "/api/system/ping",
+    "/api/system/view-mode",
+    "/api/system/recovery/status",
+    "/api/auth/status",
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/api/auth/verify",
+    "/api/libraries",
+    "/api/settings",
+})
+
+
+def _is_lib_query_allowed_path(path: str) -> bool:
+    return any(p.match(path) for p in _LIB_QUERY_ALLOWED_PATTERNS)
+
+
+def _resolve_and_bind_request_library(request: Request) -> Optional[Response]:
+    """요청의 X-Paperdana-Library-Id 헤더 또는 읽기 전용 리소스 ?lib= 쿼리를 인가·바인딩한다."""
+    req_path = request.url.path
+    if (
+        req_path.startswith("/static/")
+        or req_path in _STATIC_EXEMPT_GUARD_PATHS
+        or req_path in _PUBLIC_REMOTE_AUTH_PATHS
+    ):
+        return None
+    if not is_library_setup_completed():
+        return None
+
+    from backend.library_runtime import (
+        runtime_manager,
+        bind_request_runtime,
+        get_accessible_library_ids,
+    )
+    from backend.config import get_default_library_id, live_snapshot
+
+    method = request.method.upper()
+    hdr_lib_id = unquote(request.headers.get("x-paperdana-library-id", "").strip())
+    req_lib_id = hdr_lib_id
+    if not req_lib_id and method == "GET" and _is_lib_query_allowed_path(req_path):
+        req_lib_id = unquote((request.query_params.get("lib") or "").strip())
+
+    client_id = (
+        request.headers.get("x-paperdana-client-id")
+        or request.headers.get("x-paperdana-device-id")
+        or ""
+    ).strip()
+
+    accessible_ids, registered_map = get_accessible_library_ids(request)
+    accessible_set = set(accessible_ids)
+    default_id = get_default_library_id()
+    role = getattr(getattr(request, "state", None), "auth_role", None)
+    is_local_or_admin = is_local_same_pc(request) or role in ("local", "admin")
+
+    # 호스트 설정/전환 라우트는 요청 서재가 비허용이어도 관리자 권한이면 통과 (엔트포인트 가드가 보호)
+    is_host_scoped = (
+        req_path in _EXEMPT_ACTIVE_LIB_MUTATION_PATHS
+        or bool(_LIBRARY_SHARING_PATH_RE.match(req_path))
+        or req_path.startswith("/api/auth/")
+    )
+
+    if req_lib_id:
+        if req_lib_id in accessible_set:
+            rt = runtime_manager.get_or_mount_by_id(req_lib_id, client_id=client_id)
+            if rt is not None:
+                bind_request_runtime(rt, client_id=client_id)
+                return None
+        elif req_lib_id in registered_map:
+            # 등록된 서재지만 원격 비관리자에게 비공유(OFF)
+            if not is_host_scoped and req_path not in _NO_SHARED_LIB_EXEMPT_PATHS:
+                return _apply_security_headers(JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": "원격 공유가 허용되지 않은 서재입니다.",
+                        "error_code": "LIBRARY_ACCESS_DENIED",
+                        "library_id": req_lib_id,
+                    },
+                ))
+        else:
+            # 미등록/삭제된 서재 ID
+            if not is_host_scoped and req_path not in _NO_SHARED_LIB_EXEMPT_PATHS:
+                if method in _MUTATION_METHODS:
+                    # 기존 409 LIBRARY_MISMATCH 계약 위임
+                    return None
+                return _apply_security_headers(JSONResponse(
+                    status_code=404,
+                    content={
+                        "detail": "지정된 서재를 찾을 수 없습니다.",
+                        "error_code": "LIBRARY_NOT_FOUND",
+                        "library_id": req_lib_id,
+                    },
+                ))
+
+    # 미지정 또는 복구 가능 진입(/api/libraries 등) 자동 폴백
+    if is_local_or_admin:
+        snap = live_snapshot()
+        rt = runtime_manager.get_or_create_for_snapshot(snap, library_id=default_id or snap.library_id, client_id=client_id)
+        bind_request_runtime(rt, client_id=client_id)
+        return None
+
+    if not accessible_ids:
+        request.state.no_shared_library = True
+        if req_path in _NO_SHARED_LIB_EXEMPT_PATHS or not req_path.startswith("/api/"):
+            return None
+        return _apply_security_headers(JSONResponse(
+            status_code=403,
+            content={
+                "detail": "현재 원격으로 공유된 서재가 없습니다.",
+                "error_code": "NO_SHARED_LIBRARY",
+            },
+        ))
+
+    fallback_id = default_id if default_id in accessible_set else accessible_ids[0]
+    rt = runtime_manager.get_or_mount_by_id(fallback_id, client_id=client_id)
+    if rt is not None:
+        bind_request_runtime(rt, client_id=client_id)
+    return None
 
 
 def _check_device_revocation_and_touch(request: Request) -> Optional[Response]:
@@ -530,7 +694,7 @@ def _check_recovery_mode(request: Request) -> Optional[Response]:
 def _check_read_only(request: Request) -> Optional[Response]:
     """서재가 다른 PC에 의해 점유되어 읽기 전용 모드일 때 모든 변경(POST/PUT/PATCH/DELETE) 요청을 차단합니다."""
     if is_library_read_only() and request.method in _MUTATION_METHODS:
-        if request.url.path not in _ALLOWED_WHEN_RO_PATHS:
+        if request.url.path not in _ALLOWED_WHEN_RO_PATHS and not _LIBRARY_SHARING_PATH_RE.match(request.url.path):
             lock_info = read_library_lock() or {}
             other_host = lock_info.get("hostname", "다른 컴퓨터")
             is_local = is_local_same_pc(request)
@@ -552,7 +716,7 @@ def _check_active_library_mutation(request: Request) -> Optional[Response]:
     req_path = request.url.path
     if req_path.startswith("/static/") or req_path in _STATIC_EXEMPT_GUARD_PATHS:
         return None
-    if request.method in _MUTATION_METHODS and req_path not in _EXEMPT_ACTIVE_LIB_MUTATION_PATHS:
+    if request.method in _MUTATION_METHODS and req_path not in _EXEMPT_ACTIVE_LIB_MUTATION_PATHS and not _LIBRARY_SHARING_PATH_RE.match(req_path):
         client_lib_id = unquote(request.headers.get("x-paperdana-library-id", "").strip())
         raw_lib_path = request.headers.get("x-paperdana-library-path", "").strip()
         client_lib_path = unquote(raw_lib_path) if raw_lib_path else ""
@@ -1307,6 +1471,8 @@ class PaperdanaGuardMiddleware:
             early = _check_same_origin(request)
         if early is None:
             early = _check_role_capabilities(request)
+        if early is None:
+            early = _resolve_and_bind_request_library(request)
         if early is None and method in _MUTATION_METHODS:
             early = _check_active_library_mutation(request)
         if early is None and method in _MUTATION_METHODS:
@@ -1322,20 +1488,22 @@ class PaperdanaGuardMiddleware:
 
         # 9. Client ID binding for mutations + response header decoration
         # SEC-06: Do not leak active library ID/name on Level 1 public routes or unauthenticated responses.
+        # Multi-library: Level 1 public routes (_PUBLIC_REMOTE_AUTH_PATHS) are library-agnostic and skip
+        # _resolve_and_bind_request_library, so never attach active-library headers on them (even locally).
         auth_role = getattr(getattr(request, "state", None), "auth_role", None)
-        is_authed_for_lib_headers = (
-            is_local_same_pc(request)
-            or (
-                auth_role is not None
-                and path not in _PUBLIC_REMOTE_AUTH_PATHS
-                and not path.startswith("/static/")
-            )
+        is_library_scoped_path = (
+            path not in _PUBLIC_REMOTE_AUTH_PATHS
+            and path not in _STATIC_EXEMPT_GUARD_PATHS
+            and not path.startswith("/static/")
+        )
+        is_authed_for_lib_headers = is_library_scoped_path and (
+            is_local_same_pc(request) or auth_role is not None
         )
         attach_lib_headers = (
             is_authed_for_lib_headers
-            and path not in _STATIC_EXEMPT_GUARD_PATHS
             and not (method == "GET" and path.endswith("/thumbnail"))
         )
+        add_vary_lib_header = path.startswith("/api/") and is_library_scoped_path
         cc_val = _compute_static_cache_control_bytes(path, scope.get("query_string", b""))
 
         async def api_send_wrapper(message):
@@ -1349,8 +1517,29 @@ class PaperdanaGuardMiddleware:
                 if cc_val is not None:
                     raw_hdrs = [(k, v) for k, v in raw_hdrs if k.lower() != b"cache-control"]
                     raw_hdrs.append((b"cache-control", cc_val))
-                if attach_lib_headers and status < 400:
+                if add_vary_lib_header:
+                    merged_vary = False
+                    updated_hdrs = []
+                    for k, v in raw_hdrs:
+                        if k.lower() == b"vary":
+                            v_str = v.decode("latin1")
+                            if "x-paperdana-library-id" not in v_str.lower():
+                                v = f"{v_str}, X-Paperdana-Library-Id".encode("latin1") if v_str.strip() else b"X-Paperdana-Library-Id"
+                            merged_vary = True
+                        updated_hdrs.append((k, v))
+                    if not merged_vary:
+                        updated_hdrs.append((b"vary", b"X-Paperdana-Library-Id"))
+                    raw_hdrs = updated_hdrs
+                if attach_lib_headers and status < 400 and not getattr(getattr(request, "state", None), "no_shared_library", False):
                     try:
+                        # /api/libraries/switch 및 /setup 은 스레드풀에서 전역 기본 서재를 변경하므로
+                        # 응답 헤더는 최신 live_snapshot() 기준으로 바인딩해 새 서재 ID·이름을 반환한다.
+                        if path in ("/api/libraries/switch", "/api/libraries/setup"):
+                            from backend.config import live_snapshot
+                            from backend.library_runtime import runtime_manager, bind_request_runtime
+                            _sw_snap = live_snapshot()
+                            _sw_rt = runtime_manager.get_or_create_for_snapshot(_sw_snap, library_id=_sw_snap.library_id)
+                            bind_request_runtime(_sw_rt)
                         lib_id = get_or_create_library_id()
                         lib_name = quote(get_active_library_name())
                         raw_hdrs.append((b"x-paperdana-active-library-id", lib_id.encode("latin1")))

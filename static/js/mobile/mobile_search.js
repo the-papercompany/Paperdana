@@ -11,6 +11,7 @@
 
   const M = global.MobileApp;
   const {
+    Core,
     state,
     el,
     escapeHtml,
@@ -174,10 +175,41 @@
   }
 
   function renderSearchResultCardHtml(paper) {
-    const title = escapeHtml(paper.title || paper.filename || '제목 없음');
-    const author = formatAuthorDisplay(paper.authors);
-    const year = formatYearDisplay(paper.year);
-    const journalText = escapeHtml(formatCardVenue(paper));
+    const q = String(state.searchQuery || '').trim();
+    const metaSpec = (q && Core && typeof Core.parseMetaHighlightSpec === 'function')
+      ? Core.parseMetaHighlightSpec(q)
+      : null;
+    const hlMeta = (rawText, fieldName) => {
+      const str = rawText === null || rawText === undefined ? '' : String(rawText);
+      if (!str) return { html: '', attrs: '' };
+      if (metaSpec && metaSpec.active && typeof Core.getMetaHighlightTerms === 'function' && typeof Core.highlightMetaTextHtml === 'function') {
+        const terms = Core.getMetaHighlightTerms(metaSpec, fieldName);
+        if (terms.length) {
+          const res = Core.highlightMetaTextHtml(str, terms);
+          if (res.hasHit) {
+            return {
+              html: res.html,
+              attrs: ` data-meta-hl-field="${fieldName}" data-meta-hl-raw="${escapeHtml(str)}"`
+            };
+          }
+        }
+      }
+      return { html: escapeHtml(str), attrs: '' };
+    };
+
+    const rawTitle = paper.title || paper.filename || '제목 없음';
+    const titleHl = hlMeta(rawTitle, paper.title ? 'title' : 'filename');
+    const rawAuthor = typeof paper.authors === 'string' ? paper.authors.trim() : '';
+    const isUnkAuthor = (Core && typeof Core.isUnknownAuthorValue === 'function')
+      ? Core.isUnknownAuthorValue(rawAuthor)
+      : (!rawAuthor || rawAuthor.toLowerCase() === 'unknown' || rawAuthor === '저자 미상' || rawAuthor === '(저자 미상)');
+    const authorHl = isUnkAuthor ? { html: formatAuthorDisplay(paper.authors), attrs: '' } : hlMeta(rawAuthor, 'authors');
+    const rawYear = paper.year !== null && paper.year !== undefined ? String(paper.year).trim() : '';
+    const isUnkYear = !rawYear || rawYear.toLowerCase() === 'unknown' || rawYear === '미상' || rawYear === '연도 미상' || rawYear === '(연도 미상)';
+    const yearHl = isUnkYear ? { html: formatYearDisplay(paper.year), attrs: '' } : hlMeta(rawYear, 'year');
+    const rawVenue = formatCardVenue(paper);
+    const journalHl = rawVenue ? hlMeta(rawVenue, 'journal') : { html: '', attrs: '' };
+
     const statusBadgesHtml = typeof M.buildStatusBadgesHtml === 'function' ? M.buildStatusBadgesHtml(paper) : '';
     const customMarkersHtml = typeof M.buildCustomMarkersHtml === 'function' ? M.buildCustomMarkersHtml(paper) : '';
     const sysIndicatorsHtml = typeof M.buildSystemIndicatorsHtml === 'function' ? M.buildSystemIndicatorsHtml(paper) : '';
@@ -223,17 +255,17 @@
             <div class="list-title-left">
               ${statusBadgesHtml ? `<div class="list-col-status">${statusBadgesHtml}</div>` : ''}
               <div class="list-col-title">
-                <span class="list-title-text">${title}</span>
+                <span class="list-title-text"${titleHl.attrs}>${titleHl.html}</span>
               </div>
             </div>
             ${customMarkersHtml ? `<div class="list-title-right"><div class="list-col-markers">${customMarkersHtml}</div></div>` : ''}
           </div>
           <div class="list-row-bottom">
             <div class="list-meta-left">
-              <span class="list-col-author">${author}</span>
+              <span class="list-col-author"${authorHl.attrs}>${authorHl.html}</span>
               <span class="list-meta-sep">•</span>
-              <span class="list-col-year">${year}</span>
-              ${journalText ? `<span class="list-meta-sep">•</span><span class="list-col-journal">${journalText}</span>` : ''}
+              <span class="list-col-year"${yearHl.attrs}>${yearHl.html}</span>
+              ${rawVenue ? `<span class="list-meta-sep">•</span><span class="list-col-journal"${journalHl.attrs}>${journalHl.html}</span>` : ''}
             </div>
             ${sysIndicatorsHtml ? `<div class="list-meta-right"><div class="card-system-indicators">${sysIndicatorsHtml}</div></div>` : ''}
           </div>
@@ -285,6 +317,20 @@
     if (el.mobileSearchEmpty) el.mobileSearchEmpty.classList.add('hidden');
     el.mobileSearchResults.innerHTML = papers.map(renderSearchResultCardHtml).join('');
     refreshIcons(el.mobileSearchResults);
+    scheduleMobileSearchWindowing();
+  }
+
+  let mobileWindowingRaf = 0;
+  function scheduleMobileSearchWindowing() {
+    if (!el.mobileSearchResults || !Core || typeof Core.applySmartSearchWindowing !== 'function') return;
+    const q = String(state.searchQuery || '').trim();
+    if (!q) return;
+    if (mobileWindowingRaf) cancelAnimationFrame(mobileWindowingRaf);
+    mobileWindowingRaf = requestAnimationFrame(() => {
+      mobileWindowingRaf = 0;
+      if (!el.mobileSearchResults) return;
+      Core.applySmartSearchWindowing(el.mobileSearchResults, state.searchQuery);
+    });
   }
 
   async function runMobileServerSearch(rawQuery, opts = {}) {
@@ -577,6 +623,16 @@
 
     if (el.mobileSearchResults) {
       el.mobileSearchResults.addEventListener('click', (e) => {
+        const metaHitChip = e.target.closest('.chip-metahit');
+        if (metaHitChip) {
+          e.stopPropagation();
+          const tip = metaHitChip.getAttribute('data-tooltip') || metaHitChip.getAttribute('aria-label') || '';
+          if (tip && typeof M.showMobileToast === 'function') {
+            M.showMobileToast(tip, 'info', 3500);
+          }
+          return;
+        }
+
         const snippetBtn = e.target.closest('.search-snippet-item');
         if (snippetBtn) {
           e.stopPropagation();
@@ -610,6 +666,16 @@
         }
       });
     }
+
+    let resizeTimer = null;
+    global.addEventListener('resize', () => {
+      if (state.currentTab !== 'search' || !(state.searchQuery || '').trim()) return;
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        scheduleMobileSearchWindowing();
+      }, 100);
+    });
   }
 
   Object.assign(M, {

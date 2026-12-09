@@ -219,7 +219,9 @@
     libraries: [],
     currentLibrary: null,
     isReadOnly: false,
-    activeLibraryId: localStorage.getItem('paperdana_active_lib_id') || '',
+    activeLibraryId: (Core && typeof Core.getStoredActiveLibraryId === 'function')
+      ? Core.getStoredActiveLibraryId()
+      : (localStorage.getItem('paperdana_active_lib_id') || ''),
     activeLibraryPath: localStorage.getItem('paperdana_active_lib_path') || '',
     collections: [],
     activePaperDetail: null,
@@ -804,29 +806,16 @@
     a.remove();
   }
 
-  function handleMobileLibraryMismatch(errJson) {
-    const currentName = escapeHtml((errJson && errJson.current_library_name) || '다른 서재');
-    if (global.MobileApp && typeof global.MobileApp.openBottomSheet === 'function' && el.bottomSheetModal) {
-      const bodyHtml = `
-        <div class="mobile-reader-unsaved-body">
-          <p class="mobile-reader-unsaved-desc">
-            다른 기기에서 서재가 <strong>${currentName}</strong>(으)로 전환되었습니다.
-            데이터 교차 오염을 막기 위해 저장을 중단했습니다.
-          </p>
-          <div class="mobile-reader-unsaved-actions">
-            <button type="button" class="btn btn-primary" id="btnReloadAfterMismatch">최신 서재로 새로고침</button>
-          </div>
-        </div>
-      `;
-      global.MobileApp.openBottomSheet('서재 불일치 감지', bodyHtml);
-      const btn = document.getElementById('btnReloadAfterMismatch');
-      if (btn) {
-        btn.addEventListener('click', () => global.location.reload());
-      }
-      return;
-    }
-    showMobileToast(`서재가 '${currentName}'(으)로 변경되어 새로고침합니다.`, 'warning', 4000);
-    setTimeout(() => global.location.reload(), 1200);
+  function handleMobileLibraryUnavailable(reason) {
+    if (global._handlingMobileLibraryUnavailable) return;
+    global._handlingMobileLibraryUnavailable = true;
+    try { sessionStorage.removeItem('paperdana_tab_lib_id'); } catch (_) {}
+    try { localStorage.removeItem('paperdana_active_lib_id'); } catch (_) {}
+    const msg = reason === 'access_denied'
+      ? '현재 서재의 원격 공유가 해제되어 접근 가능한 서재로 이동합니다.'
+      : '이 서재를 찾을 수 없어 접근 가능한 서재로 이동합니다.';
+    showMobileToast(msg, 'warning', 3500);
+    setTimeout(() => global.location.reload(), 600);
   }
 
   if (Core && typeof Core.registerFetchInterceptor === 'function') {
@@ -834,8 +823,13 @@
       name: 'mobileLibraryGuard',
       onRequest(ctx) {
         const urlStr = ctx.url || '';
-        if (urlStr.startsWith('/api/')) {
-          const curLibId = state.activeLibraryId || (state.currentLibrary?.id) || localStorage.getItem('paperdana_active_lib_id') || '';
+        const isApi = Boolean(ctx && (ctx.isApiReq || urlStr.startsWith('/api/')));
+        if (isApi) {
+          const curLibId = state.activeLibraryId
+            || (state.currentLibrary?.id)
+            || (Core && typeof Core.getStoredActiveLibraryId === 'function' ? Core.getStoredActiveLibraryId() : '')
+            || localStorage.getItem('paperdana_active_lib_id')
+            || '';
           const curLibPath = state.activeLibraryPath || (state.currentLibrary?.path) || localStorage.getItem('paperdana_active_lib_path') || '';
 
           const safeLibId = curLibId ? encodeURIComponent(String(curLibId).trim()) : '';
@@ -847,12 +841,31 @@
       },
       async onResponse(res, ctx) {
         const urlStr = ctx.url || '';
-        if (urlStr.startsWith('/api/') && res.status === 409) {
+        const isApi = Boolean(ctx && (ctx.isApiReq || urlStr.startsWith('/api/')));
+        if (isApi && res.status === 409) {
           try {
             const clone = res.clone();
             const errJson = await clone.json();
             if (errJson && errJson.error_code === 'LIBRARY_MISMATCH') {
-              handleMobileLibraryMismatch(errJson);
+              handleMobileLibraryUnavailable('not_found');
+            }
+          } catch (_) {}
+        }
+        if (isApi && res.status === 404) {
+          try {
+            const clone404 = res.clone();
+            const err404 = await clone404.json();
+            if (err404 && err404.error_code === 'LIBRARY_NOT_FOUND') {
+              handleMobileLibraryUnavailable('not_found');
+            }
+          } catch (_) {}
+        }
+        if (isApi && res.status === 403) {
+          try {
+            const clone403 = res.clone();
+            const err403 = await clone403.json();
+            if (err403 && err403.error_code === 'LIBRARY_ACCESS_DENIED') {
+              handleMobileLibraryUnavailable('access_denied');
             }
           } catch (_) {}
         }

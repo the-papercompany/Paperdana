@@ -54,23 +54,35 @@ SERVER_INSTANCE_ID = uuid.uuid4().hex[:12]
 SERVER_HOSTNAME = socket.gethostname()
 
 def set_library_read_only(readonly: bool) -> None:
-    """단일 진실원인 LibraryContext의 read_only 상태를 갱신합니다."""
-    was_ro = is_library_read_only()
+    """현재 컨텍스트의 LibraryRuntime read_only 상태를 갱신합니다."""
+    from backend.library_runtime import current_runtime
+
+    rt = current_runtime()
+    was_ro = bool(rt.read_only)
     new_ro = bool(readonly)
-    get_library_context().set_read_only(new_ro)
+    rt.read_only = new_ro
+    # 기본 서재일 경우 레거시 LibraryContext.read_only도 동기화 유지
+    try:
+        ctx = get_library_context()
+        if ctx.root.resolve() == rt.root.resolve():
+            ctx.set_read_only(new_ro)
+    except Exception as exc:
+        _conn_logger.debug("[Connection] legacy context read_only sync skipped: %s", exc)
     if new_ro and not was_ro:
         try:
             from backend.addons.sdk import cancel_running_jobs_for_library
             cancel_running_jobs_for_library(
-                None,
+                rt.library_id or None,
                 reason="서재가 읽기 전용으로 전환되어 작업이 중지되었습니다.",
             )
         except Exception as e:
             _conn_logger.debug("[Connection] Addon job cancellation on read-only skipped: %s", e)
 
 def is_library_read_only() -> bool:
-    """단일 진실원인 LibraryContext의 read_only 상태를 조회합니다."""
-    return bool(get_library_context().is_read_only())
+    """현재 컨텍스트의 LibraryRuntime read_only 상태를 조회합니다."""
+    from backend.library_runtime import current_runtime
+
+    return bool(current_runtime().read_only)
 
 SYSTEM_RECOVERY_STATE: Dict[str, Any] = {
     "is_corrupted": False,
@@ -80,16 +92,29 @@ SYSTEM_RECOVERY_STATE: Dict[str, Any] = {
 }
 
 def get_system_recovery_state() -> Dict[str, Any]:
-    return dict(SYSTEM_RECOVERY_STATE)
+    from backend.library_runtime import current_runtime
+
+    return current_runtime().get_recovery_state()
 
 def set_system_recovery_state(corrupted: bool, error: str = "", db_path: str = "") -> None:
-    SYSTEM_RECOVERY_STATE["is_corrupted"] = bool(corrupted)
-    SYSTEM_RECOVERY_STATE["error"] = str(error)
-    SYSTEM_RECOVERY_STATE["db_path"] = str(db_path)
-    SYSTEM_RECOVERY_STATE["detected_at"] = time.time() if corrupted else 0.0
+    from backend.library_runtime import current_runtime
+
+    rt = current_runtime()
+    rt.set_recovery_state(corrupted, error, db_path)
+    # 기본 서재일 경우 레거시 SYSTEM_RECOVERY_STATE 딕셔너리도 동기화 유지
+    try:
+        if get_library_context().root.resolve() == rt.root.resolve():
+            SYSTEM_RECOVERY_STATE["is_corrupted"] = bool(corrupted)
+            SYSTEM_RECOVERY_STATE["error"] = str(error)
+            SYSTEM_RECOVERY_STATE["db_path"] = str(db_path)
+            SYSTEM_RECOVERY_STATE["detected_at"] = time.time() if corrupted else 0.0
+    except Exception as exc:
+        _conn_logger.debug("[Connection] legacy recovery state sync skipped: %s", exc)
 
 def is_system_in_recovery_mode() -> bool:
-    return bool(SYSTEM_RECOVERY_STATE["is_corrupted"])
+    from backend.library_runtime import current_runtime
+
+    return current_runtime().is_in_recovery_mode()
 
 def to_sqlite_uri(path: Any, mode: str = "ro") -> str:
     """
@@ -118,15 +143,24 @@ _db_write_generation: int = 0
 
 
 def bump_db_write_generation() -> int:
-    """In-process monotonic write counter incremented on every DB commit."""
+    """In-process monotonic write counter incremented on every DB commit (global + per-runtime)."""
     global _db_write_generation
+    try:
+        from backend.library_runtime import current_runtime
+        current_runtime().bump_write_generation()
+    except Exception as exc:
+        _conn_logger.debug("[Connection] runtime write_generation bump skipped: %s", exc)
     with _db_write_gen_lock:
         _db_write_generation += 1
         return _db_write_generation
 
 
 def get_db_write_generation() -> int:
-    return _db_write_generation
+    try:
+        from backend.library_runtime import current_runtime
+        return current_runtime().write_generation
+    except Exception:
+        return _db_write_generation
 
 
 def get_db_cache_epoch(db_path: Path) -> Tuple[str, int, int, int, int, int, int]:
@@ -174,11 +208,21 @@ def _get_request_client_id() -> str:
 def _set_last_modifying_client_id(client_id: str) -> None:
     global _last_modifying_client_id
     if client_id:
-        _last_modifying_client_id = str(client_id)
+        cid = str(client_id)
+        _last_modifying_client_id = cid
+        try:
+            from backend.library_runtime import current_runtime
+            current_runtime().last_modifying_client_id = cid
+        except Exception as exc:
+            _conn_logger.debug("[Connection] runtime last_modifying_client_id sync skipped: %s", exc)
 
 
 def _get_last_modifying_client_id() -> str:
-    return _last_modifying_client_id
+    try:
+        from backend.library_runtime import current_runtime
+        return current_runtime().last_modifying_client_id
+    except Exception:
+        return _last_modifying_client_id
 
 
 class _PaperdanaWriteConnection(sqlite3.Connection):
@@ -225,7 +269,8 @@ class _PaperdanaWriteConnection(sqlite3.Connection):
         self._committed_changes = self.total_changes
 
 
-_last_ensured_library_root: Optional[Path] = None
+_ensured_library_roots_lock = threading.Lock()
+_ensured_library_roots: set = set()
 
 # P0-4 (261206): 전용 서버 opt-in SQLite WAL 모드 제어 및 클라우드 경로 자동 차단
 _CLOUD_SYNC_PATH_MARKERS: Tuple[str, ...] = (
@@ -335,7 +380,6 @@ def checkpoint_and_close_wal(db_path: Optional[Path] = None) -> bool:
 
 
 def get_connection():
-    global _last_ensured_library_root
     # COR-03 + P0-4:
     # - 기본값은 클라우드 동기화 폴더 손상 방지를 위해 Rollback Journal(DELETE) + busy_timeout=30000 유지.
     # - 전용 서버 모드(dedicated_server_mode / Docker / PAPERDANA_WAL_MODE=1)이고 클라우드 경로가 아닐 때만
@@ -343,13 +387,19 @@ def get_connection():
     use_wal = False
     if not is_library_read_only():
         # PRF-03 (261107): 매 DB 연결마다 6개 디렉터리에 mkdir() 시스템콜을 반복하지 않고,
-        # 활성 서재 루트가 바뀌었거나 DB 부모 폴더가 없을 때만 디렉터리 구조를 보장한다.
+        # 처음 열거나 DB 부모 폴더가 없을 때만 디렉터리 구조를 보장한다.
         curr_root = Path(str(LIBRARY_ROOT))
+        curr_root_key = str(curr_root)
         db_parent = DB_PATH.parent
-        if _last_ensured_library_root != curr_root or not db_parent.exists():
-            ensure_library_structure()
+        with _ensured_library_roots_lock:
+            already_ensured = curr_root_key in _ensured_library_roots
+        if not already_ensured or not db_parent.exists():
+            ensure_library_structure(curr_root)
             db_parent.mkdir(parents=True, exist_ok=True)
-            _last_ensured_library_root = curr_root
+            with _ensured_library_roots_lock:
+                if len(_ensured_library_roots) > 64:
+                    _ensured_library_roots.clear()
+                _ensured_library_roots.add(curr_root_key)
         use_wal, _ = should_use_wal_mode(DB_PATH)
         db_str = str(DB_PATH)
         if not use_wal:

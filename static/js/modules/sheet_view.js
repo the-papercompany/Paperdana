@@ -14,6 +14,20 @@
   const STATUS_COL_WIDTH = 34;
   const PICKER_COL_WIDTH = 38;
   const SYSTEM_HIT_MIN_WIDTH = 88;
+  const SYSTEM_DUAL_HIT_MIN_WIDTH = 112;
+
+  const COL_TO_HIGHLIGHT_FIELD = {
+    title: 'title',
+    subtitle: 'subtitle',
+    author: 'authors',
+    year: 'year',
+    journal: 'journal',
+    volume_issue: 'volume',
+    publisher: 'publisher',
+    keywords: 'keywords',
+    tags: 'tags',
+    filename: 'filename',
+  };
 
   const DEFAULT_COLUMNS = ['author', 'year', 'title', 'journal', 'markers', 'system'];
 
@@ -133,14 +147,28 @@
     return c.order.map(id => COLUMN_MAP[id]).filter(Boolean);
   }
 
-  function buildGridTemplateColumns(hasBodyHitCol, cfg) {
+  function getVisibleMetaFields(cfg) {
     const c = cfg || getConfig();
+    const fields = [];
+    for (const id of c.order) {
+      const mapped = COL_TO_HIGHLIGHT_FIELD[id];
+      if (mapped && !fields.includes(mapped)) fields.push(mapped);
+    }
+    return fields;
+  }
+
+  function buildGridTemplateColumns(hitColCountOrBool, cfg) {
+    const c = cfg || getConfig();
+    const hitCount = typeof hitColCountOrBool === 'number'
+      ? hitColCountOrBool
+      : (hitColCountOrBool ? 1 : 0);
     const tracks = [`${STATUS_COL_WIDTH}px`];
     for (const id of c.order) {
       const def = COLUMN_MAP[id];
       if (!def) continue;
       let w = Math.max(def.minWidth, c.widths[id] || def.defaultWidth);
-      if (id === 'system' && hasBodyHitCol) w = Math.max(w, SYSTEM_HIT_MIN_WIDTH);
+      if (id === 'system' && hitCount >= 2) w = Math.max(w, SYSTEM_DUAL_HIT_MIN_WIDTH);
+      else if (id === 'system' && hitCount === 1) w = Math.max(w, SYSTEM_HIT_MIN_WIDTH);
       if (id === 'system' && global.state && global.state.activeCollectionId === null && global.state.onlyRecentRead) {
         w = Math.max(w, 136);
       }
@@ -284,9 +312,24 @@
       const { text, dim } = formatCellText(id, paper, ctx);
       const escText = _esc(text);
       const emptyCls = !text ? ' is-empty' : (dim ? ' is-unknown' : '');
+      const hlField = COL_TO_HIGHLIGHT_FIELD[id];
+      let innerHtml = text ? escText : '—';
+      let hlAttrs = '';
+      if (text && !dim && hlField && ctx && ctx.metaSpec && ctx.metaSpec.active
+          && typeof global.getMetaHighlightTerms === 'function'
+          && typeof global.highlightMetaTextHtml === 'function') {
+        const terms = global.getMetaHighlightTerms(ctx.metaSpec, hlField);
+        if (terms.length) {
+          const hl = global.highlightMetaTextHtml(text, terms);
+          if (hl.hasHit) {
+            innerHtml = hl.html;
+            hlAttrs = ` data-meta-hl-field="${hlField}" data-meta-hl-raw="${escText}"`;
+          }
+        }
+      }
       return `
         <div class="sheet-cell sheet-cell-${id}${emptyCls}" data-col="${id}">
-          <span class="sheet-cell-text">${text ? escText : '—'}</span>
+          <span class="sheet-cell-text"${hlAttrs}>${innerHtml}</span>
         </div>`;
     }).join('');
 
@@ -614,6 +657,9 @@
           if (headerCell) headerCell.setAttribute('draggable', 'true');
           suppressNextHeaderClickUntil = Date.now() + 200;
           saveConfig(cfg);
+          if (typeof global.scheduleSmartSearchWindowing === 'function') {
+            global.scheduleSmartSearchWindowing();
+          }
         };
 
         document.addEventListener('mousemove', onMove);
@@ -633,6 +679,9 @@
         saveConfig(cfg);
         applyGridCssVars(gridEl, hasBodyHitCol, cfg);
         suppressNextHeaderClickUntil = Date.now() + 200;
+        if (typeof global.scheduleSmartSearchWindowing === 'function') {
+          global.scheduleSmartSearchWindowing();
+        }
       });
     });
 
@@ -728,6 +777,7 @@
     saveConfig,
     resetConfig,
     getVisibleColumnDefs,
+    getVisibleMetaFields,
     buildGridTemplateColumns,
     applyGridCssVars,
     getSortDirectionForCol,

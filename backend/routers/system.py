@@ -225,6 +225,8 @@ _NON_ADMIN_HIDDEN_SETTINGS_KEYS = (
     "nl_api_key",
     "nl_api_key_masked",
     "has_nl_api_key",
+    "shared_library_ids",
+    "shared_libraries_migrated",
 )
 
 
@@ -584,29 +586,29 @@ def verify_auth_token_route(request: Request, payload: Optional[Dict[str, Any]] 
     return {"valid": True, "success": True, "message": "인증에 성공했습니다."}
 
 _SYNC_STATUS_CACHE_LOCK = threading.Lock()
-_SYNC_STATUS_CACHE: Dict[str, Any] = {
-    "epoch_key": ("", 0, 0, 0, 0),
-    "count": 0,
-    "change_seq": 0,
-}
+_SYNC_STATUS_CACHES: Dict[str, Tuple[tuple, int, int]] = {}
+_SYNC_STATUS_CACHE_MAX_LIBRARIES = 16
 
 
 def _peek_sync_status_cache(stat_key: tuple) -> Optional[tuple]:
     if stat_key[2] <= 0:
         return None
+    db_key = str(stat_key[0])
     with _SYNC_STATUS_CACHE_LOCK:
-        if _SYNC_STATUS_CACHE["epoch_key"] == stat_key:
-            return (_SYNC_STATUS_CACHE["count"], _SYNC_STATUS_CACHE["change_seq"])
+        entry = _SYNC_STATUS_CACHES.get(db_key)
+        if entry is not None and entry[0] == stat_key:
+            return (entry[1], entry[2])
     return None
 
 
 def _store_sync_status_cache(stat_key: tuple, count: int, change_seq: int) -> None:
     if stat_key[2] <= 0:
         return
+    db_key = str(stat_key[0])
     with _SYNC_STATUS_CACHE_LOCK:
-        _SYNC_STATUS_CACHE["epoch_key"] = stat_key
-        _SYNC_STATUS_CACHE["count"] = count
-        _SYNC_STATUS_CACHE["change_seq"] = change_seq
+        if len(_SYNC_STATUS_CACHES) >= _SYNC_STATUS_CACHE_MAX_LIBRARIES and db_key not in _SYNC_STATUS_CACHES:
+            _SYNC_STATUS_CACHES.pop(next(iter(_SYNC_STATUS_CACHES)), None)
+        _SYNC_STATUS_CACHES[db_key] = (stat_key, count, change_seq)
 
 
 @router.get("/api/system/sync-status")
@@ -2186,14 +2188,13 @@ def delete_backup_route(filename: str, request: Request):
 
 _STORAGE_BREAKDOWN_TTL_SEC = 60.0
 _STORAGE_BREAKDOWN_LOCK = threading.Lock()
-_storage_breakdown_cache: Dict[str, Any] = {"key": None, "at": 0.0, "data": None}
+_storage_breakdown_caches: Dict[str, Dict[str, Any]] = {}
+_MAX_STORAGE_BREAKDOWN_CACHES = 16
 
 
 def _clear_storage_breakdown_cache() -> None:
     with _STORAGE_BREAKDOWN_LOCK:
-        _storage_breakdown_cache["key"] = None
-        _storage_breakdown_cache["at"] = 0.0
-        _storage_breakdown_cache["data"] = None
+        _storage_breakdown_caches.clear()
 
 
 @router.get("/api/storage/breakdown")
@@ -2206,15 +2207,17 @@ def api_get_storage_breakdown(request: Request):
     import shutil
 
     is_local_caller = is_local_same_pc(request)
-    cache_key = (str(Path(LIBRARY_ROOT).resolve()), get_db_cache_epoch(Path(DB_PATH)))
+    root_key = str(Path(LIBRARY_ROOT).resolve())
+    cache_key = (root_key, get_db_cache_epoch(Path(DB_PATH)))
 
     with _STORAGE_BREAKDOWN_LOCK:
         now = time.monotonic()
-        cached_data = _storage_breakdown_cache.get("data")
+        slot = _storage_breakdown_caches.get(root_key)
+        cached_data = slot.get("data") if slot else None
         if (
             cached_data is not None
-            and _storage_breakdown_cache.get("key") == cache_key
-            and (now - float(_storage_breakdown_cache.get("at") or 0.0)) < _STORAGE_BREAKDOWN_TTL_SEC
+            and slot.get("key") == cache_key
+            and (now - float(slot.get("at") or 0.0)) < _STORAGE_BREAKDOWN_TTL_SEC
         ):
             res_copy = dict(cached_data)
             res_copy["disk_mount"] = res_copy["_raw_disk_mount"] if is_local_caller else ""
@@ -2295,9 +2298,13 @@ def api_get_storage_breakdown(request: Request):
             "_raw_disk_mount": disk_mount,
             "_raw_library_root": str(LIBRARY_ROOT),
         }
-        _storage_breakdown_cache["key"] = cache_key
-        _storage_breakdown_cache["at"] = time.monotonic()
-        _storage_breakdown_cache["data"] = computed
+        if len(_storage_breakdown_caches) >= _MAX_STORAGE_BREAKDOWN_CACHES and root_key not in _storage_breakdown_caches:
+            _storage_breakdown_caches.pop(next(iter(_storage_breakdown_caches)), None)
+        _storage_breakdown_caches[root_key] = {
+            "key": cache_key,
+            "at": time.monotonic(),
+            "data": computed,
+        }
 
         out = dict(computed)
         out["disk_mount"] = disk_mount if is_local_caller else ""
@@ -2919,6 +2926,7 @@ class FeedbackSubmitRequest(BaseModel):
     contact_email: str = ""
     include_log: bool = False
     is_webview: bool = False
+    client_log_excerpt: str = ""
 
 
 def _build_feedback_diagnostics(request: Request, is_local: Optional[bool] = None) -> Dict[str, Any]:
@@ -2928,7 +2936,7 @@ def _build_feedback_diagnostics(request: Request, is_local: Optional[bool] = Non
 
     local_flag = is_local_same_pc(request) if is_local is None else bool(is_local)
     can_include_log = bool(local_flag or has_valid_system_admin_auth(request))
-    log_excerpt = read_masked_error_log_excerpt(get_runtime_dir()) if can_include_log else ""
+    log_excerpt = read_masked_error_log_excerpt(get_runtime_dir(), include_runtime=True) if can_include_log else ""
     return {
         "version": __version__,
         "build": __build__,
@@ -2951,7 +2959,7 @@ def get_feedback_diagnostics_route(request: Request):
 @router.post("/api/system/feedback")
 async def submit_feedback_route(body: FeedbackSubmitRequest, request: Request):
     """사용자가 명시적으로 작성한 버그 제보·기능 제안·문의를 수집 서버로 전송한다 (Level 2)."""
-    from backend.telemetry import submit_feedback_report
+    from backend.telemetry import mask_diagnostic_log, submit_feedback_report
 
     category = str(body.category or "").strip().lower()
     if category not in ("bug", "feature", "question"):
@@ -2968,7 +2976,14 @@ async def submit_feedback_route(body: FeedbackSubmitRequest, request: Request):
         raise HTTPException(status_code=400, detail="회신 이메일 형식이 올바르지 않습니다.")
 
     diag = _build_feedback_diagnostics(request)
-    log_excerpt = diag["log_excerpt"] if (body.include_log and diag["can_include_log"]) else ""
+    log_parts = []
+    if body.include_log:
+        if diag["can_include_log"] and diag["log_excerpt"]:
+            log_parts.append(diag["log_excerpt"])
+        client_log = mask_diagnostic_log(str(body.client_log_excerpt or ""), max_lines=25, max_chars=1500)
+        if client_log:
+            log_parts.append("[client]\n" + client_log)
+    log_excerpt = mask_diagnostic_log("\n".join(log_parts), max_lines=50, max_chars=3000) if log_parts else ""
 
     payload = {
         "category": category,
@@ -3006,4 +3021,44 @@ async def submit_feedback_route(body: FeedbackSubmitRequest, request: Request):
         "id": resp_data.get("id"),
         "message": "문의 내용이 전송되었습니다.",
     }
+
+
+class LocalClipboardWritePayload(BaseModel):
+    text: str = ""
+
+
+@router.post("/api/system/clipboard/read")
+async def read_local_clipboard(request: Request):
+    """본체 PC(동일 호스트) 전용 우클릭 붙여넣기 클립보드 읽기 폴백.
+
+    - 원격 접속(LAN/터널 등)은 403으로 차단합니다.
+    - 커스텀 헤더(X-Paperdana-Clipboard-Action: read) 및 전역 Same-Origin 미들웨어로
+      교차 출처 요청을 원천 차단합니다.
+    """
+    if not is_local_same_pc(request):
+        raise HTTPException(status_code=403, detail="로컬 본체 PC에서만 사용할 수 있습니다.")
+    action_hdr = (request.headers.get("x-paperdana-clipboard-action") or "").strip().lower()
+    if action_hdr != "read":
+        raise HTTPException(status_code=400, detail="유효하지 않은 클립보드 요청입니다.")
+    from backend.utils.fast_clipboard import read_from_clipboard
+    text = await run_in_threadpool(read_from_clipboard)
+    if text is None:
+        return {"ok": False, "text": ""}
+    return {"ok": True, "text": text}
+
+
+@router.post("/api/system/clipboard/write")
+async def write_local_clipboard(request: Request, body: LocalClipboardWritePayload):
+    """본체 PC(동일 호스트) 전용 우클릭 복사/잘라내기 클립보드 쓰기 폴백."""
+    if not is_local_same_pc(request):
+        raise HTTPException(status_code=403, detail="로컬 본체 PC에서만 사용할 수 있습니다.")
+    action_hdr = (request.headers.get("x-paperdana-clipboard-action") or "").strip().lower()
+    if action_hdr != "write":
+        raise HTTPException(status_code=400, detail="유효하지 않은 클립보드 요청입니다.")
+    text = str(body.text or "")
+    if len(text) > 2_000_000:
+        raise HTTPException(status_code=413, detail="클립보드 복사 한도를 초과했습니다.")
+    from backend.utils.fast_clipboard import copy_to_clipboard
+    ok = await run_in_threadpool(copy_to_clipboard, text)
+    return {"ok": bool(ok)}
 

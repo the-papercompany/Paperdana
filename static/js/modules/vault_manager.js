@@ -14,7 +14,12 @@ function reloadToLibraryMain(delayMs = 250) {
     PaperdanaCore.bumpVaultHistoryEpoch();
   }
   try {
-    const cleanUrl = window.location.origin + window.location.pathname + (window.location.search || '') + '#library';
+    const sp = new URLSearchParams(window.location.search || '');
+    if (sp.has('lib')) {
+      sp.delete('lib');
+    }
+    const qs = sp.toString();
+    const cleanUrl = window.location.origin + window.location.pathname + (qs ? `?${qs}` : '') + '#library';
     const baseState = { view: 'library', paperId: null, collectionId: null };
     const tagged = (typeof PaperdanaCore !== 'undefined' && typeof PaperdanaCore.tagHistoryState === 'function')
       ? PaperdanaCore.tagHistoryState(baseState)
@@ -774,9 +779,24 @@ async function handleDropToUncategorized(paperId) {
 }
 window.handleDropToUncategorized = handleDropToUncategorized;
 
-function handleOpenAttachmentById(attId) {
-  if (!state.selectedPaper) return;
-  window.open(`/api/papers/${state.selectedPaper.id}/attachments/${attId}/view`, '_blank');
+function handleOpenAttachmentById(attId, paperOverride = null) {
+  const targetPaper = paperOverride || state.selectedPaper;
+  if (!targetPaper) return;
+  const atts = targetPaper.attachments || (targetPaper.attachment ? [targetPaper.attachment] : []);
+  const att = atts.find(a => Number(a.id) === Number(attId));
+  if (att && window.Addons && typeof window.Addons.openAttachmentInViewer === 'function') {
+    const opened = window.Addons.openAttachmentInViewer({
+      kind: 'paper',
+      id: Number(att.id),
+      paperId: Number(targetPaper.id),
+      name: att.original_name || att.filename || '',
+      ext: att.file_ext || '',
+      ownerTitle: targetPaper.title || '',
+    });
+    if (opened) return;
+  }
+  const rawAttUrl = `/api/papers/${targetPaper.id}/attachments/${attId}/view`;
+  window.open(window.PaperdanaCore?.withLibParam ? window.PaperdanaCore.withLibParam(rawAttUrl) : rawAttUrl, '_blank');
 }
 
 async function handleUnlinkAttachmentById(attId) {
@@ -942,26 +962,46 @@ async function loadLibraries() {
     const res = await doFetch('/api/libraries');
     if (!res.ok) return false;
     const data = await res.json();
-    // 261107 DAT-01: 이 창이 이미 서재를 그리고 있는데 서버의 활성 서재가 다르면(다른 창·기기에서 전환)
-    // 조용히 덮어쓰지 않고 '서재 전환 감지' 흐름으로 넘긴다. 부팅 직후·자체 전환 중에는 그대로 따른다.
+    // 다중 서재 동시 서빙: 이 창이 이미 서재를 그리고 있는데 /api/libraries 가 다른 서재로 폴백했다면
+    // 현재 서재가 공유 해제되었거나 삭제된 상태이므로 조용히 덮어쓰지 않고 안전 이동 흐름으로 넘긴다.
     const renderedLibId = libraryState.current && libraryState.current.id;
     if (data.current && data.current.id && renderedLibId && state.activeLibraryId
         && data.current.id !== state.activeLibraryId
         && !window._isSwitchingLibrary && !window._isRestoringLibrary
-        && typeof window.handleLibraryDrift === 'function') {
-      window.handleLibraryDrift(data.current.id, data.current.name || '', { serverPath: data.current.path || '' });
+        && typeof window.handleLibraryUnavailable === 'function') {
+      const reason = (!data.is_local && Array.isArray(data.accessible_libraries)
+        && !data.accessible_libraries.some(l => l && l.id === state.activeLibraryId))
+        ? 'access_denied'
+        : 'not_found';
+      window.handleLibraryUnavailable(reason, {
+        fallbackLibraryId: data.current.id,
+        fallbackLibraryPath: data.current.path || ''
+      });
       return false;
     }
     libraryState.current = data.current;
+    libraryState.accessible_libraries = data.accessible_libraries || [];
+    libraryState.shared_library_ids = data.shared_library_ids || [];
+    libraryState.multi_library_enabled = Boolean(data.multi_library_enabled);
+    libraryState.no_shared_library = Boolean(data.no_shared_library);
+    try {
+      document.documentElement.setAttribute('data-multi-library', libraryState.multi_library_enabled ? '1' : '0');
+    } catch (_) { }
     if (data.current) {
       _lastKnownReadOnlyState = Boolean(data.current.read_only);
       state.activeLibraryId = data.current.id || '';
       state.activeLibraryPath = data.current.path || '';
-      try { localStorage.setItem('paperdana_active_lib_id', data.current.id || ''); } catch (_) { }
-      try { localStorage.setItem('paperdana_active_lib_path', data.current.path || ''); } catch (_) { }
+      if (window.PaperdanaCore && typeof window.PaperdanaCore.setStoredActiveLibraryId === 'function') {
+        window.PaperdanaCore.setStoredActiveLibraryId(data.current.id || '', data.current.path || '');
+      } else {
+        try { localStorage.setItem('paperdana_active_lib_id', data.current.id || ''); } catch (_) { }
+        try { localStorage.setItem('paperdana_active_lib_path', data.current.path || ''); } catch (_) { }
+      }
       if (data.current.name) {
         try { localStorage.setItem('paperdana_current_lib_name', data.current.name); } catch (_) { }
       }
+    } else if (data.no_shared_library) {
+      showToast('현재 원격으로 공유된 서재가 없습니다.', 'info');
     }
     libraryState.default_base_dir = data.default_base_dir || '';
     libraryState.is_local = (data.is_local !== false);
@@ -1099,7 +1139,7 @@ function renderLibraryUI() {
         `;
         infoEl.addEventListener('click', () => {
           if (lib.is_current) return;
-          switchLibrary(lib.path || lib.id);
+          switchLibrary(lib.path || lib.id, false, { libraryId: lib.id || '', name: lib.name || '' });
         });
         itemEl.appendChild(infoEl);
 
@@ -1180,7 +1220,7 @@ function renderLibraryUI() {
         }
         return;
       }
-      switchLibrary(lib.path || lib.id);
+      switchLibrary(lib.path || lib.id, false, { libraryId: lib.id || '', name: lib.name || '' });
     });
 
     itemEl.appendChild(infoEl);
@@ -2177,7 +2217,7 @@ function openWelcomeSetupModal(defaultBaseDir, discoveredLibraries = [], isLocal
         `;
         const startFn = async () => {
           await persistWelcomeStoreTelemetryIfNeeded();
-          switchLibrary(lib.path || lib.id);
+          switchLibrary(lib.path || lib.id, false, { libraryId: lib.id || '', name: lib.name || '' });
         };
         card.querySelector('.btn-welcome-discovered-connect').addEventListener('click', (e) => {
           e.stopPropagation();
@@ -2213,7 +2253,7 @@ async function removeRecentLibrary(path) {
   }
 }
 
-async function switchLibrary(path, createIfMissing = false) {
+async function switchLibrary(path, createIfMissing = false, opts = {}) {
   if (window.WorkspaceTabs && typeof window.WorkspaceTabs.captureActiveTabSnapshot === 'function') {
     window.WorkspaceTabs.captureActiveTabSnapshot();
     window.WorkspaceTabs.persistImmediate();
@@ -2228,9 +2268,41 @@ async function switchLibrary(path, createIfMissing = false) {
     window.state.lastSelectedPaperId = null;
   }
   try {
-    const doFetch = window.adminFetch || fetch;
     const targetStr = String(path || '').trim();
     const isLibId = targetStr.startsWith('lib_');
+    const accessibleList = Array.isArray(libraryState.accessible_libraries) ? libraryState.accessible_libraries : [];
+    const matchedAccessible = accessibleList.find(l => (
+      (opts && opts.libraryId && l.id === opts.libraryId)
+      || (isLibId && l.id === targetStr)
+      || (!isLibId && targetStr && l.path && l.path === targetStr)
+    )) || null;
+    const resolvedLibId = (opts && opts.libraryId) || (matchedAccessible && matchedAccessible.id) || (isLibId ? targetStr : '');
+    const resolvedLibName = (opts && opts.name) || (matchedAccessible && matchedAccessible.name) || '';
+    const isLocalHost = libraryState.is_local !== false;
+
+    // 원격 접속(열람자/편집자/관리자 포함)에서 이미 등록된 접근 가능 서재로 이동할 때는
+    // 서버 전역 기본 서재를 바꾸지 않고 이 창/탭의 서재만 즉시 전환한다 (타 접속자 무중단).
+    if (!createIfMissing && resolvedLibId && !isLocalHost && matchedAccessible) {
+      state.activeLibraryId = resolvedLibId;
+      state.activeLibraryPath = '';
+      if (window.PaperdanaCore && typeof window.PaperdanaCore.setStoredActiveLibraryId === 'function') {
+        window.PaperdanaCore.setStoredActiveLibraryId(resolvedLibId, '');
+      } else {
+        try { sessionStorage.setItem('paperdana_tab_lib_id', resolvedLibId); } catch (_) { }
+        try { localStorage.setItem('paperdana_active_lib_id', resolvedLibId); } catch (_) { }
+      }
+      if (resolvedLibName) {
+        try { localStorage.setItem('paperdana_current_lib_name', resolvedLibName); } catch (_) { }
+      }
+      showToast(`'${resolvedLibName || resolvedLibId}' 서재로 전환합니다`, 'success');
+      if (typeof window.clearAllReaderFrames === 'function') {
+        window.clearAllReaderFrames();
+      }
+      reloadToLibraryMain(150);
+      return;
+    }
+
+    const doFetch = window.adminFetch || fetch;
     const res = await doFetch('/api/libraries/switch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2248,8 +2320,12 @@ async function switchLibrary(path, createIfMissing = false) {
     if (data.library) {
       state.activeLibraryId = data.library.id || '';
       state.activeLibraryPath = data.library.path || '';
-      try { localStorage.setItem('paperdana_active_lib_id', data.library.id || ''); } catch (_) { }
-      try { localStorage.setItem('paperdana_active_lib_path', data.library.path || ''); } catch (_) { }
+      if (window.PaperdanaCore && typeof window.PaperdanaCore.setStoredActiveLibraryId === 'function') {
+        window.PaperdanaCore.setStoredActiveLibraryId(data.library.id || '', data.library.path || '');
+      } else {
+        try { localStorage.setItem('paperdana_active_lib_id', data.library.id || ''); } catch (_) { }
+        try { localStorage.setItem('paperdana_active_lib_path', data.library.path || ''); } catch (_) { }
+      }
     }
     showToast(`'${data.library.name}' 서재 전환 완료`, 'success');
     if (typeof window.clearAllReaderFrames === 'function') {

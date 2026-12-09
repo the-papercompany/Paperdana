@@ -3,6 +3,7 @@
   "name": "서재 통계",
   "version": "0.0.10",
   "description": "서재 혹은 개별 컬렉션의 서지사항 분포를 모아 봅니다.",
+  "categories": ["analysis"],
   "icon": "icon.svg",
   "author": "페이퍼컴퍼니",
   "license": "AGPL-3.0",

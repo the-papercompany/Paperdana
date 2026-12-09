@@ -35,13 +35,51 @@ logger = logging.getLogger("paperdana.addons.registry")
 ADDONS_DIR = Path(__file__).resolve().parent
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-_STATIC_RE = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9_-]{0,63}/)*[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(js|css|svg|png|webp|jpg|jpeg)$")
+_STATIC_RE = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9_-]{0,63}/)*[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(js|css|svg|png|webp|jpg|jpeg|wasm)$")
 _IMAGE_RE = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9_-]{0,63}/)*[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.(svg|png|webp|jpg|jpeg)$")
 _LUCIDE_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 _ENTRY_KINDS = ("right_rail", "context_menu", "overlay", "workspace_page")
 _OVERLAY_SCOPES = ("library", "reader", "detail", "collection", "addon_page")
 _DEFAULT_OVERLAY_SCOPES = ("library", "reader")
 _STATES = ("ready", "needs_setup", "error")
+
+# 고정 카테고리 allowlist (외부 자유 태그 불허, 애드온당 최대 2개 선택)
+ADDON_CATEGORIES: Tuple[Tuple[str, str], ...] = (
+    ("reading", "열람"),
+    ("editing", "편집"),
+    ("citation", "인용"),
+    ("language", "언어"),
+    ("organize", "정리"),
+    ("analysis", "분석"),
+    ("integration", "연동"),
+    ("ai", "AI"),
+    ("utility", "편의"),
+    ("decor", "꾸미기"),
+)
+ADDON_CATEGORY_KEYS = frozenset(k for k, _ in ADDON_CATEGORIES)
+MAX_ADDON_CATEGORIES = 2
+
+
+def normalize_categories(raw: Any) -> List[str]:
+    """addon.json 'categories'를 고정 allowlist 기준 중복 제거 후 최대 2개로 정규화한다."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: List[str] = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        key = item.strip().lower()
+        if key in ADDON_CATEGORY_KEYS and key not in seen:
+            seen.add(key)
+            out.append(key)
+            if len(out) >= MAX_ADDON_CATEGORIES:
+                break
+    return out
+
+
+def category_definitions() -> List[Dict[str, str]]:
+    return [{"id": k, "label": lbl} for k, lbl in ADDON_CATEGORIES]
 _bundled: Optional[Dict[str, Dict[str, Any]]] = None
 _app: Any = None
 _mounted: Dict[str, str] = {}          # 지금 프로세스에 붙은 라우터: id → 그때의 버전
@@ -54,6 +92,15 @@ _pending_restart: Dict[str, str] = {}   # 서버 코드를 바꿨는데 아직 �
 VERIFIED_PARTNERS: Dict[str, Dict[str, str]] = {
     # 향후 공식 파트너 등록 시 추가 (규격 예시: "danas_day": {"author": "다나의 하루 개발팀", "repo": "the-papercompany/danas_day"})
 }
+
+
+def _official_catalog_repo(aid: str) -> str:
+    """catalog.json에 source=='official'로 등록된 공식 조직(the-papercompany/*) 저장소를 반환한다."""
+    cat_meta = store.load_catalog_index().get(aid) or {}
+    if str(cat_meta.get("source") or "").strip().lower() != "official":
+        return ""
+    repo = str(cat_meta.get("repo") or "").strip()
+    return repo if repo.lower().startswith(f"{store.OFFICIAL_GITHUB_ORG.lower()}/") else ""
 
 
 def _reserved_addon_repo(aid: str) -> Optional[str]:
@@ -520,12 +567,22 @@ def describe(addon_id: str) -> Dict[str, Any]:
         resolved_source = ""
     st_repo = str(st.get("github_repo") or "").strip()
 
-    # 개발자 인증 티어 판정 (물리적 번들·검증 파트너 레지스트리 + 실제 설치 출처·저장소 교차 검증)
+    # 개발자 인증 티어 판정 (물리적 번들 · 비내장 공식 카탈로그 · 검증 파트너 레지스트리 + 실제 설치 출처·저장소 교차 검증)
     author_clean = _text(m.get("author"), 60)
-    if addon_id in bundled_manifests() and author_clean in ("페이퍼컴퍼니", "PaperCompany"):
+    is_bundled = addon_id in bundled_manifests()
+    official_cat_repo = _official_catalog_repo(addon_id)
+    if is_bundled and author_clean in ("페이퍼컴퍼니", "PaperCompany"):
         if not st["installed"] or (
             resolved_source in ("bundle", "catalog")
-            and (not st_repo or st_repo.lower() in store.OFFICIAL_REPO_ALIASES)
+            and (not st_repo or store.is_official_repo(st_repo))
+        ):
+            tier = "first_party"
+        else:
+            tier = "third_party"
+    elif official_cat_repo and author_clean in ("페이퍼컴퍼니", "PaperCompany"):
+        if not st["installed"] or (
+            resolved_source in ("catalog", "github")
+            and st_repo.lower() == official_cat_repo.lower()
         ):
             tier = "first_party"
         else:
@@ -571,20 +628,28 @@ def describe(addon_id: str) -> Dict[str, Any]:
 
     # 사용자 등록 저장소 목록에 실질적으로 등록되어 있거나 공식 번들/카탈로그 저장소인지
     is_repo_registered = False
+    is_custom_repo_registered = False
     if tracked_repo:
         try:
             from backend.server_config import load_server_config
             cfg_repos = {str(r.get("repo", "")).lower() for r in (load_server_config().get("custom_addon_repos") or []) if isinstance(r, dict)}
-            if tracked_repo.lower() in cfg_repos or tracked_repo.lower() in store.OFFICIAL_REPO_ALIASES:
+            if tracked_repo.lower() in cfg_repos and tracked_repo.lower() not in _reserved_catalog_repos():
+                is_custom_repo_registered = True
+            if tracked_repo.lower() in cfg_repos or store.is_official_repo(tracked_repo):
                 is_repo_registered = True
         except Exception as ex:
             logger.debug("등록 저장소 여부 조회 실패: %s", ex)
+
+    cats = normalize_categories(m.get("categories"))
+    if not cats and isinstance(cat_meta, dict) and cat_meta.get("categories"):
+        cats = normalize_categories(cat_meta.get("categories"))
 
     return {
         "id": addon_id,
         "name": _text(m.get("name"), 40) or addon_id,
         "version": v,
         "description": _text(m.get("description"), 200),
+        "categories": cats,
         "icon": icon_spec(addon_id, m.get("icon"), v),
         "author": author_clean,
         "tier": tier,
@@ -593,6 +658,7 @@ def describe(addon_id: str) -> Dict[str, Any]:
         "repository": repo if re.match(r"^https?://", repo, re.IGNORECASE) else "",
         "github_repo": tracked_repo,
         "repo_registered": is_repo_registered,
+        "custom_repo_registered": is_custom_repo_registered,
         "api_version": m.get("api_version"),
         "compatible": ok,
         "compat_reason": why,
@@ -611,10 +677,10 @@ def describe(addon_id: str) -> Dict[str, Any]:
         "update_available": update,
         "previous_version": "" if (dev and not is_external) else store.previous_version(addon_id),
         "pending_restart": addon_id in _pending_restart,
-        "dev_mode": dev,
+        "dev_mode": bool(dev and not is_external),
         "downloadable": bool(not folder and it),   # 앱에 들어 있지 않고 릴리즈에만 있는 것
         "sideloaded": bool(
-            st["installed"] and (
+            st["installed"] and tier != "first_party" and (
                 resolved_source in ("zip", "github")
                 or (addon_id not in bundled_manifests() and addon_id not in store.load_catalog_index())
             )
@@ -673,7 +739,7 @@ def _after_code_change(aid: str) -> None:
 
 
 def install(addon_id: str) -> Dict[str, Any]:
-    if store.dev_mode():
+    if store.dev_mode() and addon_id in bundled_manifests():
         get_manifest(addon_id)
         b = bundled_manifests().get(addon_id)
         if not b:
@@ -819,7 +885,7 @@ def update(addon_id: str) -> Dict[str, Any]:
 
 def rollback(addon_id: str) -> Dict[str, Any]:
     """바로 전 버전으로 되돌린다(지금 버전과 맞바꿈)."""
-    if store.dev_mode():
+    if store.dev_mode() and addon_id in bundled_manifests():
         raise ValueError("개발 모드에서는 되돌릴 수 없습니다.")
     if not get_state(addon_id)["installed"]:
         raise ValueError("설치되어 있지 않습니다.")
@@ -842,10 +908,13 @@ def set_enabled(addon_id: str, enabled: bool) -> Dict[str, Any]:
     return describe(addon_id)
 
 
-def uninstall(addon_id: str, delete_library_data: bool = False) -> Dict[str, Any]:
+def uninstall(addon_id: str, delete_library_data: bool = False, remove_custom_repo: bool = False) -> Dict[str, Any]:
     """설치 상태·설정·설치 복사본(이전 버전 포함)을 지운다. 서재 데이터는 기본으로 남기고, 고르면 지금 서재의 것을 지운다.
+    remove_custom_repo=True 이면 해당 애드온과 연결된 비공식 사용자 등록 저장소(다른 설치 애드온이 쓰지 않을 때)도 함께 해제한다.
     이미 붙은 라우터는 다시 시작 전까지 남지만 require_addon 이 404 로 막는다."""
     get_manifest(addon_id)
+    prev_state = _all_states().get(addon_id) or {}
+    prev_repo = str(prev_state.get("github_repo") or "").strip()
     _call_hook(addon_id, "on_uninstall", bool(delete_library_data))
     if delete_library_data:
         Sdk(addon_id).delete_library_data()
@@ -855,12 +924,21 @@ def uninstall(addon_id: str, delete_library_data: bool = False) -> Dict[str, Any
     all_settings = dict(_all_settings())
     if all_settings.pop(addon_id, None) is not None:
         _save_all_settings(all_settings)
-    if not store.dev_mode():
+    if not store.dev_mode() or addon_id not in bundled_manifests():
         store.remove(addon_id)
         _purge(addon_id)
     if addon_id in _mounted:
         _mounted[addon_id] = "__uninstalled__"  # SEC-P1-02: 동일 버전 재설치 시에도 재시작 요구 유지
     _pending_restart.pop(addon_id, None)
+    if remove_custom_repo and prev_repo and prev_repo.lower() not in _reserved_catalog_repos():
+        still_used = any(
+            isinstance(st, dict)
+            and st.get("installed")
+            and str(st.get("github_repo") or "").strip().lower() == prev_repo.lower()
+            for st in states.values()
+        )
+        if not still_used:
+            _detach_custom_repo(prev_repo, clear_addon_links=False)
     load_manifests(force=True)
     return describe(addon_id) if addon_id in load_manifests() else {"id": addon_id, "installed": False}
 
@@ -991,20 +1069,71 @@ def add_custom_repo(repo_str: str, name: str = "", auto_registered: bool = False
     return repos
 
 
-def remove_custom_repo(repo_str: str) -> List[Dict[str, Any]]:
-    """등록된 GitHub 저장소를 삭제하고 카탈로그를 갱신한다."""
-    clean_repo = repo_str.strip().lower()
+def _detach_custom_repo(repo_str: str, clear_addon_links: bool = True) -> List[Dict[str, Any]]:
+    """등록된 GitHub 저장소를 제거하고, 필요 시 해당 저장소를 추적하던 비공식 애드온 연결도 함께 끊는다."""
+    clean_repo = str(repo_str or "").strip().lower()
+    if not clean_repo:
+        return list_custom_repos()
     from backend.server_config import load_server_config, save_server_config
     cfg = load_server_config()
     repos = list(cfg.get("custom_addon_repos") or [])
-    new_repos = [r for r in repos if isinstance(r, dict) and r.get("repo", "").lower() != clean_repo]
-    if len(new_repos) != len(repos):
-        save_server_config({"custom_addon_repos": new_repos})
+    new_repos = [
+        r for r in repos
+        if isinstance(r, dict) and str(r.get("repo") or "").strip().lower() != clean_repo
+    ]
+    updates: Dict[str, Any] = {}
+    changed = len(new_repos) != len(repos)
+    if changed:
+        updates["custom_addon_repos"] = new_repos
+
+    if clear_addon_links:
+        reserved_ids = set(bundled_manifests().keys()) | set(store.load_catalog_index().keys())
+        saved_addons = cfg.get("addons") or {}
+        if isinstance(saved_addons, dict):
+            new_addons = dict(saved_addons)
+            addons_changed = False
+            for aid, st in saved_addons.items():
+                if aid in reserved_ids or not isinstance(st, dict):
+                    continue
+                if str(st.get("github_repo") or "").strip().lower() == clean_repo:
+                    st_copy = dict(st)
+                    st_copy["github_repo"] = ""
+                    new_addons[aid] = st_copy
+                    addons_changed = True
+            if addons_changed:
+                updates["addons"] = new_addons
+                changed = True
+
+    if updates:
+        save_server_config(updates)
+
+    if changed:
+        # 캐시 내 잔여 에러/항목 즉시 정리 후 최신 카탈로그 재조회
+        with store._lock:
+            store._catalog_repo_cache.pop(clean_repo, None)
+            prev_errs = list(store._catalog.get("repo_errors") or [])
+            rem_errs = [e for e in prev_errs if str(e.get("repo") or "").strip().lower() != clean_repo]
+            if len(rem_errs) != len(prev_errs):
+                store._catalog["repo_errors"] = rem_errs
+                if not rem_errs:
+                    store._catalog["error"] = ""
+            prev_items = dict(store._catalog.get("items") or {})
+            rem_items = {
+                k: v for k, v in prev_items.items()
+                if str((v or {}).get("repo") or "").strip().lower() != clean_repo
+            }
+            if len(rem_items) != len(prev_items):
+                store._catalog["items"] = rem_items
         try:
             store.refresh_catalog(force=True)
         except Exception as ex:
             logger.debug("카탈로그 갱신 실패(저장소 삭제 후): %s", ex)
     return new_repos
+
+
+def remove_custom_repo(repo_str: str) -> List[Dict[str, Any]]:
+    """등록된 GitHub 저장소를 삭제하고, 해당 저장소를 가리키던 외부 애드온 업데이트 추적도 함께 해제한다."""
+    return _detach_custom_repo(repo_str, clear_addon_links=True)
 
 
 def static_file(addon_id: str, filename: str) -> Optional[Path]:

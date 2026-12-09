@@ -725,7 +725,10 @@ async function handleRescanMetadata() {
     await openDetailModal(paper.id, false);
     // Explicitly burst poster image cache with Date.now()
     if (dom.detailPosterImg) {
-      dom.detailPosterImg.src = `/api/papers/${paper.id}/thumbnail?t=${Date.now()}`;
+      const rawThumb = `/api/papers/${paper.id}/thumbnail?t=${Date.now()}`;
+      dom.detailPosterImg.src = (window.PaperdanaCore && typeof window.PaperdanaCore.withLibParam === 'function')
+        ? window.PaperdanaCore.withLibParam(rawThumb)
+        : rawThumb;
     }
     const pIdx = (state.papers || []).findIndex(p => p.id === paper.id);
     if (pIdx !== -1) {

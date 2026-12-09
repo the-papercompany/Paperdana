@@ -492,6 +492,7 @@
 
   global.ReaderAnnotations = {
     isOpen: () => !!openKind,
+    getOpenKind: () => openKind,
     open: openTab,
     close: closeTab,
     reset,

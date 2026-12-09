@@ -113,6 +113,9 @@ DEFAULT_SERVER_CONFIG: Dict[str, Any] = {
     "dedicated_server_mode": False,
     "admin_token_gen": 1,
     "key_pepper": "",
+    # 261209 요청 단위 다중 서재 동시 서빙: 서재별 원격 공유 ON/OFF (호스트 단위 정책)
+    "shared_library_ids": [],
+    "shared_libraries_migrated": False,
 }
 
 SERVER_CONFIG_KEYS = set(DEFAULT_SERVER_CONFIG.keys())
@@ -336,6 +339,8 @@ def load_server_config() -> Dict[str, Any]:
                     except Exception:
                         result["admin_token_gen"] = 1
                     result["key_pepper"] = str(result.get("key_pepper") or "").strip()[:128]
+                    result["shared_library_ids"] = _sanitize_shared_library_ids(result.get("shared_library_ids"))
+                    result["shared_libraries_migrated"] = bool(result.get("shared_libraries_migrated", False))
 
                     _cached_server_config = copy.deepcopy(result)
                     _cached_server_config_mtime = mtime
@@ -437,6 +442,7 @@ def save_server_config(updates: Dict[str, Any], *, force_recover: bool = False) 
                 "telemetry_enabled",
                 "remote_archive_mode",
                 "dedicated_server_mode",
+                "shared_libraries_migrated",
             ):
                 current[k] = bool(v)
             elif k == "close_behavior":
@@ -462,6 +468,10 @@ def save_server_config(updates: Dict[str, Any], *, force_recover: bool = False) 
                     logger.debug("[ServerConfig] invalid admin_token_gen ignored: %s", exc)
             elif k == "key_pepper":
                 current[k] = str(v or "").strip()[:128]
+            elif k == "shared_library_ids":
+                current[k] = _sanitize_shared_library_ids(v)
+                if "shared_libraries_migrated" not in updates:
+                    current["shared_libraries_migrated"] = True
             elif k in ("github_token", "nl_api_key"):
                 current[k] = str(v or "").strip()
             elif k == "update_repo":
@@ -939,6 +949,117 @@ def is_access_key_alive(key_id: str) -> Optional[Dict[str, Any]]:
                 "source": "config",
             }
     return None
+
+
+MAX_SHARED_LIBRARIES = 128
+
+
+def _sanitize_shared_library_ids(raw: Any) -> list:
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    out = []
+    seen = set()
+    for item in raw:
+        s = str(item or "").strip()
+        if not s or len(s) > 128 or "\x00" in s or "\n" in s or "\r" in s:
+            continue
+        if s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+        if len(out) >= MAX_SHARED_LIBRARIES:
+            break
+    return out
+
+
+def is_env_share_all_libraries() -> bool:
+    """PAPERDANA_SHARED_LIBRARIES='*' 환경변수 설정 시 등록된 모든 서재를 원격 공유한다."""
+    return (os.environ.get("PAPERDANA_SHARED_LIBRARIES") or "").strip() == "*"
+
+
+def get_env_shared_library_ids() -> Optional[list]:
+    """PAPERDANA_SHARED_LIBRARIES 환경변수가 명시된 경우 해당 ID 목록을 반환한다."""
+    raw = (os.environ.get("PAPERDANA_SHARED_LIBRARIES") or "").strip()
+    if not raw or raw == "*":
+        return None
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    return _sanitize_shared_library_ids(parts)
+
+
+def get_effective_shared_library_ids(
+    registered_ids: set,
+    default_library_id: str = "",
+) -> list:
+    """현재 서버에서 원격 비관리자에게 공유 ON 된 유효 서재 ID 목록을 반환한다.
+
+    하위 호환 규칙:
+    - PAPERDANA_SHARED_LIBRARIES='*' → 등록된 모든 서재
+    - PAPERDANA_SHARED_LIBRARIES='id1,id2' → 명시 목록 ∩ 등록 서재
+    - shared_libraries_migrated=True (명시 설정 완료) → shared_library_ids ∩ 등록 서재 (빈 목록 허용 = 0개 공유)
+    - shared_libraries_migrated=False 이고 shared_library_ids=[] (미설정/업그레이드 직후) →
+      기존 단일 서재 호환을 위해 default_library_id 1개만 암묵 공유 (다른 개인 서재 미노출).
+    """
+    reg = {str(x).strip() for x in (registered_ids or ()) if str(x).strip()}
+    if not reg:
+        return []
+
+    if is_env_share_all_libraries():
+        return sorted(reg)
+
+    env_ids = get_env_shared_library_ids()
+    if env_ids is not None:
+        return [lid for lid in env_ids if lid in reg]
+
+    cfg = load_server_config()
+    explicit = _sanitize_shared_library_ids(cfg.get("shared_library_ids"))
+    migrated = bool(cfg.get("shared_libraries_migrated", False))
+    if migrated or explicit:
+        return [lid for lid in explicit if lid in reg]
+
+    # Pre-migration compatibility: expose only the current default library
+    def_id = str(default_library_id or "").strip()
+    if def_id and def_id in reg:
+        return [def_id]
+    return []
+
+
+def set_library_shared(
+    library_id: str,
+    shared: bool,
+    *,
+    registered_ids: Optional[set] = None,
+    default_library_id: str = "",
+) -> list:
+    """특정 서재의 원격 공유 ON/OFF를 server_config.json에 원자적으로 반영한다."""
+    lid = str(library_id or "").strip()
+    if not lid:
+        raise ValueError("유효한 서재 ID가 필요합니다.")
+
+    with _server_config_lock:
+        cfg = load_server_config()
+        migrated = bool(cfg.get("shared_libraries_migrated", False))
+        cur_list = _sanitize_shared_library_ids(cfg.get("shared_library_ids"))
+
+        # 최초 1회 토글 시 기존 암묵 공유 상태(default_library_id)를 초기 시드로 계승
+        if not migrated and not cur_list and default_library_id:
+            if registered_ids is None or default_library_id in registered_ids:
+                cur_list = [default_library_id]
+
+        if shared:
+            if lid not in cur_list:
+                cur_list.append(lid)
+        else:
+            cur_list = [x for x in cur_list if x != lid]
+
+        if registered_ids is not None:
+            cur_list = [x for x in cur_list if x in registered_ids]
+
+        saved = save_server_config({
+            "shared_library_ids": cur_list,
+            "shared_libraries_migrated": True,
+        })
+        return _sanitize_shared_library_ids(saved.get("shared_library_ids"))
+
 
 
 

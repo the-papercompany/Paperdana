@@ -12,10 +12,13 @@ Paperdana 애드온 관리 API (v0.10.26).
 설계: docs/plan/261109-addon_foundation_and_ocr_rework_plan.md §1
 """
 
+import logging
 import re
 import tempfile
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger("paperdana.routers.addons")
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -37,7 +40,11 @@ def _known(addon_id: str) -> None:
 def list_addons_route():
     from backend.addons import store
     store.refresh_catalog_async()   # 릴리즈 목록이 오래됐으면 뒤에서 다시 읽는다(이번 응답은 저장해 둔 것)
-    return {"addons": registry.list_addons(), "catalog": registry.catalog_info()}
+    return {
+        "addons": registry.list_addons(),
+        "catalog": registry.catalog_info(),
+        "categories": registry.category_definitions(),
+    }
 
 
 @router.post("/api/addons/refresh-catalog")
@@ -47,7 +54,11 @@ def refresh_catalog_route(request: Request):
     from backend.addons import store
     store.refresh_catalog(force=True)
     registry.load_manifests(force=True)
-    return {"addons": registry.list_addons(), "catalog": registry.catalog_info()}
+    return {
+        "addons": registry.list_addons(),
+        "catalog": registry.catalog_info(),
+        "categories": registry.category_definitions(),
+    }
 
 
 @router.post("/api/addons/install-from-zip")
@@ -75,8 +86,10 @@ async def install_addon_from_zip_route(
     except HTTPException:
         raise
     except ValueError as e:
+        logger.warning("[Addons] ZIP 설치 거부: %s", e)
         raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
+        logger.warning("[Addons] ZIP 설치 오류: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"설치 중 오류가 발생했습니다: {e}")
     finally:
         if tmp_path is not None:
@@ -137,8 +150,10 @@ def install_addon_from_github_route(request: Request, body: InstallFromGithubReq
         addon = registry.install_from_github(url)
         return {"addon": addon}
     except ValueError as e:
+        logger.warning("[Addons] GitHub 설치 거부: %s", e)
         raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
+        logger.warning("[Addons] GitHub 설치 오류: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"설치 중 오류가 발생했습니다: {e}")
 
 
@@ -175,6 +190,7 @@ def disable_addon_route(addon_id: str, request: Request):
 
 class UninstallRequest(BaseModel):
     delete_library_data: bool = False   # v0.10.35: 지금 서재의 <서재>/addons/<id>/ 도 지우기 (기본 남김)
+    remove_custom_repo: bool = False    # 연결된 비공식 사용자 등록 저장소도 함께 해제 (다른 설치 애드온이 없을 때)
 
 
 @router.post("/api/addons/{addon_id}/update")
@@ -203,11 +219,18 @@ def rollback_addon_route(addon_id: str, request: Request):
 def uninstall_addon_route(addon_id: str, request: Request, body: Optional[UninstallRequest] = None):
     verify_system_admin(request)
     _known(addon_id)
-    return {"addon": registry.uninstall(addon_id, delete_library_data=bool(body and body.delete_library_data))}
+    return {
+        "addon": registry.uninstall(
+            addon_id,
+            delete_library_data=bool(body and body.delete_library_data),
+            remove_custom_repo=bool(body and body.remove_custom_repo),
+        )
+    }
 
 
 _MEDIA = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "svg": "image/svg+xml",
-          "png": "image/png", "webp": "image/webp", "jpg": "image/jpeg", "jpeg": "image/jpeg"}
+          "png": "image/png", "webp": "image/webp", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+          "wasm": "application/wasm"}
 
 
 class AddonSettingsUpdate(BaseModel):

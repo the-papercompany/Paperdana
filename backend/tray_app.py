@@ -136,6 +136,68 @@ def _is_dev_sandbox() -> bool:
     return os.environ.get("PAPERDANA_DEV_SANDBOX") == "1"
 
 
+def _should_use_dev_icon() -> bool:
+    return _is_dev_sandbox() and os.environ.get("PAPERDANA_HIDE_DEBUG_UI") != "1"
+
+
+def _apply_dev_hazard_band(img: Image.Image) -> Image.Image:
+    """디버깅 앱 트레이 아이콘의 Pd 위(0~28.5%)·아래(84~100%)에 노랑/검정 경고 띠 2줄을 합성한다."""
+    import math
+
+    src = img.convert("RGBA")
+    w, h = src.size
+    ss = 2
+    sw, sh = w * ss, h * ss
+    border_px = max(2, int(round(sh * 0.022)))
+    stripe_w = max(4, int(round(sw * 0.13)))
+    yellow = (250, 204, 21, 255)
+    black = (28, 25, 23, 255)
+
+    combined = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    for y0_r, y1_r, top_b, bot_b in ((0.00, 0.285, False, True), (0.84, 1.00, True, False)):
+        y0 = int(round(sh * y0_r))
+        y1 = int(round(sh * y1_r))
+        overlay = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        draw.rectangle([(0, y0), (sw, y1)], fill=yellow)
+        band_h = y1 - y0
+        period = stripe_w * 2
+        x = -band_h - period
+        while x < sw + band_h + period:
+            draw.polygon([(x, y1), (x + stripe_w, y1), (x + stripe_w + band_h, y0), (x + band_h, y0)], fill=black)
+            x += period
+        band = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        band.paste(overlay.crop((0, y0, sw, y1)), (0, y0))
+        bdraw = ImageDraw.Draw(band)
+        if top_b:
+            bdraw.rectangle([(0, y0), (sw, y0 + border_px - 1)], fill=black)
+        if bot_b:
+            bdraw.rectangle([(0, y1 - border_px), (sw, y1 - 1)], fill=black)
+        combined = Image.alpha_composite(combined, band)
+
+    # 우상단 접힌 플랩(M72 0 V20 A8 8 0 0 0 80 28 H100 Z)은 원본 흰 플랩 그대로 보존
+    flap_mask = Image.new("L", (sw, sh), 0)
+    fdraw = ImageDraw.Draw(flap_mask)
+    x72, x80, y20, y28 = 0.72 * sw, 0.80 * sw, 0.20 * sh, 0.28 * sh
+    rx, ry = 0.08 * sw, 0.08 * sh
+    pts = [(x72, 0.0), (x72, y20)]
+    for step in range(1, 16):
+        ang = math.pi - (math.pi / 2.0) * (step / 16.0)
+        pts.append((x80 + rx * math.cos(ang), y20 + ry * math.sin(ang)))
+    pts.extend([(x80, y28), (float(sw), y28), (float(sw), 0.0)])
+    fdraw.polygon(pts, fill=255)
+
+    c_bytes = combined.getchannel("A").tobytes()
+    f_bytes = flap_mask.tobytes()
+    combined.putalpha(Image.frombytes("L", (sw, sh), bytes(0 if f > 0 else c for c, f in zip(c_bytes, f_bytes))))
+    combined = combined.resize((w, h), Image.Resampling.LANCZOS)
+
+    orig_a = src.getchannel("A").tobytes()
+    band_a = combined.getchannel("A").tobytes()
+    combined.putalpha(Image.frombytes("L", (w, h), bytes(a if a < b else b for a, b in zip(orig_a, band_a))))
+    return Image.alpha_composite(src, combined)
+
+
 def check_single_instance_or_activate() -> None:
     global _instance_mutex_handle
     if sys.platform != "win32":
@@ -374,10 +436,12 @@ def load_tray_icon() -> Image.Image:
         if candidate.exists():
             try:
                 img = Image.open(candidate).convert("RGBA")
-                return img.resize((64, 64), Image.Resampling.LANCZOS)
+                resized = img.resize((64, 64), Image.Resampling.LANCZOS)
+                return _apply_dev_hazard_band(resized) if _should_use_dev_icon() else resized
             except Exception:
                 continue
-    return create_default_icon()
+    fallback = create_default_icon()
+    return _apply_dev_hazard_band(fallback) if _should_use_dev_icon() else fallback
 
 # 11. Uvicorn 스레드 서버 (Graceful Shutdown 지원)
 class ServerThread(threading.Thread):
@@ -719,10 +783,11 @@ def main():
     )
 
     tooltip_addr = f"{local_ip}:{active_port}" if server_thread.bind_host == "0.0.0.0" else f"localhost:{active_port}"
+    is_dev_visual = _should_use_dev_icon()
     icon = pystray.Icon(
-        name="Paperdana",
+        name="PaperdanaDev" if is_dev_visual else "Paperdana",
         icon=load_tray_icon(),
-        title=f"Paperdana v{__version__}\n서버 실행 중 ({tooltip_addr})",
+        title=f"{'[DEV] ' if is_dev_visual else ''}Paperdana v{__version__}\n서버 실행 중 ({tooltip_addr})",
         menu=menu
     )
     global _active_tray_icon

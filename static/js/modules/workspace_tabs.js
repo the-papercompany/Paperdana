@@ -94,9 +94,11 @@
         paperId: Number.isFinite(Number(rdr.paperId)) && Number(rdr.paperId) > 0 ? Number(rdr.paperId) : null,
         page: Number.isFinite(Number(rdr.page)) && Number(rdr.page) >= 1 ? Number(rdr.page) : 1,
         search: typeof rdr.search === 'string' ? rdr.search : '',
+        notesOpen: (typeof rdr.notesOpen === 'boolean') ? rdr.notesOpen : null,
         notesTab: ['paper', 'collection', 'annots', 'hits'].includes(rdr.notesTab) ? rdr.notesTab : 'paper',
         activeColId: Number.isFinite(Number(rdr.activeColId)) && Number(rdr.activeColId) > 0 ? Number(rdr.activeColId) : null,
         notesMode: (rdr.notesMode === 'edit') ? 'edit' : 'preview',
+        leftSidebarStage: [1, 2, 3].includes(Number(rdr.leftSidebarStage)) ? Number(rdr.leftSidebarStage) : null,
       },
       management: {
         settingsTab: typeof mgmt.settingsTab === 'string' && mgmt.settingsTab ? mgmt.settingsTab : 'panelDisplay',
@@ -116,6 +118,7 @@
       authorYearHint: typeof o.authorYearHint === 'string'
         ? o.authorYearHint.replace(/,\s*(\d{4}(?:[^\d)]*)?)\)$/, ' · $1)')
         : '',
+      openerTabId: (typeof o.openerTabId === 'string' && o.openerTabId) ? o.openerTabId : null,
     };
 
     if (!tab.history.length) {
@@ -151,6 +154,10 @@
         paperId: tab.reader.paperId,
         page: tab.reader.page || 1,
         search: tab.reader.search || '',
+        notesOpen: (typeof tab.reader.notesOpen === 'boolean') ? tab.reader.notesOpen : null,
+        notesTab: tab.reader.notesTab || 'paper',
+        activeColId: tab.reader.activeColId || null,
+        leftSidebarStage: [1, 2, 3].includes(Number(tab.reader.leftSidebarStage)) ? Number(tab.reader.leftSidebarStage) : null,
       };
     }
     if (tab.view === 'settings') {
@@ -529,6 +536,29 @@
       if (global.ReaderAnnotations && typeof global.ReaderAnnotations.getReaderQuery === 'function') {
         tab.reader.search = global.ReaderAnnotations.getReaderQuery();
       }
+      if (typeof global.getReaderNotesUiState === 'function') {
+        const ui = global.getReaderNotesUiState();
+        if (ui && typeof ui === 'object') {
+          if (typeof ui.notesOpen === 'boolean') tab.reader.notesOpen = ui.notesOpen;
+          if (['paper', 'collection', 'annots', 'hits'].includes(ui.notesTab)) tab.reader.notesTab = ui.notesTab;
+          tab.reader.activeColId = (Number.isFinite(Number(ui.activeColId)) && Number(ui.activeColId) > 0)
+            ? Number(ui.activeColId)
+            : null;
+          tab.reader.notesMode = (ui.notesMode === 'edit') ? 'edit' : 'preview';
+        }
+      }
+      if ([1, 2, 3].includes(Number(global.state.sidebarStage))) {
+        tab.reader.leftSidebarStage = Number(global.state.sidebarStage);
+      }
+      const curHist = tab.history && tab.history[tab.historyIndex];
+      if (curHist && curHist.view === 'reader' && Number(curHist.paperId) === Number(tab.reader.paperId)) {
+        curHist.page = tab.reader.page || 1;
+        curHist.search = tab.reader.search || '';
+        curHist.notesOpen = tab.reader.notesOpen;
+        curHist.notesTab = tab.reader.notesTab;
+        curHist.activeColId = tab.reader.activeColId;
+        curHist.leftSidebarStage = tab.reader.leftSidebarStage;
+      }
     } else if (view === 'settings') {
       const activeNav = document.querySelector('#settingsTabNav .btn-settings-tab.active');
       if (activeNav && activeNav.dataset.tab) {
@@ -597,7 +627,7 @@
           library: t.library,
           detail: t.detail,
           collectionDetail: t.collectionDetail,
-          reader: t.reader,
+          reader: Object.assign({}, t.reader, { notesMode: 'preview' }),
           management: t.management,
           addonPage: t.addonPage,
           history: (t.history || []).slice(-MAX_HISTORY),
@@ -858,6 +888,11 @@
         await global.openReaderModal(paper, tab.reader.page || 1, {
           search: tab.reader.search || '',
           fromTabRestore: true,
+          notesOpen: (typeof tab.reader.notesOpen === 'boolean') ? tab.reader.notesOpen : null,
+          notesTab: tab.reader.notesTab || 'paper',
+          activeColId: tab.reader.activeColId || null,
+          notesMode: tab.reader.notesMode || 'preview',
+          leftSidebarStage: [1, 2, 3].includes(Number(tab.reader.leftSidebarStage)) ? Number(tab.reader.leftSidebarStage) : null,
         });
       }
       return;
@@ -928,11 +963,13 @@
     const s = spec || {};
     const o = opts || {};
     const shouldActivate = o.activate !== false;
+    const callerTabId = activeTabId || null;
 
     // Deduplicate singleton management views (settings / addons / help) & duplicate detail tabs
     if (s.view === 'settings' || s.view === 'addons' || s.view === 'help') {
       const existing = tabs.find(t => t.view === s.view);
       if (existing) {
+        if (callerTabId && existing.id !== callerTabId) existing.openerTabId = callerTabId;
         if (s.view === 'settings' && s.management && s.management.settingsTab) {
           existing.management.settingsTab = s.management.settingsTab;
         }
@@ -946,6 +983,7 @@
     if (s.view === 'detail' && s.detail && s.detail.paperId) {
       const existingDetail = findDetailTabByPaperId(s.detail.paperId);
       if (existingDetail) {
+        if (callerTabId && existingDetail.id !== callerTabId) existingDetail.openerTabId = callerTabId;
         if (shouldActivate) await activateTab(existingDetail.id, { force: false });
         return existingDetail;
       }
@@ -953,6 +991,7 @@
     if (s.view === 'collection' && s.collectionDetail && s.collectionDetail.collectionId) {
       const existingCol = findCollectionDetailTabById(s.collectionDetail.collectionId);
       if (existingCol) {
+        if (callerTabId && existingCol.id !== callerTabId) existingCol.openerTabId = callerTabId;
         if (shouldActivate) await activateTab(existingCol.id, { force: false });
         return existingCol;
       }
@@ -960,6 +999,7 @@
     if (s.view === 'addon_page' && s.addonPage && s.addonPage.addonId && o.singleton !== false) {
       const existingAp = findAddonPageTab(s.addonPage.addonId);
       if (existingAp) {
+        if (callerTabId && existingAp.id !== callerTabId) existingAp.openerTabId = callerTabId;
         if (s.addonPage.params && typeof s.addonPage.params === 'object') {
           existingAp.addonPage.params = Object.assign({}, existingAp.addonPage.params, s.addonPage.params);
         }
@@ -976,7 +1016,7 @@
     }
 
     captureActiveTabSnapshot();
-    const newTab = createTabRecord(s);
+    const newTab = createTabRecord(Object.assign({}, s, { openerTabId: callerTabId }));
     const activeIdx = tabs.findIndex(t => t.id === activeTabId);
     if (o.insertAdjacent && activeIdx >= 0) {
       tabs.splice(activeIdx + 1, 0, newTab);
@@ -1055,9 +1095,10 @@
     }
 
     if (wasActive) {
-      // Standard browser/VS Code rule: focus immediate right neighbor, or left if closing rightmost
+      // 이 탭을 열어 준 원래 부모 탭(openerTabId)이 살아 있으면 우선 복귀, 아니면 우측 이웃(없으면 좌측)으로 이동
+      const openerTab = closing.openerTabId ? tabs.find(t => t.id === closing.openerTabId) : null;
       const nextIdx = Math.min(idx, tabs.length - 1);
-      const nextTab = tabs[nextIdx];
+      const nextTab = openerTab || tabs[nextIdx];
       await activateTab(nextTab.id, { skipCapture: true, skipFlush: true, force: true });
     } else {
       renderTabBar();
@@ -1268,9 +1309,31 @@
       if (!tab.collectionDetail) tab.collectionDetail = { collectionId: null, scrollTop: 0 };
       tab.collectionDetail.collectionId = entry.collectionId || null;
     } else if (tab.view === 'reader') {
+      const prevPaperId = tab.reader.paperId;
       tab.reader.paperId = entry.paperId || null;
       tab.reader.page = entry.page || 1;
       tab.reader.search = entry.search || '';
+      if (typeof entry.notesOpen === 'boolean') {
+        tab.reader.notesOpen = entry.notesOpen;
+      } else if (Number(prevPaperId) !== Number(tab.reader.paperId)) {
+        tab.reader.notesOpen = null;
+      }
+      if (['paper', 'collection', 'annots', 'hits'].includes(entry.notesTab)) {
+        tab.reader.notesTab = entry.notesTab;
+      }
+      if (entry.activeColId !== undefined) {
+        tab.reader.activeColId = (Number.isFinite(Number(entry.activeColId)) && Number(entry.activeColId) > 0)
+          ? Number(entry.activeColId)
+          : null;
+      }
+      if (Number(prevPaperId) !== Number(tab.reader.paperId)) {
+        tab.reader.notesMode = 'preview';
+      }
+      if ([1, 2, 3].includes(Number(entry.leftSidebarStage))) {
+        tab.reader.leftSidebarStage = Number(entry.leftSidebarStage);
+      } else if (Number(prevPaperId) !== Number(tab.reader.paperId)) {
+        tab.reader.leftSidebarStage = null;
+      }
     } else if (tab.view === 'settings') {
       tab.management.settingsTab = entry.settingsTab || 'panelDisplay';
     } else if (tab.view === 'help') {
@@ -1296,6 +1359,14 @@
   async function goBack() {
     const tab = getActiveTab();
     if (!tab || !tab.history || tab.historyIndex <= 0) {
+      // 다른 탭(예: 논문 상세)에서 새로 열린 탭(예: 애드온 뷰어)이 초기 상태(historyIndex <= 0)에서
+      // 뒤로가기를 누른 경우, 현재 탭을 억지로 '전체 글'로 바꾸지 않고 닫아 호출원 탭으로 복귀한다.
+      if (tab && tab.view !== 'library' && tabs.length > 1) {
+        const hasLiveOpener = !!(tab.openerTabId && tabs.some(t => t.id === tab.openerTabId && t.id !== tab.id));
+        if (hasLiveOpener || tab.view === 'addon_page') {
+          return closeTab(tab.id);
+        }
+      }
       // Fallback: if on non-library view with empty history (e.g. restored detail/settings tab), go to library
       if (tab && tab.view !== 'library') {
         isApplyingHistory = true;

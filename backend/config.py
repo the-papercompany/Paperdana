@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
+from backend.library_runtime import DynamicLibraryWriteLock
 
 logger = logging.getLogger("paperdana.config")
 
@@ -243,7 +244,7 @@ DEFAULT_LIBRARIES_DIR = resolve_default_libraries_dir(APP_DIR)
 CONFIG_FILE = STATE_FILE_PATH
 
 _config_lock = threading.RLock()
-LIBRARY_WRITE_LOCK = threading.RLock()
+LIBRARY_WRITE_LOCK = DynamicLibraryWriteLock()
 
 _test_isolation_lock = threading.Lock()
 
@@ -544,14 +545,14 @@ def _write_library_meta(lib_path: Path, meta: Dict[str, Any]) -> None:
             shutil.copyfile(temp_path, meta_file)
             try:
                 temp_path.unlink(missing_ok=True)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Config] snapshot root resolve check skipped: %s", exc)
     finally:
         if temp_path is not None and temp_path.exists():
             try:
                 temp_path.unlink(missing_ok=True)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Config] snapshot root resolve check skipped: %s", exc)
 
 _LIB_META_STAT_CACHE_LOCK = threading.RLock()
 _LIB_NAME_CACHE: Dict[str, Tuple[Tuple[int, int, int, int], str]] = {}
@@ -623,8 +624,8 @@ def _read_library_name_from_path_uncached(lib_path: Path) -> str:
                             pass
                     if val:
                         return str(val).strip()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Config] snapshot root resolve check skipped: %s", exc)
             finally:
                 if cursor:
                     try:
@@ -846,8 +847,8 @@ def resolve_and_sync_library_id(root: Optional[Path] = None, auto_heal_clones: b
         if legacy_txt_file.exists():
             try:
                 legacy_txt_file.unlink(missing_ok=True)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Config] snapshot root resolve check skipped: %s", exc)
         known[new_id] = {
             "path": resolved_str,
             "name": lib_name,
@@ -867,8 +868,17 @@ def resolve_and_sync_library_id(root: Optional[Path] = None, auto_heal_clones: b
             return "lib_default"
 
 def get_or_create_library_id(root: Optional[Path] = None) -> str:
-    """Returns persistent unique ID for library (uses in-memory cache for active library)."""
+    """Returns persistent unique ID for library (context-aware for per-request multi-library)."""
     if root is None and "_context" in globals():
+        snap = _request_snapshot.get() if "_request_snapshot" in globals() else None
+        if snap is not None:
+            if snap.library_id:
+                return snap.library_id
+            try:
+                if snap.root.resolve() != _context.root.resolve():
+                    return resolve_and_sync_library_id(snap.root)
+            except Exception as exc:
+                logger.debug("[Config] snapshot root resolve check skipped: %s", exc)
         with _context._lock:
             if _context._cached_id:
                 return _context._cached_id
@@ -877,6 +887,71 @@ def get_or_create_library_id(root: Optional[Path] = None) -> str:
                 _context._cached_id = lib_id
             return lib_id
     return resolve_and_sync_library_id(root)
+
+
+def get_default_library_id() -> str:
+    """Returns the host's default (global) active library ID, ignoring per-request snapshot binding."""
+    if "_context" not in globals():
+        return ""
+    with _context._lock:
+        if _context._cached_id:
+            return _context._cached_id
+        if not (_context.root / "data" / "paperdana.db").exists():
+            return ""
+        lib_id = resolve_and_sync_library_id(_context.root)
+        if lib_id:
+            _context._cached_id = lib_id
+        return lib_id
+
+
+def get_all_registered_libraries() -> Dict[str, Path]:
+    """Returns {library_id: resolved_path} for all valid registered/discovered libraries on this host."""
+    out: Dict[str, Path] = {}
+    seen_paths: set = set()
+
+    def _try_add(p: Path, hint_id: str = "") -> None:
+        try:
+            res = p.resolve()
+        except Exception:
+            return
+        res_s = str(res)
+        if res_s in seen_paths:
+            return
+        db_f = res / "data" / "paperdana.db"
+        if not (db_f.exists() and db_f.is_file()):
+            return
+        seen_paths.add(res_s)
+        lid = resolve_and_sync_library_id(res, auto_heal_clones=False) or hint_id
+        if lid and lid not in out:
+            out[lid] = res
+
+    if "_context" in globals() and is_library_setup_completed():
+        _try_add(_context.root, _context._cached_id or "")
+
+    try:
+        cfg = load_config()
+        curr = cfg.get("current_library")
+        if curr:
+            _try_add(Path(curr))
+        for r_str in cfg.get("recent_libraries", []):
+            if r_str:
+                _try_add(Path(r_str))
+        known = cfg.get("known_libraries", {})
+        if isinstance(known, dict):
+            for k_id, k_info in known.items():
+                if isinstance(k_info, dict) and k_info.get("path"):
+                    _try_add(Path(k_info["path"]), str(k_id))
+    except Exception as exc:
+        logger.debug("[Config] registered libraries state scan skipped: %s", exc)
+
+    try:
+        for d in scan_libraries_in_dir(DEFAULT_LIBRARIES_DIR):
+            if d.get("path"):
+                _try_add(Path(d["path"]), str(d.get("id") or ""))
+    except Exception as exc:
+        logger.debug("[Config] registered libraries hub scan skipped: %s", exc)
+
+    return out
 
 def _read_library_papers_count_from_db(db_file: Path) -> Optional[int]:
     """Reads active (non-trashed) paper count directly from data/paperdana.db."""
@@ -897,8 +972,8 @@ def _read_library_papers_count_from_db(db_file: Path) -> Optional[int]:
         if conn is not None:
             try:
                 conn.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Config] snapshot root resolve check skipped: %s", exc)
 
 
 def get_library_papers_count(lib_path: Path) -> int:
@@ -1133,9 +1208,17 @@ class LibraryContext:
             self._cached_id = None
             self._cached_name = None
         try:
-            _request_snapshot.set(None)
-        except Exception:
-            pass
+            from backend.library_runtime import current_runtime
+            rt = current_runtime()
+            rt.cached_name = None
+        except Exception as exc:
+            logger.debug("[Config] runtime cached_name reset skipped: %s", exc)
+        try:
+            snap = _request_snapshot.get()
+            if snap is None or snap.root.resolve() == self._root.resolve():
+                _request_snapshot.set(None)
+        except Exception as exc:
+            logger.debug("[Config] request snapshot reset skipped: %s", exc)
 
     def is_read_only(self) -> bool:
         return bool(self.read_only)
@@ -1253,8 +1336,8 @@ class LibraryContext:
             
             try:
                 bind_request_snapshot()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Config] snapshot root resolve check skipped: %s", exc)
 
             return resolved
 
@@ -1317,7 +1400,23 @@ def live_snapshot() -> PathSnapshot:
 
 def bind_request_snapshot() -> None:
     """Binds the active library paths snapshot to the current async request scope."""
-    _request_snapshot.set(PathSnapshot.from_context(_context))
+    snap = PathSnapshot.from_context(_context)
+    _request_snapshot.set(snap)
+
+
+def set_request_snapshot(snap: Optional[PathSnapshot]) -> None:
+    """Sets an explicit PathSnapshot on the current request/worker context."""
+    _request_snapshot.set(snap)
+
+
+def set_request_snapshot_token(snap: Optional[PathSnapshot]) -> contextvars.Token:
+    """Sets PathSnapshot and returns a ContextVar reset token."""
+    return _request_snapshot.set(snap)
+
+
+def reset_request_snapshot_token(token: contextvars.Token) -> None:
+    """Restores PathSnapshot using a previously obtained ContextVar token."""
+    _request_snapshot.reset(token)
 
 def get_library_root() -> Path:
     return current_snapshot().root
@@ -1354,15 +1453,25 @@ def switch_active_library(new_path: Path) -> Path:
     res = _context.switch(new_path)
     bind_request_snapshot()
     try:
+        from backend.library_runtime import runtime_manager, bind_request_runtime
         curr = live_snapshot()
+        rt = runtime_manager.get_or_create_for_snapshot(curr, library_id=curr.library_id)
+        bind_request_runtime(rt)
         if curr.root.resolve() != prev.root.resolve():
-            from backend.addons.sdk import cancel_running_jobs_for_library
-            cancel_running_jobs_for_library(
-                prev.library_id or None,
-                reason="활성 서재가 전환되어 작업이 중지되었습니다.",
-            )
+            prev_rt = runtime_manager.get_by_root(prev.root)
+            has_peers = bool(prev_rt and prev_rt.has_active_other_clients())
+            if not has_peers:
+                try:
+                    from backend.addons.sdk import cancel_running_jobs_for_library
+                    cancel_running_jobs_for_library(
+                        (prev_rt.library_id if prev_rt else prev.library_id) or None,
+                        reason="활성 서재가 전환되어 작업이 중지되었습니다.",
+                    )
+                except Exception as cancel_err:
+                    logger.debug("[Config] Addon job cancellation on library switch skipped: %s", cancel_err)
+                runtime_manager.unmount_by_root(prev.root, force=True)
     except Exception as e:
-        logger.debug("[Config] Addon job cancellation on library switch skipped: %s", e)
+        logger.debug("[Config] Runtime bind on library switch skipped: %s", e)
     return res
 
 switch_library = switch_active_library
@@ -1389,23 +1498,25 @@ def _read_library_name_from_db(db_path: Path) -> Optional[str]:
 
 
 def get_active_library_name() -> str:
-    """Returns the display name of the active library without creating an empty DB file if setup is incomplete.
+    """Returns the display name of the request-bound (or default) library without creating an empty DB."""
+    from backend.library_runtime import current_runtime
 
-    261107 수정: 이전에는 '현재 활성 서재'의 경로로 존재 여부를 본 뒤, 실제 이름은 get_connection()
-    (요청 시작 시점의 PathSnapshot)으로 읽었다. 서재 전환 요청의 응답 단계에서는 스냅숏이 아직
-    이전 서재라서 이전 서재 이름을 '현재 이름'으로 캐시해 버렸다(응답 헤더 ID 는 새 서재, 이름은 옛 서재).
-    이제는 활성 서재의 DB 파일을 직접 읽고, 계산 도중 전환이 끼어들면 캐시하지 않는다.
-    """
-    with _context._lock:
-        if _context._cached_name:
-            return _context._cached_name
-        root_at_start = _context.root
-        db_path = _context.db_path
+    snap = current_snapshot()
+    rt = current_runtime()
+    root_at_start = snap.root
+    db_path = snap.db_path
+    if rt.cached_name and rt.root == root_at_start:
+        return rt.cached_name
 
     def _cache(name: str) -> str:
-        with _context._lock:
-            if _context.root == root_at_start:
-                _context._cached_name = name
+        if rt.root == root_at_start:
+            rt.cached_name = name
+        try:
+            with _context._lock:
+                if _context.root == root_at_start:
+                    _context._cached_name = name
+        except Exception as exc:
+            logger.debug("[Config] legacy context name sync skipped: %s", exc)
         return name
 
     try:

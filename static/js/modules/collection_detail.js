@@ -522,18 +522,33 @@
 
         card.querySelector('.btn-attachment-open')?.addEventListener('click', async (e) => {
           e.stopPropagation();
+          if (!e.altKey && global.Addons && typeof global.Addons.openAttachmentInViewer === 'function') {
+            const opened = global.Addons.openAttachmentInViewer({
+              kind: 'collection',
+              id: Number(att.id),
+              collectionId: Number(cid),
+              name: displayName || att.filename || '',
+              ext: att.file_ext || '',
+              ownerTitle: (col && col.name) ? col.name : '',
+            });
+            if (opened) return;
+          }
+          const rawViewUrl = `/api/collections/${cid}/attachments/${att.id}/view`;
+          const viewUrl = (global.PaperdanaCore && typeof global.PaperdanaCore.withLibParam === 'function')
+            ? global.PaperdanaCore.withLibParam(rawViewUrl)
+            : rawViewUrl;
           const isLocalHost = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
           if (!isLocalHost) {
-            window.open(`/api/collections/${cid}/attachments/${att.id}/view`, '_blank');
+            window.open(viewUrl, '_blank');
             return;
           }
           try {
             const resOpen = await fetch(`/api/collections/${cid}/attachments/${att.id}/open-system`, { method: 'POST' });
             if (!resOpen.ok) {
-              window.open(`/api/collections/${cid}/attachments/${att.id}/view`, '_blank');
+              window.open(viewUrl, '_blank');
             }
           } catch (_) {
-            window.open(`/api/collections/${cid}/attachments/${att.id}/view`, '_blank');
+            window.open(viewUrl, '_blank');
           }
         });
 

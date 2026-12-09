@@ -62,7 +62,7 @@
     el.removeAttribute('data-tooltip');
     el.innerHTML = current
       ? `<button type="button" class="ssp-header-back" data-ssp-back="1">${icon('arrow-left', 14)}<span>${esc(tocLabel())}</span></button>`
-      : `<span class="ssp-header-title">${esc(tocLabel())}</span>`;
+      : `<div class="addon-header-nav"><button type="button" class="addon-header-icon-btn is-close" data-inspector-collapse="1" data-tooltip="인스펙터 접기" data-tooltip-pos="bottom" aria-label="인스펙터 접기">${icon('x', 15)}</button></div><span class="ssp-header-title">${esc(tocLabel())}</span>`;
     if (el.dataset.sspBound !== '1') {
       el.dataset.sspBound = '1';
       el.addEventListener('click', (e) => {

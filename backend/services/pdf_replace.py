@@ -21,7 +21,7 @@ from typing import Any, Dict, Optional
 
 import pymupdf as fitz
 
-from backend.config import LIBRARY_WRITE_LOCK, current_snapshot, live_snapshot, resolve_library_path, to_relative_posix
+from backend.config import LIBRARY_WRITE_LOCK, current_snapshot, resolve_library_path, to_relative_posix
 from backend.db.connection import is_library_read_only
 from backend.db.paper_repo import get_paper_by_id, unlink_thumbnail_if_unreferenced, update_paper_file_info
 from backend.services.fulltext_indexer import notify_fulltext_changed
@@ -87,14 +87,17 @@ def replace_pdf(
     if new_pages <= 0:
         raise ValueError("바꿀 PDF 파일의 쪽 수가 0입니다.")
 
+    from backend.library_runtime import runtime_manager
     caller_root = (expected_root or current_snapshot().root).resolve()
+    if expected_root is not None and not runtime_manager.is_mounted(caller_root):
+        raise RuntimeError("서재가 언마운트되었거나 대상이 변경되어 백그라운드 PDF 반영을 중단했습니다.")
 
     with LIBRARY_WRITE_LOCK:
-        # DAT-P0-01: 읽기 전용 강등 또는 백그라운드 작업 중 서재 전환 시 무잠금/오염 덮어쓰기 원천 차단
+        # DAT-P0-01: 읽기 전용 강등 또는 백그라운드 작업 중 서재 언마운트/불일치 시 오염 덮어쓰기 원천 차단
         if is_library_read_only():
             raise PermissionError("읽기 전용 상태에서는 논문 PDF 원본을 교체할 수 없습니다.")
-        if live_snapshot().root.resolve() != caller_root:
-            raise RuntimeError("활성 서재가 전환되어 백그라운드 PDF 반영을 중단했습니다.")
+        if current_snapshot().root.resolve() != caller_root or not runtime_manager.is_mounted(caller_root):
+            raise RuntimeError("서재가 언마운트되었거나 대상이 변경되어 백그라운드 PDF 반영을 중단했습니다.")
 
         # DAT-P1-02: 이름 변경 등 동시 수정과 어긋나지 않도록 락 내부에서 논문 및 대상 경로 재조회
         paper = get_paper_by_id(paper_id)

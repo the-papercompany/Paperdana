@@ -211,14 +211,33 @@
     return /\s/.test(val) ? `${prefix}:"${val}"` : `${prefix}:${val}`;
   }
 
-  function buildInlineBiblioBarHtml(paper) {
+  function getDetailMetaSpec() {
+    if (state.currentTab !== 'search') return null;
+    const q = String(state.searchQuery || '').trim();
+    if (!q || !Core || typeof Core.parseMetaHighlightSpec !== 'function') return null;
+    const spec = Core.parseMetaHighlightSpec(q);
+    return (spec && spec.active) ? spec : null;
+  }
+
+  function hlDetailField(rawText, fieldName, spec) {
+    const str = rawText === null || rawText === undefined ? '' : String(rawText);
+    if (!str) return '';
+    const activeSpec = spec !== undefined ? spec : getDetailMetaSpec();
+    if (activeSpec && activeSpec.active && Core && typeof Core.getMetaHighlightTerms === 'function' && typeof Core.highlightMetaTextHtml === 'function') {
+      const terms = Core.getMetaHighlightTerms(activeSpec, fieldName);
+      if (terms.length) return Core.highlightMetaTextHtml(str, terms).html;
+    }
+    return escapeHtml(str);
+  }
+
+  function buildInlineBiblioBarHtml(paper, metaSpec) {
     const segments = [];
 
     const authors = splitAuthors(paper.authors);
     if (authors.length > 0) {
       const authorsHtml = authors.map(a => {
         const q = quoteFilterVal('a', a);
-        return `<button type="button" class="biblio-link is-author" data-filter-query="${escapeHtml(q)}">${escapeHtml(a)}</button>`;
+        return `<button type="button" class="biblio-link is-author" data-filter-query="${escapeHtml(q)}">${hlDetailField(a, 'authors', metaSpec)}</button>`;
       }).join('<span class="biblio-plain-text">, </span>');
       segments.push(authorsHtml);
     } else {
@@ -234,7 +253,7 @@
     const biblioYear = formatBiblioYear(paper.year, paper.month);
     const cleanYearOnly = paper.year && paper.year !== 'Unknown' ? String(paper.year).replace(/[년\s]/g, '').trim() : '';
     if (biblioYear && cleanYearOnly) {
-      segments.push(`<button type="button" class="biblio-link is-year" data-filter-query="${escapeHtml(`y:${cleanYearOnly}`)}">${escapeHtml(biblioYear)}</button>`);
+      segments.push(`<button type="button" class="biblio-link is-year" data-filter-query="${escapeHtml(`y:${cleanYearOnly}`)}">${hlDetailField(biblioYear, 'year', metaSpec)}</button>`);
     } else if (biblioYear) {
       segments.push(`<span class="biblio-link is-year">${escapeHtml(biblioYear)}</span>`);
     }
@@ -244,9 +263,9 @@
     if (journalText) {
       if (cleanJournal) {
         const jq = quoteFilterVal('j', cleanJournal);
-        segments.push(`<button type="button" class="biblio-link is-journal" data-filter-query="${escapeHtml(jq)}">${escapeHtml(journalText)}</button>`);
+        segments.push(`<button type="button" class="biblio-link is-journal" data-filter-query="${escapeHtml(jq)}">${hlDetailField(journalText, 'journal', metaSpec)}</button>`);
       } else {
-        segments.push(`<span class="biblio-link is-journal">${escapeHtml(journalText)}</span>`);
+        segments.push(`<span class="biblio-link is-journal">${hlDetailField(journalText, 'journal', metaSpec)}</span>`);
       }
     }
 
@@ -256,7 +275,7 @@
       ? `${publishCity}: ${publisher}`
       : (publishCity || publisher);
     if (publisherDisplay) {
-      segments.push(`<span class="biblio-plain-text">${escapeHtml(publisherDisplay)}</span>`);
+      segments.push(`<span class="biblio-plain-text">${hlDetailField(publisherDisplay, 'publisher', metaSpec)}</span>`);
     }
 
     const copyBtnHtml = `
@@ -268,14 +287,14 @@
     return segments.join('<span class="biblio-sep">•</span>') + copyBtnHtml;
   }
 
-  function buildKeywordsChipsHtml(rawKeywords) {
+  function buildKeywordsChipsHtml(rawKeywords, metaSpec) {
     const clean = String(rawKeywords || '').trim();
     if (!clean) return '';
     const tokens = clean.split(/[,;·•]+/).map(k => k.trim()).filter(Boolean);
     if (!tokens.length) return '';
     return tokens.map(kw => {
       const q = quoteFilterVal('k', kw);
-      return `<button type="button" class="detail-tag-chip" data-filter-query="${escapeHtml(q)}">${escapeHtml(kw)}</button>`;
+      return `<button type="button" class="detail-tag-chip" data-filter-query="${escapeHtml(q)}">${hlDetailField(kw, 'keywords', metaSpec)}</button>`;
     }).join('');
   }
 
@@ -320,14 +339,15 @@
     if (isbnVal) {
       rows.push(`<div class="detail-kv-row"><span class="kv-label">ISBN</span><span class="kv-val">${escapeHtml(isbnVal)}</span></div>`);
     }
-    if (paper.custom_tags) {
-      rows.push(`<div class="detail-kv-row"><span class="kv-label">커스텀 태그</span><span class="kv-val">${escapeHtml(paper.custom_tags)}</span></div>`);
+    const rawTags = String(paper.tags || paper.custom_tags || '').trim();
+    if (rawTags) {
+      rows.push(`<div class="detail-kv-row"><span class="kv-label">태그</span><span class="kv-val">${hlDetailField(rawTags, 'tags')}</span></div>`);
     }
     return rows.join('');
   }
 
-  function buildPdfFileRowsHtml(paper) {
-    const filenameVal = paper.filename ? escapeHtml(paper.filename) : '-';
+  function buildPdfFileRowsHtml(paper, metaSpec) {
+    const filenameVal = paper.filename ? hlDetailField(paper.filename, 'filename', metaSpec) : '-';
     const pagesVal = paper.page_count ? `${escapeHtml(String(paper.page_count))}쪽` : '-';
     const sizeVal = paper.file_size ? escapeHtml(M.formatFileSize(paper.file_size)) : '-';
     const annotVal = paper.has_pdf_annotations === undefined ? '-' : (paper.has_pdf_annotations ? '있음' : '없음');
@@ -350,13 +370,20 @@
 
   function renderDetailViewContent(paper, opts = {}) {
     if (!el.mobileDetailBody) return;
-    const title = escapeHtml(paper.title || paper.filename || '제목 없음');
-    const subtitle = escapeHtml(paper.subtitle || '');
+    const metaSpec = getDetailMetaSpec();
+    const title = hlDetailField(paper.title || paper.filename || '제목 없음', paper.title ? 'title' : 'filename', metaSpec);
+    const subtitle = paper.subtitle ? hlDetailField(paper.subtitle, 'subtitle', metaSpec) : '';
     const abstractRaw = String(paper.abstract || '').trim();
-    const abstractText = escapeHtml(abstractRaw);
-    const shouldClampAbstract = abstractRaw.length > 180;
+    const abstractTerms = (metaSpec && Core && typeof Core.getMetaHighlightTerms === 'function')
+      ? Core.getMetaHighlightTerms(metaSpec, 'abstract') : [];
+    const abstractHl = (abstractRaw && abstractTerms.length && Core && typeof Core.highlightMetaTextHtml === 'function')
+      ? Core.highlightMetaTextHtml(abstractRaw, abstractTerms)
+      : { html: escapeHtml(abstractRaw), hasHit: false };
+    const abstractText = abstractHl.html;
+    // 검색어가 초록에 일치하면 바로 보이도록 접기 해제
+    const shouldClampAbstract = abstractRaw.length > 180 && !abstractHl.hasHit;
     const notes = paper.notes || '';
-    const keywordsHtml = buildKeywordsChipsHtml(paper.keywords);
+    const keywordsHtml = buildKeywordsChipsHtml(paper.keywords, metaSpec);
 
     if (el.btnMobileDetailReadPdf) {
       el.btnMobileDetailReadPdf.disabled = Boolean(paper.is_missing);
@@ -391,7 +418,7 @@
         <h1 class="detail-paper-title">${title}</h1>
         ${subtitle ? `<p class="detail-paper-subtitle">${subtitle}</p>` : ''}
         <div class="detail-biblio-bar">
-          ${buildInlineBiblioBarHtml(paper)}
+          ${buildInlineBiblioBarHtml(paper, metaSpec)}
         </div>
       </div>
 
@@ -524,7 +551,7 @@
             <span>다운로드</span>
           </button>
         </div>
-        <div class="detail-kv-list">${buildPdfFileRowsHtml(paper)}</div>
+        <div class="detail-kv-list">${buildPdfFileRowsHtml(paper, metaSpec)}</div>
       </div>
 
       <details class="detail-advanced-card" id="mobileDetailAdvancedCard">
@@ -542,6 +569,13 @@
     `;
 
     refreshIcons(el.mobileDetailBody);
+
+    // 검색 중이면 메모 프리뷰에도 검색어 강조 적용
+    const notesPreviewEl = document.getElementById('mobileDetailNotesPreview');
+    if (notesPreviewEl && metaSpec && Core && typeof Core.getMetaHighlightTerms === 'function' && typeof Core.highlightMetaDomText === 'function') {
+      const memoTerms = Core.getMetaHighlightTerms(metaSpec, 'memo');
+      if (memoTerms.length) Core.highlightMetaDomText(notesPreviewEl, memoTerms);
+    }
 
     el.mobileDetailBody.querySelectorAll('[data-filter-query]').forEach(chip => {
       chip.addEventListener('click', () => {

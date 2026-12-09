@@ -173,3 +173,6 @@ class LibraryTransferRequest(BaseModel):
     duplicate_policy: str = "skip"        # "skip" | "merge" | "copy"
     collection_mode: str = "uncategorized"  # "uncategorized" | "target_collection" | "keep_source"
     target_collection_id: Optional[int] = None
+
+class LibrarySharingRequest(BaseModel):
+    shared: bool
