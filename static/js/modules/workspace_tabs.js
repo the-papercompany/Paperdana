@@ -1175,7 +1175,7 @@
 
   async function ensureNonReaderTabForNavigation(spec) {
     const active = getActiveTab();
-    if (!active || active.view !== 'reader') return false;
+    if (!active || (active.view !== 'reader' && active.view !== 'addon_page')) return false;
     const s = spec || { view: 'library' };
 
     if (s.view === 'settings' || s.view === 'addons' || s.view === 'help') {
@@ -1369,6 +1369,39 @@
       }
       // Fallback: if on non-library view with empty history (e.g. restored detail/settings tab), go to library
       if (tab && tab.view !== 'library') {
+        if (tab.view === 'addon_page' && global.Addons && typeof global.Addons.isPageDirty === 'function' && global.Addons.isPageDirty(tab.id)) {
+          if (typeof global.openSystemConfirmModal === 'function') {
+            const reason = (typeof global.Addons.getPageDirtyReason === 'function' && global.Addons.getPageDirtyReason(tab.id))
+              || '저장되지 않은 변경사항이 있습니다. 이 화면을 나가시겠습니까?';
+            global.openSystemConfirmModal({
+              title: '페이지 나가기',
+              subtitle: computeTabTitle(tab),
+              body: reason,
+              allowHtml: false,
+              confirmText: '나가기',
+              confirmClass: 'btn-danger',
+              onConfirm: async () => {
+                isApplyingHistory = true;
+                try {
+                  await flushBeforeLeavingActiveTab();
+                  if (global.Addons && typeof global.Addons.destroyPagePane === 'function') {
+                    global.Addons.destroyPagePane(tab.id);
+                  }
+                  tab.view = 'library';
+                  tab.history = [makeHistoryEntryFromTab(tab)];
+                  tab.historyIndex = 0;
+                  await applyTabToWorkspace(tab);
+                  tab.titleHint = computeTabTitle(tab);
+                  renderTabBar();
+                  schedulePersist();
+                } finally {
+                  isApplyingHistory = false;
+                }
+              },
+            });
+            return false;
+          }
+        }
         isApplyingHistory = true;
         try {
           await flushBeforeLeavingActiveTab();

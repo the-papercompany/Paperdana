@@ -21,7 +21,11 @@ import logging
 import re
 import shutil
 import sys
+import tempfile
+import threading
+import time
 import types
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -488,6 +492,8 @@ def _entries(addon_id: str, m: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
                 entry_info["launch_mode"] = lmode if lmode in ("tab", "inspector_expand") else "inspector_expand"
                 default_toolbar = True
                 entry_info["toolbar"] = bool(e.get("toolbar", default_toolbar))
+                tmode = str(e.get("toolbar_mode") or "overlay").strip().lower()
+                entry_info["toolbar_mode"] = tmode if tmode in ("overlay", "docked") else "overlay"
             out[kind] = entry_info
     return out
 
@@ -713,11 +719,131 @@ def catalog_info() -> Dict[str, Any]:
     }
 
 
+# ── 설치 진행률 (대형 애드온 ZIP/GitHub 설치·업데이트 표시) ──────────────────
+_PROGRESS_TASK_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+_install_progress_lock = threading.Lock()
+_install_progress: Dict[str, Dict[str, Any]] = {}
+
+
+def _valid_progress_task_id(task_id: Optional[str]) -> str:
+    raw = str(task_id or "").strip()
+    return raw if _PROGRESS_TASK_RE.match(raw) else ""
+
+
+def set_install_progress(
+    task_id: Optional[str],
+    stage: str,
+    *,
+    bytes_done: int = 0,
+    bytes_total: int = 0,
+    label: str = "",
+) -> None:
+    tid = _valid_progress_task_id(task_id)
+    if not tid:
+        return
+    now = time.monotonic()
+    pct: Optional[int] = None
+    if stage == "done":
+        pct = 100
+    elif bytes_total > 0:
+        pct = max(0, min(99, int((bytes_done / bytes_total) * 100)))
+    with _install_progress_lock:
+        if len(_install_progress) > 64:
+            stale = [k for k, v in _install_progress.items() if now - float(v.get("ts") or 0) > 300.0]
+            for k in stale:
+                _install_progress.pop(k, None)
+        _install_progress[tid] = {
+            "stage": stage,
+            "bytes_done": max(0, int(bytes_done)),
+            "bytes_total": max(0, int(bytes_total)),
+            "percent": pct,
+            "label": str(label or "")[:160],
+            "ts": now,
+        }
+
+
+def get_install_progress(task_id: str) -> Dict[str, Any]:
+    tid = _valid_progress_task_id(task_id)
+    if not tid:
+        return {"stage": "idle", "bytes_done": 0, "bytes_total": 0, "percent": None, "label": ""}
+    with _install_progress_lock:
+        rec = dict(_install_progress.get(tid) or {})
+    if not rec:
+        return {"stage": "idle", "bytes_done": 0, "bytes_total": 0, "percent": None, "label": ""}
+    rec.pop("ts", None)
+    return rec
+
+
+def library_data_summary(addon_id: str) -> Dict[str, Any]:
+    """현재 서재 내 <서재>/addons/<id>/ 폴더의 존재 여부·파일 수·총 바이트를 반환한다."""
+    if not _ID_RE.match(str(addon_id or "")):
+        return {"exists": False, "file_count": 0, "total_bytes": 0, "dir": None}
+    lib_dir = Sdk(addon_id).library_dir(create=False)
+    if not lib_dir.is_dir():
+        return {"exists": False, "file_count": 0, "total_bytes": 0, "dir": None}
+    base = lib_dir.resolve()
+    file_count = 0
+    total_bytes = 0
+    try:
+        for p in base.rglob("*"):
+            try:
+                if p.is_symlink() or not p.is_file():
+                    continue
+                if not p.resolve().is_relative_to(base):
+                    continue
+                file_count += 1
+                total_bytes += int(p.stat().st_size)
+            except OSError:
+                continue
+    except Exception as ex:
+        logger.debug("서재 애드온 데이터 크기 조회 실패 %s: %s", addon_id, ex)
+    return {
+        "exists": True,
+        "file_count": file_count,
+        "total_bytes": total_bytes,
+        "dir": lib_dir,
+    }
+
+
+def create_library_data_backup_zip(addon_id: str) -> Path:
+    """<서재>/addons/<id>/ 폴더를 임시 ZIP 아카이브로 묶어 경로를 반환한다."""
+    summary = library_data_summary(addon_id)
+    lib_dir: Optional[Path] = summary.get("dir")
+    if not lib_dir or not summary.get("file_count"):
+        raise FileNotFoundError("백업할 애드온 서재 데이터가 없습니다.")
+    base = lib_dir.resolve()
+    with tempfile.NamedTemporaryFile(prefix=f"pd_addon_data_{addon_id}_", suffix=".zip", delete=False) as tf:
+        tmp_zip = Path(tf.name)
+    try:
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for p in sorted(base.rglob("*")):
+                try:
+                    if p.is_symlink() or not p.is_file():
+                        continue
+                    resolved = p.resolve()
+                    if not resolved.is_relative_to(base):
+                        continue
+                    arc = f"{addon_id}/{resolved.relative_to(base).as_posix()}"
+                    zf.write(resolved, arcname=arc)
+                except OSError:
+                    continue
+    except Exception:
+        tmp_zip.unlink(missing_ok=True)
+        raise
+    return tmp_zip
+
+
 # ── 설치 · 업데이트 · 되돌리기 · 켜기/끄기 · 삭제 ─────────────────────────────────
-def _put_code(aid: str, cand: Dict[str, Any], keep_previous: bool) -> Dict[str, Any]:
+def _put_code(aid: str, cand: Dict[str, Any], keep_previous: bool, task_id: Optional[str] = None) -> Dict[str, Any]:
     if cand["source"] == "bundle":
+        set_install_progress(task_id, "extracting")
         return store.install_from_bundle(aid, keep_previous=keep_previous)
-    data = store.download(cand["item"])
+    set_install_progress(task_id, "downloading", bytes_done=0, bytes_total=int((cand.get("item") or {}).get("size") or 0))
+    data = store.download(
+        cand["item"],
+        progress_cb=lambda done, total: set_install_progress(task_id, "downloading", bytes_done=done, bytes_total=total),
+    )
+    set_install_progress(task_id, "extracting", bytes_done=len(data), bytes_total=len(data))
     return store.install_from_zip(aid, data, cand["version"], keep_previous=keep_previous)
 
 
@@ -738,149 +864,183 @@ def _after_code_change(aid: str) -> None:
         _mount_one(aid)
 
 
-def install(addon_id: str) -> Dict[str, Any]:
-    if store.dev_mode() and addon_id in bundled_manifests():
+def install(addon_id: str, task_id: Optional[str] = None) -> Dict[str, Any]:
+    set_install_progress(task_id, "checking")
+    try:
+        if store.dev_mode() and addon_id in bundled_manifests():
+            get_manifest(addon_id)
+            b = bundled_manifests().get(addon_id)
+            if not b:
+                raise ValueError("개발 모드에서는 앱에 들어 있는 애드온만 설치할 수 있습니다.")
+            ok, why = compat(b)
+            if not ok:
+                raise ValueError(f"이 앱에서는 설치할 수 없습니다 ({why}).")
+            _set_state(
+                addon_id,
+                installed=True,
+                enabled=True,
+                installed_version=str(b.get("version")),
+                installed_at=_now(),
+                install_source="bundle",
+                github_repo=store.REPO,
+            )
+            _after_code_change(addon_id)
+            _call_hook(addon_id, "on_install")
+            set_install_progress(task_id, "done")
+            return describe(addon_id)
         get_manifest(addon_id)
-        b = bundled_manifests().get(addon_id)
-        if not b:
-            raise ValueError("개발 모드에서는 앱에 들어 있는 애드온만 설치할 수 있습니다.")
-        ok, why = compat(b)
-        if not ok:
-            raise ValueError(f"이 앱에서는 설치할 수 없습니다 ({why}).")
-        _set_state(
-            addon_id,
-            installed=True,
-            enabled=True,
-            installed_version=str(b.get("version")),
-            installed_at=_now(),
-            install_source="bundle",
-            github_repo=store.REPO,
-        )
+        best = _best(addon_id)
+        if not best:
+            reasons = [compat(c["manifest"])[1] for c in _candidates(addon_id)]
+            raise ValueError(f"이 앱에서는 설치할 수 없습니다 ({reasons[0] if reasons else '설치할 버전 없음'}).")
+        m = _put_code(addon_id, best, keep_previous=False, task_id=task_id)
+        cat_meta = store.load_catalog_index().get(addon_id) or {}
+        src_type = "bundle" if best.get("source") == "bundle" else "catalog"
+        gh_repo = str(cat_meta.get("repo") or best.get("repo") or (store.REPO if addon_id in bundled_manifests() else "")).strip()
+        state_kw: Dict[str, Any] = {
+            "installed": True,
+            "enabled": True,
+            "installed_version": str(m.get("version")),
+            "installed_at": _now(),
+            "install_source": src_type,
+        }
+        if gh_repo:
+            state_kw["github_repo"] = gh_repo
+        _set_state(addon_id, **state_kw)
         _after_code_change(addon_id)
         _call_hook(addon_id, "on_install")
+        set_install_progress(task_id, "done")
         return describe(addon_id)
-    get_manifest(addon_id)
-    best = _best(addon_id)
-    if not best:
-        reasons = [compat(c["manifest"])[1] for c in _candidates(addon_id)]
-        raise ValueError(f"이 앱에서는 설치할 수 없습니다 ({reasons[0] if reasons else '설치할 버전 없음'}).")
-    m = _put_code(addon_id, best, keep_previous=False)
-    cat_meta = store.load_catalog_index().get(addon_id) or {}
-    src_type = "bundle" if best.get("source") == "bundle" else "catalog"
-    gh_repo = str(cat_meta.get("repo") or best.get("repo") or (store.REPO if addon_id in bundled_manifests() else "")).strip()
-    state_kw: Dict[str, Any] = {
-        "installed": True,
-        "enabled": True,
-        "installed_version": str(m.get("version")),
-        "installed_at": _now(),
-        "install_source": src_type,
-    }
-    if gh_repo:
-        state_kw["github_repo"] = gh_repo
-    _set_state(addon_id, **state_kw)
-    _after_code_change(addon_id)
-    _call_hook(addon_id, "on_install")
-    return describe(addon_id)
+    except Exception:
+        set_install_progress(task_id, "error")
+        raise
 
 
-def install_from_zip_bytes(data: bytes, source: str = "zip", github_repo: Optional[str] = None, register_repo: bool = False) -> Dict[str, Any]:
+def install_from_zip_bytes(
+    data: bytes,
+    source: str = "zip",
+    github_repo: Optional[str] = None,
+    register_repo: bool = False,
+    task_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """업로드된 ZIP 파일로부터 추가 기능을 직접 설치한다."""
-    aid, ver, staged = store.inspect_and_extract_uploaded_zip(data)
-    m = store.read_manifest(staged)
-    if not m:
-        shutil.rmtree(staged.parent, ignore_errors=True)
-        raise ValueError("addon.json 명세를 읽을 수 없습니다.")
-    ok, why = compat(m)
-    if not ok:
-        shutil.rmtree(staged.parent, ignore_errors=True)
-        raise ValueError(f"이 앱 버전에서는 설치할 수 없습니다 ({why}).")
-
-    # SEC-P0-03 (Q1-a): 내장/카탈로그/검증 파트너로 예약된 ID는 외부 ZIP 및 비공식 저장소에서 덮어쓸 수 없다.
-    reserved_repo = _reserved_addon_repo(aid)
-    if reserved_repo is not None:
-        is_verified_official_gh = (
-            source == "github"
-            and bool(github_repo)
-            and bool(reserved_repo)
-            and github_repo.strip().lower() == reserved_repo.lower()
-        )
-        if not is_verified_official_gh:
-            shutil.rmtree(staged.parent, ignore_errors=True)
-            raise ValueError(
-                f"공식 또는 인증 파트너로 예약된 애드온 ID('{aid}')는 외부 ZIP이나 비공식 저장소로 덮어쓸 수 없습니다."
-            )
-
+    set_install_progress(task_id, "extracting", bytes_done=len(data), bytes_total=len(data))
     try:
-        store._swap_in(aid, staged, keep_previous=True)
-    finally:
-        shutil.rmtree(staged.parent, ignore_errors=True)
+        aid, ver, staged = store.inspect_and_extract_uploaded_zip(data)
+        m = store.read_manifest(staged)
+        if not m:
+            shutil.rmtree(staged.parent, ignore_errors=True)
+            raise ValueError("addon.json 명세를 읽을 수 없습니다.")
+        ok, why = compat(m)
+        if not ok:
+            shutil.rmtree(staged.parent, ignore_errors=True)
+            raise ValueError(f"이 앱 버전에서는 설치할 수 없습니다 ({why}).")
 
-    extracted_repo = github_repo
-    raw_repo = str(m.get("repository") or "").strip()
-    if not extracted_repo and raw_repo:
+        # SEC-P0-03 (Q1-a): 내장/카탈로그/검증 파트너로 예약된 ID는 외부 ZIP 및 비공식 저장소에서 덮어쓸 수 없다.
+        reserved_repo = _reserved_addon_repo(aid)
+        if reserved_repo is not None:
+            is_verified_official_gh = (
+                source == "github"
+                and bool(github_repo)
+                and bool(reserved_repo)
+                and github_repo.strip().lower() == reserved_repo.lower()
+            )
+            if not is_verified_official_gh:
+                shutil.rmtree(staged.parent, ignore_errors=True)
+                raise ValueError(
+                    f"공식 또는 인증 파트너로 예약된 애드온 ID('{aid}')는 외부 ZIP이나 비공식 저장소로 덮어쓸 수 없습니다."
+                )
+
         try:
-            parsed = store.parse_github_input(raw_repo)
-            if parsed.get("owner") and parsed.get("repo"):
-                candidate_repo = f"{parsed['owner']}/{parsed['repo']}"
-                # 매니페스트의 미검증 repository 필드가 공식/예약 저장소를 사칭하지 않도록 차단
-                if candidate_repo.lower() not in _reserved_catalog_repos():
-                    extracted_repo = candidate_repo
-        except Exception as ex:
-            logger.debug("매니페스트 내 저장소 파싱 생략: %s", ex)
+            store._swap_in(aid, staged, keep_previous=True)
+        finally:
+            shutil.rmtree(staged.parent, ignore_errors=True)
 
-    state_kw: Dict[str, Any] = {
-        "installed": True,
-        "enabled": True,
-        "installed_version": ver,
-        "installed_at": _now(),
-        "install_source": source,
-    }
-    if extracted_repo:
-        state_kw["github_repo"] = extracted_repo
-    _set_state(aid, **state_kw)
-    _after_code_change(aid)
+        extracted_repo = github_repo
+        raw_repo = str(m.get("repository") or "").strip()
+        if not extracted_repo and raw_repo:
+            try:
+                parsed = store.parse_github_input(raw_repo)
+                if parsed.get("owner") and parsed.get("repo"):
+                    candidate_repo = f"{parsed['owner']}/{parsed['repo']}"
+                    # 매니페스트의 미검증 repository 필드가 공식/예약 저장소를 사칭하지 않도록 차단
+                    if candidate_repo.lower() not in _reserved_catalog_repos():
+                        extracted_repo = candidate_repo
+            except Exception as ex:
+                logger.debug("매니페스트 내 저장소 파싱 생략: %s", ex)
 
-    # 사용자가 저장소 등록을 체크했고 비공식 커뮤니티 저장소인 경우, ZIP/매니페스트/설치 검증이 모두 끝난 뒤 등록한다 (SEC-P2-04)
-    if register_repo and extracted_repo and extracted_repo.lower() not in _reserved_catalog_repos():
-        try:
-            add_custom_repo(extracted_repo, name=str(m.get("name") or aid), auto_registered=True)
-        except Exception as ex:
-            logger.debug("자동 저장소 등록 실패(무시): %s", ex)
+        state_kw: Dict[str, Any] = {
+            "installed": True,
+            "enabled": True,
+            "installed_version": ver,
+            "installed_at": _now(),
+            "install_source": source,
+        }
+        if extracted_repo:
+            state_kw["github_repo"] = extracted_repo
+        _set_state(aid, **state_kw)
+        _after_code_change(aid)
 
-    _call_hook(aid, "on_install")
-    return describe(aid)
+        # 사용자가 저장소 등록을 체크했고 비공식 커뮤니티 저장소인 경우, ZIP/매니페스트/설치 검증이 모두 끝난 뒤 등록한다 (SEC-P2-04)
+        if register_repo and extracted_repo and extracted_repo.lower() not in _reserved_catalog_repos():
+            try:
+                add_custom_repo(extracted_repo, name=str(m.get("name") or aid), auto_registered=True)
+            except Exception as ex:
+                logger.debug("자동 저장소 등록 실패(무시): %s", ex)
+
+        _call_hook(aid, "on_install")
+        set_install_progress(task_id, "done")
+        return describe(aid)
+    except Exception:
+        set_install_progress(task_id, "error")
+        raise
 
 
-def install_from_github(url_or_repo: str) -> Dict[str, Any]:
+def install_from_github(url_or_repo: str, task_id: Optional[str] = None) -> Dict[str, Any]:
     """GitHub 저장소(owner/repo 또는 URL)에서 추가 기능을 내려받아 설치한다."""
     from urllib.parse import urlsplit
-    parsed = store.parse_github_input(url_or_repo)
-    github_repo = f"{parsed['owner']}/{parsed['repo']}" if parsed.get("owner") and parsed.get("repo") else None
-    if not github_repo and parsed.get("type") == "direct_zip":
-        u_parts = [seg for seg in urlsplit(parsed.get("url") or "").path.split("/") if seg]
-        if (urlsplit(parsed.get("url") or "").hostname or "").lower() == "github.com" and len(u_parts) >= 2:
-            github_repo = f"{u_parts[0]}/{u_parts[1]}"
-    data = store.download_from_github(url_or_repo)
-    should_register = bool(github_repo and github_repo.lower() not in _reserved_catalog_repos())
-    return install_from_zip_bytes(data, source="github", github_repo=github_repo, register_repo=should_register)
+    set_install_progress(task_id, "checking")
+    try:
+        parsed = store.parse_github_input(url_or_repo)
+        github_repo = f"{parsed['owner']}/{parsed['repo']}" if parsed.get("owner") and parsed.get("repo") else None
+        if not github_repo and parsed.get("type") == "direct_zip":
+            u_parts = [seg for seg in urlsplit(parsed.get("url") or "").path.split("/") if seg]
+            if (urlsplit(parsed.get("url") or "").hostname or "").lower() == "github.com" and len(u_parts) >= 2:
+                github_repo = f"{u_parts[0]}/{u_parts[1]}"
+        set_install_progress(task_id, "downloading")
+        data = store.download_from_github(
+            url_or_repo,
+            progress_cb=lambda done, total: set_install_progress(task_id, "downloading", bytes_done=done, bytes_total=total),
+        )
+        should_register = bool(github_repo and github_repo.lower() not in _reserved_catalog_repos())
+        return install_from_zip_bytes(data, source="github", github_repo=github_repo, register_repo=should_register, task_id=task_id)
+    except Exception:
+        set_install_progress(task_id, "error")
+        raise
 
 
-def update(addon_id: str) -> Dict[str, Any]:
+def update(addon_id: str, task_id: Optional[str] = None) -> Dict[str, Any]:
     """가장 새 버전(앱에 들어 있는 것·릴리즈 중 쓸 수 있는 것)으로 바꾼다. 지금 버전은 '이전 버전'으로 보관."""
-    if store.dev_mode() and addon_id in bundled_manifests():
-        raise ValueError("개발 모드에서는 앱 폴더의 코드를 바로 씁니다 (업데이트할 것이 없습니다).")
-    st = get_state(addon_id)
-    if not st["installed"]:
-        raise ValueError("설치되어 있지 않습니다.")
-    best = _best(addon_id)
-    if not best or _version_tuple(best["version"]) <= _version_tuple(st["installed_version"]):
-        raise ValueError("이미 가장 새 버전입니다.")
-    from_v = st["installed_version"]
-    m = _put_code(addon_id, best, keep_previous=True)
-    _set_state(addon_id, installed_version=str(m.get("version")))
-    _after_code_change(addon_id)
-    _call_hook(addon_id, "on_update", from_v)
-    return describe(addon_id)
+    set_install_progress(task_id, "checking")
+    try:
+        if store.dev_mode() and addon_id in bundled_manifests():
+            raise ValueError("개발 모드에서는 앱 폴더의 코드를 바로 씁니다 (업데이트할 것이 없습니다).")
+        st = get_state(addon_id)
+        if not st["installed"]:
+            raise ValueError("설치되어 있지 않습니다.")
+        best = _best(addon_id)
+        if not best or _version_tuple(best["version"]) <= _version_tuple(st["installed_version"]):
+            raise ValueError("이미 가장 새 버전입니다.")
+        from_v = st["installed_version"]
+        m = _put_code(addon_id, best, keep_previous=True, task_id=task_id)
+        _set_state(addon_id, installed_version=str(m.get("version")))
+        _after_code_change(addon_id)
+        _call_hook(addon_id, "on_update", from_v)
+        set_install_progress(task_id, "done")
+        return describe(addon_id)
+    except Exception:
+        set_install_progress(task_id, "error")
+        raise
 
 
 def rollback(addon_id: str) -> Dict[str, Any]:

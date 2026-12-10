@@ -881,7 +881,7 @@ function isPaperInCollection(paper, targetColId) {
 }
 
 function selectCollection(collectionId, pushHistory = true) {
-  if (state.currentView === 'reader' && window.WorkspaceTabs
+  if ((state.currentView === 'reader' || state.currentView === 'addon_page') && window.WorkspaceTabs
       && !window.WorkspaceTabs.isSwitching() && !window.WorkspaceTabs.isApplyingHistory()
       && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
     window.WorkspaceTabs.ensureNonReaderTabForNavigation({

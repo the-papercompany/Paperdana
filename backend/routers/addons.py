@@ -13,7 +13,9 @@ Paperdana 애드온 관리 API (v0.10.26).
 """
 
 import logging
+import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -23,10 +25,17 @@ logger = logging.getLogger("paperdana.routers.addons")
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from backend.addons import registry, store
-from backend.routers.common import stream_upload_with_limit, verify_system_admin
+from backend.routers.common import (
+    is_docker_environment,
+    is_local_same_pc,
+    open_path_in_os,
+    stream_upload_with_limit,
+    verify_system_admin,
+)
 
 router = APIRouter(tags=["Add-ons"])
 
@@ -66,6 +75,7 @@ async def install_addon_from_zip_route(
     request: Request,
     file: UploadFile = File(...),
     register_repo: bool = Form(True),
+    task_id: Optional[str] = Form(None),
 ):
     """외부에서 내려받은 애드온 ZIP 파일을 직접 업로드하여 설치한다 (Level 3b)."""
     verify_system_admin(request)
@@ -73,15 +83,16 @@ async def install_addon_from_zip_route(
         raise HTTPException(status_code=400, detail="ZIP 파일만 업로드할 수 있습니다.")
     tmp_path: Optional[Path] = None
     try:
+        registry.set_install_progress(task_id, "extracting")
         with tempfile.NamedTemporaryFile(prefix="pd_addon_", suffix=".zip", delete=False) as tf:
             tmp_path = Path(tf.name)
         await stream_upload_with_limit(file, tmp_path, store.MAX_ZIP_BYTES, require_pdf_magic=False)
 
-        def _install_zip_sync(zip_file_path: Path, reg_repo: bool):
+        def _install_zip_sync(zip_file_path: Path, reg_repo: bool, tid: Optional[str]):
             content = zip_file_path.read_bytes()
-            return registry.install_from_zip_bytes(content, register_repo=reg_repo)
+            return registry.install_from_zip_bytes(content, register_repo=reg_repo, task_id=tid)
 
-        addon = await run_in_threadpool(_install_zip_sync, tmp_path, register_repo)
+        addon = await run_in_threadpool(_install_zip_sync, tmp_path, register_repo, task_id)
         return {"addon": addon}
     except HTTPException:
         raise
@@ -98,6 +109,11 @@ async def install_addon_from_zip_route(
 
 class InstallFromGithubRequest(BaseModel):
     url: str
+    task_id: Optional[str] = None
+
+
+class InstallTaskRequest(BaseModel):
+    task_id: Optional[str] = None
 
 
 class AddCustomRepoRequest(BaseModel):
@@ -139,6 +155,12 @@ def delete_addon_repo_route(owner: str, repo: str, request: Request):
         raise HTTPException(status_code=500, detail=f"저장소 삭제 중 오류가 발생했습니다: {e}")
 
 
+@router.get("/api/addons/install-progress/{task_id}")
+def get_addon_install_progress_route(task_id: str):
+    """진행 중인 애드온 설치·업데이트 작업의 단계와 바이트 진행률을 조회한다 (Level 2)."""
+    return registry.get_install_progress(task_id)
+
+
 @router.post("/api/addons/install-from-github")
 def install_addon_from_github_route(request: Request, body: InstallFromGithubRequest):
     """GitHub 저장소(owner/repo 또는 URL)에서 추가 기능을 내려받아 설치한다 (Level 3b)."""
@@ -147,7 +169,7 @@ def install_addon_from_github_route(request: Request, body: InstallFromGithubReq
     if not url:
         raise HTTPException(status_code=400, detail="GitHub 저장소 주소 또는 owner/repo를 입력해 주세요.")
     try:
-        addon = registry.install_from_github(url)
+        addon = registry.install_from_github(url, task_id=body.task_id)
         return {"addon": addon}
     except ValueError as e:
         logger.warning("[Addons] GitHub 설치 거부: %s", e)
@@ -159,11 +181,11 @@ def install_addon_from_github_route(request: Request, body: InstallFromGithubReq
 
 
 @router.post("/api/addons/{addon_id}/install")
-def install_addon_route(addon_id: str, request: Request):
+def install_addon_route(addon_id: str, request: Request, body: Optional[InstallTaskRequest] = None):
     verify_system_admin(request)
     _known(addon_id)
     try:
-        return {"addon": registry.install(addon_id)}
+        return {"addon": registry.install(addon_id, task_id=body.task_id if body else None)}
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -194,12 +216,12 @@ class UninstallRequest(BaseModel):
 
 
 @router.post("/api/addons/{addon_id}/update")
-def update_addon_route(addon_id: str, request: Request):
+def update_addon_route(addon_id: str, request: Request, body: Optional[InstallTaskRequest] = None):
     """가장 새 버전으로 바꾼다(지금 버전은 '이전 버전'으로 보관). 3b."""
     verify_system_admin(request)
     _known(addon_id)
     try:
-        return {"addon": registry.update(addon_id)}
+        return {"addon": registry.update(addon_id, task_id=body.task_id if body else None)}
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -213,6 +235,68 @@ def rollback_addon_route(addon_id: str, request: Request):
         return {"addon": registry.rollback(addon_id)}
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.get("/api/addons/{addon_id}/data-summary")
+def addon_data_summary_route(addon_id: str, request: Request):
+    """애드온이 현재 서재 전용 폴더(<서재>/addons/<id>/)에 남긴 데이터 요약을 반환한다 (3b)."""
+    verify_system_admin(request)
+    _known(addon_id)
+    summary = registry.library_data_summary(addon_id)
+    return {
+        "exists": bool(summary["exists"]),
+        "file_count": int(summary["file_count"]),
+        "total_bytes": int(summary["total_bytes"]),
+        "is_local": bool(is_local_same_pc(request)),
+    }
+
+
+@router.post("/api/addons/{addon_id}/data/open-folder")
+def open_addon_data_folder_route(addon_id: str, request: Request):
+    """서버 PC 로컬 접속일 때만 애드온 서재 데이터 폴더(<서재>/addons/<id>/)를 OS 탐색기로 연다."""
+    if not is_local_same_pc(request):
+        raise HTTPException(status_code=403, detail="데이터 폴더 열기는 서버 PC 로컬 접속에서만 사용할 수 있습니다.")
+    _known(addon_id)
+    if is_docker_environment():
+        raise HTTPException(status_code=400, detail="컨테이너(Docker) 환경에서는 탐색기를 열 수 없습니다.")
+    summary = registry.library_data_summary(addon_id)
+    target_dir: Optional[Path] = summary.get("dir")
+    if not target_dir or not target_dir.is_dir():
+        raise HTTPException(status_code=404, detail="애드온 서재 데이터 폴더를 찾을 수 없습니다.")
+    try:
+        if sys.platform not in ("win32", "darwin") and not (
+            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        ):
+            raise HTTPException(status_code=400, detail="GUI 디스플레이가 없는 환경에서는 탐색기를 열 수 없습니다.")
+        open_path_in_os(target_dir)
+        return {"status": "success"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"폴더 열기 실패: {e}")
+
+
+@router.get("/api/addons/{addon_id}/data/backup")
+def download_addon_data_backup_route(addon_id: str, request: Request):
+    """애드온 서재 데이터 폴더(<서재>/addons/<id>/)를 ZIP으로 묶어 내려준다 (3b)."""
+    verify_system_admin(request)
+    _known(addon_id)
+    try:
+        tmp_zip = registry.create_library_data_backup_zip(addon_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"데이터 압축 실패: {e}")
+
+    def _cleanup(p: Path) -> None:
+        p.unlink(missing_ok=True)
+
+    return FileResponse(
+        path=str(tmp_zip),
+        media_type="application/zip",
+        filename=f"{addon_id}-library-data.zip",
+        background=BackgroundTask(_cleanup, tmp_zip),
+    )
 
 
 @router.post("/api/addons/{addon_id}/uninstall")

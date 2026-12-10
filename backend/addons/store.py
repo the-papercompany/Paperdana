@@ -108,26 +108,48 @@ def _validate_allowed_https_url(url: str):
     return parsed
 
 
-def _read_response_bounded(r: Any, max_bytes: int = MAX_ZIP_BYTES) -> bytes:
+def _emit_progress(progress_cb: Optional[Any], done: int, total: int) -> None:
+    if not callable(progress_cb):
+        return
+    try:
+        progress_cb(done, total)
+    except Exception as exc:
+        logger.debug("[Addons] progress callback skipped: %s", exc)
+
+
+def _read_response_bounded(
+    r: Any,
+    max_bytes: int = MAX_ZIP_BYTES,
+    progress_cb: Optional[Any] = None,
+    total_hint: int = 0,
+) -> bytes:
     """스트리밍 응답에서 Content-Length 및 누적 바이트 상한을 즉시 검사하고 초과 시 소켓을 닫는다 (SEC-P1-02)."""
     headers = getattr(r, "headers", None)
+    header_total = 0
     if isinstance(headers, Mapping):
         cl_raw = headers.get("Content-Length") or headers.get("content-length")
         if cl_raw is not None:
             try:
-                if int(str(cl_raw).strip()) > max_bytes:
+                parsed_cl = int(str(cl_raw).strip())
+                if parsed_cl > max_bytes:
                     close_fn = getattr(r, "close", None)
                     if callable(close_fn):
                         close_fn()
                     raise ValueError("애드온 파일이 너무 큽니다.")
+                if parsed_cl > 0:
+                    header_total = parsed_cl
             except ValueError as exc:
                 if "너무 큽니다" in str(exc):
                     raise
+
+    total_expected = header_total if header_total > 0 else max(0, int(total_hint or 0))
+    _emit_progress(progress_cb, 0, total_expected)
 
     iter_fn = getattr(r, "iter_content", None)
     if callable(iter_fn):
         buf = bytearray()
         got_bytes = False
+        last_reported = 0
         try:
             for chunk in iter_fn(chunk_size=65536):
                 if not chunk or not isinstance(chunk, (bytes, bytearray, memoryview)):
@@ -136,6 +158,9 @@ def _read_response_bounded(r: Any, max_bytes: int = MAX_ZIP_BYTES) -> bytes:
                 buf.extend(chunk)
                 if len(buf) > max_bytes:
                     raise ValueError("애드온 파일이 너무 큽니다.")
+                if callable(progress_cb) and (len(buf) - last_reported >= 131072 or (total_expected and len(buf) >= total_expected)):
+                    last_reported = len(buf)
+                    _emit_progress(progress_cb, len(buf), total_expected)
         finally:
             close_fn = getattr(r, "close", None)
             if callable(close_fn):
@@ -144,6 +169,8 @@ def _read_response_bounded(r: Any, max_bytes: int = MAX_ZIP_BYTES) -> bytes:
                 except Exception as ce:
                     logger.debug("[Addons] response close skipped: %s", ce)
         if got_bytes:
+            if len(buf) != last_reported:
+                _emit_progress(progress_cb, len(buf), total_expected or len(buf))
             return bytes(buf)
         # Never invoke a lazy `.content` @property on streaming HTTP responses (prevents eager buffering/OOM);
         # only fall back for mock/fake response objects that store raw bytes directly in `__dict__`.
@@ -152,6 +179,7 @@ def _read_response_bounded(r: Any, max_bytes: int = MAX_ZIP_BYTES) -> bytes:
             if isinstance(raw_content, (bytes, bytearray, memoryview)):
                 if len(raw_content) > max_bytes:
                     raise ValueError("애드온 파일이 너무 큽니다.")
+                _emit_progress(progress_cb, len(raw_content), total_expected or len(raw_content))
                 return bytes(raw_content)
         return b""
 
@@ -160,6 +188,7 @@ def _read_response_bounded(r: Any, max_bytes: int = MAX_ZIP_BYTES) -> bytes:
         return b""
     if len(raw_content) > max_bytes:
         raise ValueError("애드온 파일이 너무 큽니다.")
+    _emit_progress(progress_cb, len(raw_content), total_expected or len(raw_content))
     return bytes(raw_content)
 
 
@@ -1271,7 +1300,7 @@ def catalog_repo_errors() -> List[Dict[str, Any]]:
     return list(raw) if isinstance(raw, list) else []
 
 
-def download(item: Dict[str, Any]) -> bytes:
+def download(item: Dict[str, Any], progress_cb: Optional[Any] = None) -> bytes:
     token = _token()
 
     # GitHub zipball 또는 외부 GitHub 릴리즈인 경우
@@ -1280,7 +1309,7 @@ def download(item: Dict[str, Any]) -> bytes:
         tag = item.get("tag")
         if repo:
             target = f"https://github.com/{repo}/releases/tag/{tag}" if tag else f"https://github.com/{repo}"
-            return download_from_github(target)
+            return download_from_github(target, progress_cb=progress_cb)
         if item.get("asset_api_url"):
             r = _safe_github_download(
                 item["asset_api_url"],
@@ -1290,7 +1319,7 @@ def download(item: Dict[str, Any]) -> bytes:
                 stream=True,
             )
             if r.status_code == 200:
-                return _read_response_bounded(r, MAX_ZIP_BYTES)
+                return _read_response_bounded(r, MAX_ZIP_BYTES, progress_cb=progress_cb, total_hint=int(item.get("size") or 0))
             close_fn = getattr(r, "close", None)
             if callable(close_fn):
                 close_fn()
@@ -1344,7 +1373,7 @@ def download(item: Dict[str, Any]) -> bytes:
         if callable(close_fn):
             close_fn()
         raise ValueError(f"애드온 파일을 내려받지 못했습니다 (HTTP {r.status_code}).")
-    data = _read_response_bounded(r, MAX_ZIP_BYTES)
+    data = _read_response_bounded(r, MAX_ZIP_BYTES, progress_cb=progress_cb, total_hint=int(item.get("size") or 0))
     if hashlib.sha256(data).hexdigest() != item["sha256"]:
         raise ValueError("내려받은 파일의 확인값(sha256)이 맞지 않습니다. 다시 시도해 주세요.")
     return data
@@ -1413,7 +1442,7 @@ def parse_github_input(target: str) -> Dict[str, Any]:
     return {"type": "repo", "owner": owner, "repo": repo, "tag": tag}
 
 
-def download_from_github(target: str) -> bytes:
+def download_from_github(target: str, progress_cb: Optional[Any] = None) -> bytes:
     """GitHub 저장소 또는 릴리즈에서 애드온 ZIP 바이너리를 내려받는다."""
     import requests
 
@@ -1431,7 +1460,7 @@ def download_from_github(target: str) -> bytes:
                 if callable(close_fn):
                     close_fn()
                 raise ValueError(f"파일을 내려받지 못했습니다 (HTTP {r.status_code}): {url}")
-            data = _read_response_bounded(r, MAX_ZIP_BYTES)
+            data = _read_response_bounded(r, MAX_ZIP_BYTES, progress_cb=progress_cb)
         except requests.RequestException as e:
             raise ValueError(f"다운로드 중 네트워크 오류가 발생했습니다: {e}")
         return data
@@ -1442,6 +1471,7 @@ def download_from_github(target: str) -> bytes:
 
     download_url = None
     down_accept = "application/vnd.github+json"
+    asset_size_hint = 0
 
     # 2. Releases API 조회
     api_url = (
@@ -1458,6 +1488,7 @@ def download_from_github(target: str) -> bytes:
                 assets = rel.get("assets") or []
                 zip_assets = [a for a in assets if isinstance(a, dict) and str(a.get("name", "")).lower().endswith(".zip")]
                 if zip_assets:
+                    asset_size_hint = int(zip_assets[0].get("size") or 0)
                     if token and zip_assets[0].get("url"):
                         download_url = zip_assets[0].get("url")
                         down_accept = "application/octet-stream"
@@ -1478,21 +1509,21 @@ def download_from_github(target: str) -> bytes:
     try:
         r_down = _safe_github_download(download_url, token=token, accept=down_accept, timeout=60, stream=True)
         if r_down.status_code == 200:
-            data = _read_response_bounded(r_down, MAX_ZIP_BYTES)
+            data = _read_response_bounded(r_down, MAX_ZIP_BYTES, progress_cb=progress_cb, total_hint=asset_size_hint)
         else:
             close_fn = getattr(r_down, "close", None)
             if callable(close_fn):
                 close_fn()
             r_main = _safe_github_download(f"https://github.com/{owner}/{repo}/archive/refs/heads/main.zip", token=token, timeout=60, stream=True)
             if r_main.status_code == 200:
-                data = _read_response_bounded(r_main, MAX_ZIP_BYTES)
+                data = _read_response_bounded(r_main, MAX_ZIP_BYTES, progress_cb=progress_cb)
             else:
                 close_main = getattr(r_main, "close", None)
                 if callable(close_main):
                     close_main()
                 r_master = _safe_github_download(f"https://github.com/{owner}/{repo}/archive/refs/heads/master.zip", token=token, timeout=60, stream=True)
                 if r_master.status_code == 200:
-                    data = _read_response_bounded(r_master, MAX_ZIP_BYTES)
+                    data = _read_response_bounded(r_master, MAX_ZIP_BYTES, progress_cb=progress_cb)
                 else:
                     close_master = getattr(r_master, "close", None)
                     if callable(close_master):

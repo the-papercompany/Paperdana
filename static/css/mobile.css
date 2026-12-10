@@ -3218,6 +3218,10 @@ html[data-can-edit-notes="0"] .md-toolbar-host-mobile {
 
 .detail-att-ext {
   padding: 2px 6px;
+  max-width: 108px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: var(--surface-control);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-paper-xs);

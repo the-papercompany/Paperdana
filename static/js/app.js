@@ -424,7 +424,8 @@ window.addEventListener('beforeunload', (e) => {
     ? hasAnyUnsavedReaderAnnotations()
     : ((typeof hasUnsavedReaderAnnotations === 'function') && hasUnsavedReaderAnnotations());
   const hasUnsavedSettings = (typeof hasSettingsChanged === 'function') && hasSettingsChanged({ includeBackgroundTab: true });
-  if (hasUnsavedAnnotations || hasUnsavedSettings) {
+  const hasUnsavedAddonPage = !!(window.Addons && typeof window.Addons.hasAnyDirtyPage === 'function' && window.Addons.hasAnyDirtyPage());
+  if (hasUnsavedAnnotations || hasUnsavedSettings || hasUnsavedAddonPage) {
     e.preventDefault();
     e.returnValue = '';
     return '';
@@ -1141,6 +1142,7 @@ const dom = {
   settingLeftSidebarSegment: document.getElementById('settingLeftSidebarSegment'),
   settingRightSidebarSegment: document.getElementById('settingRightSidebarSegment'),
   settingAutoExpandRightSidebarSegment: document.getElementById('settingAutoExpandRightSidebarSegment'),
+  settingTopBarModeSegment: document.getElementById('settingTopBarModeSegment'),
   settingTabBarStateSegment: document.getElementById('settingTabBarStateSegment'),
   settingTabBarLabelModeSegment: document.getElementById('settingTabBarLabelModeSegment'),
   settingMiniRailSegment: document.getElementById('settingMiniRailSegment'),
@@ -1347,9 +1349,81 @@ function syncSidebarEdgeFABVisibility() {
   if (dom.rightHiddenSearchFAB) {
     dom.rightHiddenSearchFAB.style.display = (rightStage === 3 && state.currentView !== 'reader') ? 'flex' : 'none';
   }
+  const topbarRestoreFab = document.getElementById('topbarRestoreFAB');
+  if (topbarRestoreFab) {
+    topbarRestoreFab.hidden = (getTopBarMode() !== 'off' || state.currentView === 'reader');
+  }
   if (typeof updateQuickSidebarFABUI === 'function') updateQuickSidebarFABUI();
 }
 window.syncSidebarEdgeFABVisibility = syncSidebarEdgeFABVisibility;
+
+// 상단 도킹바 표시 모드 ('on' 기본값 | 'auto' 자동 | 'off' 끄기)
+const TOPBAR_MODE_KEY = 'paperdana_topbar_mode';
+const TOPBAR_PREV_ACTIVE_KEY = 'paperdana_topbar_prev_active';
+
+function normalizeTopBarMode(raw) {
+  return (raw === 'auto' || raw === 'off') ? raw : 'on';
+}
+
+function getTopBarMode() {
+  const attr = document.documentElement.getAttribute('data-topbar-mode');
+  if (attr === 'auto' || attr === 'off') return attr;
+  try {
+    return normalizeTopBarMode(localStorage.getItem(TOPBAR_MODE_KEY));
+  } catch (_) {
+    return 'on';
+  }
+}
+
+function setTopBarMode(mode, persist = true) {
+  const next = normalizeTopBarMode(mode);
+  if (next === 'on') {
+    document.documentElement.removeAttribute('data-topbar-mode');
+  } else {
+    document.documentElement.setAttribute('data-topbar-mode', next);
+  }
+  if (next !== 'auto') {
+    document.querySelectorAll('.is-topbar-open').forEach(el => el.classList.remove('is-topbar-open'));
+  }
+  if (persist) {
+    try {
+      if (next === 'on') localStorage.removeItem(TOPBAR_MODE_KEY);
+      else localStorage.setItem(TOPBAR_MODE_KEY, next);
+      if (next === 'on' || next === 'auto') {
+        localStorage.setItem(TOPBAR_PREV_ACTIVE_KEY, next);
+      }
+    } catch (_) {}
+  }
+  if (dom.settingTopBarModeSegment) {
+    dom.settingTopBarModeSegment.querySelectorAll('.btn-segment').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.topbarMode === next);
+    });
+  }
+  const tipLabel = next === 'auto' ? '상단 도킹바 켜기' : '상단 도킹바 끄기';
+  document.querySelectorAll('[data-topbar-hide]').forEach(btn => {
+    btn.setAttribute('aria-label', tipLabel);
+    btn.setAttribute('data-tooltip', tipLabel);
+  });
+  const restoreFab = document.getElementById('topbarRestoreFAB');
+  if (restoreFab) {
+    restoreFab.hidden = (next !== 'off' || state.currentView === 'reader');
+  }
+}
+
+function restoreTopBarFromFAB() {
+  let prev = 'on';
+  try {
+    const savedPrev = localStorage.getItem(TOPBAR_PREV_ACTIVE_KEY);
+    if (savedPrev === 'auto' || savedPrev === 'on') prev = savedPrev;
+  } catch (_) {}
+  setTopBarMode(prev, true);
+}
+
+window.PaperdanaTopBar = {
+  getMode: getTopBarMode,
+  setMode: setTopBarMode,
+  restore: restoreTopBarFromFAB,
+};
 
 /* ==========================================================================
    Initialization & Event Listeners
@@ -3743,7 +3817,7 @@ function initQuickViewFAB() {
     dom.btnFabOpenSettings.addEventListener('click', (e) => {
       e.stopPropagation();
       if (dom.quickViewFAB) dom.quickViewFAB.classList.remove('expanded');
-      if (state.currentView === 'reader' && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
+      if ((state.currentView === 'reader' || state.currentView === 'addon_page') && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
         window.WorkspaceTabs.ensureNonReaderTabForNavigation({ view: 'settings' });
         return;
       }
@@ -6752,6 +6826,10 @@ function initEventListeners() {
       ensureInspectorHeaderCloseBtn();
       return;
     }
+    // 애드온 탭 페이지: 우측 사이드바를 펼치면 해당 애드온의 기본 인스펙터(목록 등)와 연동한다
+    if (state.currentView === 'addon_page' && window.Addons && typeof window.Addons.ensurePageInspector === 'function') {
+      if (window.Addons.ensurePageInspector()) return;
+    }
     // 그 밖의 화면: 논문 정보는 보여 주지 않는다 (서가 문맥이 낡은 채 남지 않게, v0.10.4)
     if (state.currentView !== 'library') {
       renderInspectorFooter(null);
@@ -6853,7 +6931,7 @@ function initEventListeners() {
   window.renderRightSidebarInspector = renderRightSidebarInspector;
   if (dom.settingsMiniBtn) {
     dom.settingsMiniBtn.addEventListener('click', () => {
-      if (state.currentView === 'reader' && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
+      if ((state.currentView === 'reader' || state.currentView === 'addon_page') && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
         window.WorkspaceTabs.ensureNonReaderTabForNavigation({ view: 'settings' });
         return;
       }
@@ -7353,7 +7431,7 @@ function initEventListeners() {
         window.WorkspaceTabs.openNewTab({ view: 'settings' });
         return;
       }
-      if (state.currentView === 'reader' && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
+      if ((state.currentView === 'reader' || state.currentView === 'addon_page') && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
         window.WorkspaceTabs.ensureNonReaderTabForNavigation({ view: 'settings' });
         return;
       }
@@ -7383,7 +7461,7 @@ function initEventListeners() {
         window.WorkspaceTabs.openNewTab({ view: 'addons' });
         return;
       }
-      if (state.currentView === 'reader' && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
+      if ((state.currentView === 'reader' || state.currentView === 'addon_page') && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
         window.WorkspaceTabs.ensureNonReaderTabForNavigation({ view: 'addons' });
         return;
       }
@@ -7404,7 +7482,7 @@ function initEventListeners() {
   const btnNavAddonsMini = document.getElementById('btnNavAddonsMini');
   if (btnNavAddonsMini) {
     btnNavAddonsMini.addEventListener('click', () => {
-      if (state.currentView === 'reader' && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
+      if ((state.currentView === 'reader' || state.currentView === 'addon_page') && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
         window.WorkspaceTabs.ensureNonReaderTabForNavigation({ view: 'addons' });
         return;
       }
@@ -7429,7 +7507,7 @@ function initEventListeners() {
         window.WorkspaceTabs.openNewTab({ view: 'help', management: { helpTab: 'general' } });
         return;
       }
-      if (state.currentView === 'reader' && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
+      if ((state.currentView === 'reader' || state.currentView === 'addon_page') && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
         window.WorkspaceTabs.ensureNonReaderTabForNavigation({ view: 'help', management: { helpTab: 'general' } });
         return;
       }
@@ -7450,7 +7528,7 @@ function initEventListeners() {
   const btnNavHelpMini = document.getElementById('btnNavHelpMini');
   if (btnNavHelpMini) {
     btnNavHelpMini.addEventListener('click', () => {
-      if (state.currentView === 'reader' && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
+      if ((state.currentView === 'reader' || state.currentView === 'addon_page') && window.WorkspaceTabs && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
         window.WorkspaceTabs.ensureNonReaderTabForNavigation({ view: 'help', management: { helpTab: 'general' } });
         return;
       }
@@ -7760,6 +7838,70 @@ function initEventListeners() {
       dom.btnFabSidebarAutoExpand?.classList.toggle('active', enabled);
     });
   }
+
+  // Top Docking Bar Display Mode (끄기 / 자동 / 켜기), Hide (chevron-up) & Restore FAB (chevron-down)
+  const initialTopBarMode = (() => {
+    try { return normalizeTopBarMode(localStorage.getItem(TOPBAR_MODE_KEY)); } catch (_) { return 'on'; }
+  })();
+  setTopBarMode(initialTopBarMode, false);
+
+  if (dom.settingTopBarModeSegment) {
+    dom.settingTopBarModeSegment.addEventListener('click', (e) => {
+      const btn = e.target.closest('.btn-segment');
+      if (!btn || !btn.dataset.topbarMode) return;
+      setTopBarMode(btn.dataset.topbarMode, true);
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    const hideBtn = e.target.closest('[data-topbar-hide]');
+    if (hideBtn) {
+      e.stopPropagation();
+      const cur = getTopBarMode();
+      setTopBarMode(cur === 'auto' ? 'on' : 'off', true);
+    }
+  });
+
+  const btnTopbarRestoreAuto = document.getElementById('btnTopbarRestoreAuto');
+  if (btnTopbarRestoreAuto) {
+    btnTopbarRestoreAuto.addEventListener('click', () => {
+      setTopBarMode('auto', true);
+    });
+  }
+
+  const btnTopbarRestore = document.getElementById('btnTopbarRestore');
+  if (btnTopbarRestore) {
+    btnTopbarRestore.addEventListener('click', () => {
+      setTopBarMode('on', true);
+    });
+  }
+
+  // '자동' 모드 hover 유지 여유(180ms) — 동적으로 생성되는 애드온 탭(.addon-page-bar-wrap) 포함
+  const TOPBAR_WRAP_SEL = '.shelf-bar-wrap, .detail-bar-wrap, .settings-bar-wrap';
+  const topbarLeaveTimers = new WeakMap();
+  document.addEventListener('pointerover', (e) => {
+    if (getTopBarMode() !== 'auto') return;
+    const wrap = e.target.closest(TOPBAR_WRAP_SEL);
+    if (!wrap) return;
+    const prevTimer = topbarLeaveTimers.get(wrap);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      topbarLeaveTimers.delete(wrap);
+    }
+    wrap.classList.add('is-topbar-open');
+  });
+  document.addEventListener('pointerout', (e) => {
+    if (getTopBarMode() !== 'auto') return;
+    const wrap = e.target.closest(TOPBAR_WRAP_SEL);
+    if (!wrap) return;
+    if (e.relatedTarget && wrap.contains(e.relatedTarget)) return;
+    const prevTimer = topbarLeaveTimers.get(wrap);
+    if (prevTimer) clearTimeout(prevTimer);
+    topbarLeaveTimers.set(wrap, setTimeout(() => {
+      topbarLeaveTimers.delete(wrap);
+      wrap.classList.remove('is-topbar-open');
+    }, 180));
+  });
 
   // Settings Bottom Tab Bar State Segment Buttons (숨김 / 기본)
   if (dom.settingTabBarStateSegment) {
@@ -8200,7 +8342,7 @@ window.syncShelfRecentScopeUI = syncShelfRecentScopeUI;
 
 function selectRecentRead(enable = true, pushHistory = true) {
   const nextRecent = !!enable;
-  if (state.currentView === 'reader' && window.WorkspaceTabs
+  if ((state.currentView === 'reader' || state.currentView === 'addon_page') && window.WorkspaceTabs
       && !window.WorkspaceTabs.isSwitching() && !window.WorkspaceTabs.isApplyingHistory()
       && typeof window.WorkspaceTabs.ensureNonReaderTabForNavigation === 'function') {
     window.WorkspaceTabs.ensureNonReaderTabForNavigation({

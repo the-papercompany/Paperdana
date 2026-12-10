@@ -341,8 +341,8 @@
     let updateBtn = '';
     const pending = pendingActions.get(a.id);
     if (pending && (pending.action === 'update' || pending.action === 'install')) {
-      const text = pending.action === 'update' ? '업데이트 중...' : '설치 중...';
-      updateBtn = `<button type="button" class="btn btn-primary btn-sm btn-addon-action btn-addon-update is-pending" disabled>${lucide('loader-circle')}<span>${text}</span></button>`;
+      const text = pending.label || (pending.action === 'update' ? '업데이트 중...' : '설치 중...');
+      updateBtn = `<button type="button" class="btn btn-primary btn-sm btn-addon-action btn-addon-update is-pending" disabled>${lucide('loader-circle')}<span>${esc(text)}</span></button>`;
     } else if (a.dev_mode && !(typeof state !== 'undefined' && state.hideDebugUi) && document.documentElement.dataset.hideDebugUi !== '1') {
       updateBtn = `<span class="addon-dev-badge" data-tooltip="개발 모드 — 앱 폴더의 코드를 바로 씁니다">${lucide('check', 13)}<span>개발 모드</span></span>`;
     } else if (a.update_available) {
@@ -673,8 +673,8 @@
     }
     const pending = pendingActions.get(a.id);
     if (pending && (pending.action === 'update' || pending.action === 'install')) {
-      const text = pending.action === 'update' ? '업데이트 중...' : '설치 중...';
-      return `<button type="button" class="btn btn-primary btn-sm btn-addon-install is-pending" disabled>${lucide('loader-circle', 14)}<span>${text}</span></button>`;
+      const text = pending.label || (pending.action === 'update' ? '업데이트 중...' : '설치 중...');
+      return `<button type="button" class="btn btn-primary btn-sm btn-addon-install is-pending" disabled>${lucide('loader-circle', 14)}<span>${esc(text)}</span></button>`;
     }
     if (a.installed && a.update_available && !a.dev_mode) {
       return `<button type="button" class="btn btn-primary btn-sm btn-addon-install btn-addon-update" data-addon-act="update" data-tooltip="${esc(a.installed_version)} → ${esc(a.latest_version)}">${lucide('download')}<span>${esc(a.latest_version)} 업데이트</span></button>`;
@@ -736,11 +736,11 @@
 
   function _formatRepoErr(e) {
     const st = Number(e && e.status) || 0;
-    if (st === 401) return '인증 정보를 확인해 주세요 (401)';
-    if (st === 403) return '접근 권한이 없거나 요청 한도를 초과했습니다 (403)';
+    if (st === 401) return '저장소 인증 정보를 확인해 주세요 (401)';
+    if (st === 403) return '저장소 접근 권한이 없거나 요청 한도를 초과했습니다 (403)';
     if (st === 404) return '저장소를 찾을 수 없거나 접근 권한이 없습니다 (404)';
-    if (st > 0) return `새 버전을 확인하지 못했습니다 (${st})`;
-    return '새 버전을 확인하지 못했습니다 (네트워크 오류)';
+    if (st > 0) return `저장소를 불러오지 못했습니다 (HTTP ${st})`;
+    return '저장소에 연결하지 못했습니다 (네트워크 오류)';
   }
 
   function _repoSourceLabel(e) {
@@ -789,15 +789,15 @@
         return '';
       }
       if (visibleRepoErrs.length > 0) {
-        headline = '새 버전을 확인하지 못했습니다.';
+        headline = '애드온 저장소를 불러오지 못했습니다.';
         showList = true;
       } else if (hasBundledAddons && catalog.error === 'network' && repoErrs.length === 0) {
         return '';
       } else {
-        headline = '새 버전을 확인하지 못했습니다 (인터넷 연결을 확인해 주세요).';
+        headline = '애드온 저장소에 연결하지 못했습니다 (인터넷 연결을 확인해 주세요).';
       }
     } else if (visibleRepoErrs.length > 0) {
-      headline = '일부 저장소의 새 버전을 확인하지 못했습니다.';
+      headline = '일부 애드온 저장소를 불러오지 못했습니다.';
       showList = true;
     } else {
       return '';
@@ -819,14 +819,16 @@
       ? `<ul class="addon-catalog-note-list">${visibleRepoErrs.map((e) => {
         const srcLabel = _repoSourceLabel(e);
         const actionsHtml = _repoActionsHtml(e);
+        const reasonTip = _formatRepoErr(e);
         return `
           <li class="addon-catalog-note-item">
             <div class="addon-catalog-note-item-main">
               <div class="addon-catalog-note-item-repo">
+                <span class="settings-sub-bullet" aria-hidden="true">•</span>
                 <strong>${esc(e.repo)}</strong>
                 ${srcLabel ? `<span class="addon-catalog-note-source">${esc(srcLabel)}</span>` : ''}
+                <span class="settings-row-info addon-catalog-note-info" tabindex="0" role="img" aria-label="${esc(reasonTip)}" data-tooltip="${esc(reasonTip)}">${lucide('info', 13)}</span>
               </div>
-              <div class="addon-catalog-note-item-reason">${esc(_formatRepoErr(e))}</div>
             </div>
             ${actionsHtml ? `<div class="addon-catalog-note-item-actions">${actionsHtml}</div>` : ''}
           </li>`;
@@ -1111,7 +1113,10 @@
     if (fullInner) fullInner.classList.remove('is-reader-notes-mode');
     if (readerSlot) readerSlot.hidden = true;
     const host = contentEl();
-    if (host) host.scrollTop = 0;
+    if (host) {
+      host.scrollTop = 0;
+      host.dataset.addonPanelKind = def.kind || '';
+    }
     if (stage() !== 1) setStage(1);
     paintPanel();
     syncPageBarUtilStates();
@@ -1122,6 +1127,8 @@
 
   function finishClosePanelFallback(p) {
     document.documentElement.removeAttribute('data-addon-overlay');
+    const panelHost = contentEl();
+    if (panelHost) delete panelHost.dataset.addonPanelKind;
     renderFooter();
     syncPageBarUtilStates();
     if (onView()) {
@@ -1153,6 +1160,8 @@
     if (typeof p.onClose === 'function') { try { p.onClose(); } catch (e) { console.debug('[Addons] onClose', e); } }
     if (silent) {
       document.documentElement.removeAttribute('data-addon-overlay');
+      const panelHost = contentEl();
+      if (panelHost) delete panelHost.dataset.addonPanelKind;
       renderFooter();
       syncPageBarUtilStates();
       return;
@@ -1323,7 +1332,7 @@
 
       let actionFooterBtns = [];
       if (pending && (pending.action === 'update' || pending.action === 'install')) {
-        const text = pending.action === 'update' ? '업데이트 중...' : '설치 중...';
+        const text = pending.label || (pending.action === 'update' ? '업데이트 중...' : '설치 중...');
         actionFooterBtns = [{ label: text, kind: 'primary', pending: true, icon: 'loader-circle' }];
       } else {
         if (canInstall) actionFooterBtns.push({ label: '설치', kind: 'primary', onClick: () => confirmAndRun(cur, 'install') });
@@ -1515,6 +1524,10 @@
           global.WorkspaceTabs.closeTab(entry.tabId);
         }
       },
+      setInspector(fn) {
+        if (!pagePanes.has(entry.tabId)) return;
+        entry.openInspectorFn = (typeof fn === 'function') ? fn : null;
+      },
       isAlive() {
         return !!(pagePanes.has(entry.tabId) && entry.paneEl && entry.paneEl.isConnected);
       },
@@ -1529,13 +1542,17 @@
       ? 'canvas'
       : 'document';
     const wantToolbar = ws && typeof ws.toolbar === 'boolean' ? ws.toolbar : true;
+    const toolbarMode = ((ws && ws.toolbar_mode === 'docked') || (impl && impl.pageView && impl.pageView.toolbar_mode === 'docked'))
+      ? 'docked'
+      : 'overlay';
     entry.layout = layout;
     entry.toolbar = wantToolbar;
+    entry.toolbarMode = toolbarMode;
 
     const title = getPageDefaultTitle(entry.addonId) || entry.addonId;
     const hasSettings = !!(a && a.has_settings);
     const paneEl = document.createElement('div');
-    paneEl.className = `addon-page-pane is-${layout} addon-${entry.addonId}`;
+    paneEl.className = `addon-page-pane is-${layout}${toolbarMode === 'docked' ? ' is-docked-bar' : ''} addon-${entry.addonId}`;
     paneEl.dataset.addonPageTab = entry.tabId;
     paneEl.dataset.addonId = entry.addonId;
 
@@ -1558,6 +1575,11 @@
                 ${lucide('info', 15)}
               </button>
               ${hasSettings ? `<button type="button" class="btn-addon-page-util" data-addon-page-util="settings" aria-label="설정" data-tooltip="설정">${lucide('bolt', 15)}</button>` : ''}
+              <div class="top-fabar-divider" aria-hidden="true"></div>
+              <button type="button" class="btn-topbar-hide" data-topbar-hide="1" aria-label="${(global.PaperdanaTopBar && global.PaperdanaTopBar.getMode && global.PaperdanaTopBar.getMode() === 'auto') ? '상단 도킹바 켜기' : '상단 도킹바 끄기'}" data-tooltip="${(global.PaperdanaTopBar && global.PaperdanaTopBar.getMode && global.PaperdanaTopBar.getMode() === 'auto') ? '상단 도킹바 켜기' : '상단 도킹바 끄기'}">
+                <span class="icon-topbar-collapse" aria-hidden="true">${lucide('chevron-up', 14)}</span>
+                <span class="icon-topbar-pin" aria-hidden="true">${lucide('chevron-down', 14)}</span>
+              </button>
             </div>
           </nav>
         </div>
@@ -1746,11 +1768,48 @@
       const targetTop = tab.addonPage.scrollTop;
       requestAnimationFrame(() => { if (entry.viewportEl) entry.viewportEl.scrollTop = targetTop; });
     }
+    if (panel && panel.id !== entry.addonId) {
+      closePanel(true);
+      if (typeof state !== 'undefined' && Number(state.rightSidebarStage) === 1) {
+        ensurePageInspector();
+      }
+    }
     syncPageBarUtilStates();
   }
 
-  function deactivateAllPagePanes() {
+  function activePageEntry() {
+    if (global.WorkspaceTabs && typeof global.WorkspaceTabs.getActiveTab === 'function') {
+      const tab = global.WorkspaceTabs.getActiveTab();
+      if (tab && pagePanes.has(tab.id)) return pagePanes.get(tab.id);
+    }
     for (const entry of pagePanes.values()) {
+      if (entry.active || (entry.paneEl && !entry.paneEl.hidden)) return entry;
+    }
+    return null;
+  }
+
+  function ensurePageInspector() {
+    const entry = activePageEntry();
+    if (!entry) return false;
+    if (panel && panel.id === entry.addonId) return true;
+    if (panel && panel.id !== entry.addonId) closePanel(true);
+    const impl = impls[entry.addonId];
+    const opener = entry.openInspectorFn
+      || (impl && impl.pageView && typeof impl.pageView.openInspector === 'function' ? impl.pageView.openInspector : null);
+    if (!opener) return false;
+    try {
+      opener(makePageContext(entry));
+    } catch (e) {
+      console.error(`[Addons] ${entry.addonId} ensurePageInspector 실패`, e);
+      return false;
+    }
+    return !!panel;
+  }
+
+  function deactivateAllPagePanes() {
+    const deactivatedIds = new Set();
+    for (const entry of pagePanes.values()) {
+      deactivatedIds.add(entry.addonId);
       if (entry.paneEl) entry.paneEl.hidden = true;
       if (entry.active) {
         entry.active = false;
@@ -1759,6 +1818,9 @@
           try { impl.pageView.onDeactivate(makePageContext(entry)); } catch (e) { console.debug('[Addons] pageView.onDeactivate', e); }
         }
       }
+    }
+    if (panel && deactivatedIds.has(panel.id)) {
+      closePanel(true);
     }
   }
 
@@ -1789,6 +1851,13 @@
   function isPageDirty(tabId) {
     const entry = pagePanes.get(tabId);
     return !!(entry && entry.dirty);
+  }
+
+  function hasAnyDirtyPage() {
+    for (const entry of pagePanes.values()) {
+      if (entry && entry.dirty) return true;
+    }
+    return false;
   }
 
   function getPageDirtyReason(tabId) {
@@ -3867,7 +3936,7 @@
       }).length;
       if (changed) parts.push(`상태가 바뀐 것 ${changed}개`);
       if (catalog.error) showToast('새 버전 확인 실패', 'warning');
-      else if (Array.isArray(catalog.repo_errors) && catalog.repo_errors.length > 0) showToast('일부 저장소 새 버전 확인 실패', 'warning');
+      else if (Array.isArray(catalog.repo_errors) && catalog.repo_errors.length > 0) showToast('일부 애드온 저장소 연결 실패', 'warning');
       else if (ups === 1) {
         const u = updatable[0];
         const verSuffix = u.latest_version ? ` (v${u.latest_version})` : '';
@@ -3982,6 +4051,162 @@
     return addons;
   }
 
+  function formatByteSize(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (typeof global.formatFileSize === 'function') return global.formatFileSize(n);
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+    return `${n} B`;
+  }
+
+  function newProgressTaskId() {
+    return `pd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  function createAddonProgressToast(initialMsg) {
+    if (typeof global.createProgressToast === 'function') {
+      return global.createProgressToast(initialMsg);
+    }
+    return {
+      update() {},
+      complete(msg, type, duration) {
+        if (msg) showToast(msg, type || 'info', duration || 3500);
+      },
+      dismiss() {},
+    };
+  }
+
+  function setPendingLabel(id, label) {
+    const cur = pendingActions.get(id);
+    if (!cur) return;
+    cur.label = label || '';
+    const safeId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(id) : String(id).replace(/"/g, '\\"');
+    const fallback = cur.action === 'update' ? '업데이트 중...' : '설치 중...';
+    document.querySelectorAll(`.addon-card[data-addon-id="${safeId}"] .is-pending span`).forEach(el => {
+      el.textContent = label || fallback;
+    });
+  }
+
+  function describeInstallProgress(prog, verb) {
+    const stage = String((prog && prog.stage) || 'idle');
+    const done = Math.max(0, Number(prog && prog.bytes_done) || 0);
+    const total = Math.max(0, Number(prog && prog.bytes_total) || 0);
+    if (stage === 'checking') {
+      return { msg: `${verb} 확인 중...`, percent: 'indeterminate', shortLabel: '확인 중...' };
+    }
+    if (stage === 'downloading') {
+      if (total > 0) {
+        const pct = typeof prog.percent === 'number' ? prog.percent : Math.min(99, Math.round((done / total) * 100));
+        return {
+          msg: `${verb} 다운로드 중... ${pct}% (${formatByteSize(done)} / ${formatByteSize(total)})`,
+          percent: pct,
+          shortLabel: `다운로드 ${pct}%`,
+        };
+      }
+      if (done > 0) {
+        return {
+          msg: `${verb} 다운로드 중... (${formatByteSize(done)})`,
+          percent: 'indeterminate',
+          shortLabel: `다운로드 ${formatByteSize(done)}`,
+        };
+      }
+      return { msg: `${verb} 다운로드 중...`, percent: 'indeterminate', shortLabel: '다운로드 중...' };
+    }
+    if (stage === 'extracting') {
+      return { msg: `${verb} 설치 중 (파일 압축 해제)...`, percent: 'indeterminate', shortLabel: '압축 푸는 중...' };
+    }
+    return null;
+  }
+
+  function startInstallProgressPoller(taskId, onUpdate) {
+    let active = true;
+    let timer = null;
+    async function tick() {
+      if (!active) return;
+      try {
+        const res = await fetch(`/api/addons/install-progress/${encodeURIComponent(taskId)}`, { credentials: 'same-origin' });
+        if (active && res.ok) {
+          const data = await res.json().catch(() => null);
+          if (active && data && typeof data === 'object') onUpdate(data);
+        }
+      } catch (_) { /* 폴링 일시 실패 무시 */ }
+      if (active) timer = setTimeout(tick, 250);
+    }
+    timer = setTimeout(tick, 180);
+    return {
+      stop() {
+        active = false;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      },
+    };
+  }
+
+  function getStoredToken() {
+    try {
+      if (global.PaperdanaCore && typeof global.PaperdanaCore.getStoredAdminToken === 'function') {
+        return global.PaperdanaCore.getStoredAdminToken() || '';
+      }
+      return sessionStorage.getItem('paperdana_admin_token') || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async function uploadZipWithProgress(url, buildFormData, onUploadProgress, retryPrompted = false) {
+    const token = getStoredToken();
+    const result = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url, true);
+      xhr.withCredentials = true;
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.upload.onprogress = (ev) => {
+        if (typeof onUploadProgress === 'function') {
+          onUploadProgress(ev.loaded, ev.total, ev.lengthComputable, 'uploading');
+        }
+      };
+      xhr.upload.onload = () => {
+        if (typeof onUploadProgress === 'function') {
+          onUploadProgress(null, null, false, 'uploaded');
+        }
+      };
+      xhr.onload = () => {
+        let data = {};
+        try {
+          data = JSON.parse(xhr.responseText || '{}');
+        } catch (_) {
+          data = {};
+        }
+        resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
+      };
+      xhr.onerror = () => reject(new Error('네트워크 오류가 발생했습니다.'));
+      xhr.onabort = () => reject(new Error('업로드가 취소되었습니다.'));
+      xhr.send(buildFormData());
+    });
+
+    if ((result.status === 401 || result.status === 403) && !retryPrompted && typeof global.promptAdminAuthModal === 'function') {
+      const detail = String((result.data && result.data.detail) || '');
+      if (detail.includes('잠겨') || detail.includes('설정하거나 원격 무암호')) {
+        showToast('원격 관리 잠김: 서버 PC에서 관리자 키 설정 필요', 'warning');
+        return result;
+      }
+      const needsAuth = result.status === 401 || !token || detail.includes('권한') || detail.includes('비밀번호') || detail.includes('키') || detail.includes('토큰') || detail.includes('인증');
+      if (needsAuth) {
+        try {
+          const entered = await global.promptAdminAuthModal();
+          if (entered) {
+            return uploadZipWithProgress(url, buildFormData, onUploadProgress, true);
+          }
+        } catch (_) {
+          return result;
+        }
+      }
+    }
+    return result;
+  }
+
   async function act(id, action, body) {
     const res = await req(`/api/addons/${encodeURIComponent(id)}/${action}`, {
       method: 'POST',
@@ -4000,24 +4225,46 @@
   async function run(id, action, toast, body, minMs) {
     const settle = minMs ? new Promise(r => setTimeout(r, minMs)) : null;
     const isMajorAct = action === 'install' || action === 'update' || action === 'reinstall';
+    let poller = null;
+    let pToast = null;
     if (isMajorAct) {
-      pendingActions.set(id, { action });
+      const targetAddon = find(id);
+      const targetName = (targetAddon && targetAddon.name) ? targetAddon.name : id;
+      const verb = action === 'update' ? '업데이트' : (action === 'reinstall' ? '재설치' : '설치');
+      const taskId = newProgressTaskId();
+      pendingActions.set(id, { action, label: '준비 중...' });
       render();
       if (panel && panel.kind === 'info') paintPanel();
+      pToast = createAddonProgressToast(`'${targetName}' ${verb} 준비 중...`);
+      pToast.update(`'${targetName}' ${verb} 준비 중...`, 'indeterminate');
+      poller = startInstallProgressPoller(taskId, (prog) => {
+        const desc = describeInstallProgress(prog, `'${targetName}' ${verb}`);
+        if (!desc) return;
+        pToast.update(desc.msg, desc.percent);
+        setPendingLabel(id, desc.shortLabel);
+      });
+      body = { ...(body || {}), task_id: taskId };
     }
     try {
       if (action === 'reinstall') {
+        if (pToast) pToast.update(`'${(find(id) && find(id).name) || id}' 기존 버전 정리 중...`, 'indeterminate');
         await act(id, 'uninstall');
-        await act(id, 'install');
+        await act(id, 'install', { task_id: body.task_id });
         setPinned(id, true, true);
       } else {
         await act(id, action, body);
         if (action === 'install') setPinned(id, true, true);
       }
-      if (toast) showToast(toast, 'success');
+      if (poller) poller.stop();
+      if (pToast) pToast.complete(toast || '작업 완료', 'success', 3500);
+      else if (toast) showToast(toast, 'success');
     } catch (e) {
-      showToast(`작업 실패`, 'error');
+      if (poller) poller.stop();
+      const detail = (e && e.message) ? `: ${e.message}` : '';
+      if (pToast) pToast.complete(`작업 실패${detail}`, 'error', 5500);
+      else showToast(`작업 실패`, 'error');
     } finally {
+      if (poller) poller.stop();
       if (isMajorAct) {
         pendingActions.delete(id);
       }
@@ -4051,8 +4298,9 @@
         subtitle: label,
         body: `설치 상태와 이 애드온의 설정을 지웁니다.
           ${repoCheckHtml}
-          <label class="addon-confirm-check"><input type="checkbox" id="addonUninstallDeleteData">
-          <span>이 애드온이 지금 서재에 남긴 데이터도 지우기 (예: 보관한 원본 PDF)</span></label>`,
+          <div id="addonUninstallDataBox" class="addon-confirm-data-wrap">
+            <div class="addon-confirm-data-muted">서재 데이터 확인 중...</div>
+          </div>`,
         allowHtml: true,
         confirmText: '삭제',
         confirmClass: 'btn-danger',
@@ -4065,6 +4313,90 @@
           run(a.id, 'uninstall', msg, { delete_library_data: del, remove_custom_repo: removeRepo });
         },
       });
+      const dataBox = $('addonUninstallDataBox');
+      if (dataBox) {
+        req(`/api/addons/${encodeURIComponent(a.id)}/data-summary`, { silentAuth: true })
+          .then(async (res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+          })
+          .then((summary) => {
+            if (!dataBox.isConnected) return;
+            const fileCount = Number((summary && summary.file_count) || 0);
+            const totalBytes = Number((summary && summary.total_bytes) || 0);
+            if (!summary || !summary.exists || fileCount <= 0) {
+              dataBox.innerHTML = `<div class="addon-confirm-data-muted">남긴 서재 데이터 없음</div>`;
+              return;
+            }
+            const openBtnHtml = summary.is_local
+              ? `<button type="button" class="btn btn-secondary btn-sm" id="btnAddonUninstallOpenDir">${lucide('folder-open', 13)}<span>폴더 열기</span></button>`
+              : '';
+            dataBox.innerHTML = `
+              <label class="addon-confirm-check"><input type="checkbox" id="addonUninstallDeleteData">
+                <span>서재에 남긴 데이터도 삭제 (${fileCount}개 파일 · ${esc(formatByteSize(totalBytes))})</span></label>
+              <div class="addon-confirm-data-actions">
+                ${openBtnHtml}
+                <button type="button" class="btn btn-secondary btn-sm" id="btnAddonUninstallBackupData">${lucide('download', 13)}<span>백업 (.zip)</span></button>
+              </div>`;
+
+            const openDirBtn = $('btnAddonUninstallOpenDir');
+            if (openDirBtn) {
+              openDirBtn.addEventListener('click', async () => {
+                openDirBtn.disabled = true;
+                try {
+                  const r = await req(`/api/addons/${encodeURIComponent(a.id)}/data/open-folder`, { method: 'POST' });
+                  if (!r.ok) {
+                    const err = await r.json().catch(() => ({}));
+                    throw new Error(err.detail || `HTTP ${r.status}`);
+                  }
+                } catch (err) {
+                  showToast(`폴더 열기 실패: ${(err && err.message) || err}`, 'error', 4000);
+                } finally {
+                  if (openDirBtn.isConnected) openDirBtn.disabled = false;
+                }
+              });
+            }
+
+            const backupBtn = $('btnAddonUninstallBackupData');
+            if (backupBtn) {
+              backupBtn.addEventListener('click', async () => {
+                backupBtn.disabled = true;
+                const spanEl = backupBtn.querySelector('span');
+                const prevText = spanEl ? spanEl.textContent : '';
+                if (spanEl) spanEl.textContent = '압축 중...';
+                try {
+                  const r = await req(`/api/addons/${encodeURIComponent(a.id)}/data/backup`);
+                  if (!r.ok) {
+                    const err = await r.json().catch(() => ({}));
+                    throw new Error(err.detail || `HTTP ${r.status}`);
+                  }
+                  const blob = await r.blob();
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement('a');
+                  link.href = url;
+                  link.download = `${a.id}-library-data.zip`;
+                  document.body.appendChild(link);
+                  link.click();
+                  link.remove();
+                  setTimeout(() => URL.revokeObjectURL(url), 10000);
+                  showToast('백업 다운로드 시작', 'success', 2500);
+                } catch (err) {
+                  showToast(`백업 실패: ${(err && err.message) || err}`, 'error', 4500);
+                } finally {
+                  if (backupBtn.isConnected) {
+                    backupBtn.disabled = false;
+                    if (spanEl) spanEl.textContent = prevText || '백업 (.zip)';
+                  }
+                }
+              });
+            }
+          })
+          .catch(() => {
+            if (!dataBox.isConnected) return;
+            dataBox.innerHTML = `<label class="addon-confirm-check"><input type="checkbox" id="addonUninstallDeleteData">
+              <span>이 애드온이 지금 서재에 남긴 데이터도 지우기</span></label>`;
+          });
+      }
     } else if (action === 'reinstall') {
       openSystemConfirmModal({
         title: '애드온 재설치',
@@ -4262,27 +4594,60 @@
           onConfirm: async () => {
             const chk = document.getElementById('chkAddonRegisterRepo');
             const shouldRegister = chk ? chk.checked : true;
-            const fd = new FormData();
-            fd.append('file', file);
-            fd.append('register_repo', shouldRegister ? 'true' : 'false');
-            showToast(`'${file.name}' 설치 중...`, 'info', 3000);
+            const taskId = newProgressTaskId();
+            const buildFormData = () => {
+              const fd = new FormData();
+              fd.append('file', file);
+              fd.append('register_repo', shouldRegister ? 'true' : 'false');
+              fd.append('task_id', taskId);
+              return fd;
+            };
+            const pToast = createAddonProgressToast(`'${file.name}' 업로드 준비 중...`);
+            pToast.update(`'${file.name}' 업로드 준비 중...`, 'indeterminate');
+            let poller = null;
             try {
-              const res = await req('/api/addons/install-from-zip', { method: 'POST', body: fd });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) {
-                throw new Error(data.detail || '설치에 실패했습니다.');
+              const { ok, data } = await uploadZipWithProgress(
+                '/api/addons/install-from-zip',
+                buildFormData,
+                (loaded, total, computable, phase) => {
+                  if (phase === 'uploaded') {
+                    pToast.update(`'${file.name}' 설치 중 (파일 압축 해제)...`, 'indeterminate');
+                    if (!poller) {
+                      poller = startInstallProgressPoller(taskId, (prog) => {
+                        const desc = describeInstallProgress(prog, `'${file.name}'`);
+                        if (desc) pToast.update(desc.msg, desc.percent);
+                      });
+                    }
+                    return;
+                  }
+                  if (computable && total > 0) {
+                    const pct = Math.min(99, Math.round((loaded / total) * 100));
+                    pToast.update(
+                      `'${file.name}' 업로드 중... ${pct}% (${formatByteSize(loaded)} / ${formatByteSize(total)})`,
+                      pct
+                    );
+                  } else if (loaded > 0) {
+                    pToast.update(`'${file.name}' 업로드 중... (${formatByteSize(loaded)})`, 'indeterminate');
+                  }
+                }
+              );
+              if (poller) poller.stop();
+              if (!ok) {
+                throw new Error((data && data.detail) || '설치에 실패했습니다.');
               }
-              const addon = data.addon || {};
-              showToast(`'${addon.name || addon.id}' 설치 완료`, 'success');
+              const addon = (data && data.addon) || {};
+              pToast.complete(`'${addon.name || addon.id}' 설치 완료`, 'success', 3500);
               if (addon.pending_restart) {
                 showToast('서버를 재시작하여 새 라우터 적용 필요', 'warning', 6000);
               }
               tab = 'installed';
               await refresh(true);
             } catch (err) {
+              if (poller) poller.stop();
               const reason = (err && err.message) ? `: ${err.message}` : '';
-              showToast(`설치 실패${reason}`, 'error', 7000);
+              pToast.complete(`설치 실패${reason}`, 'error', 7000);
             } finally {
+              if (poller) poller.stop();
               inputZip.value = '';
             }
           },
@@ -4430,34 +4795,48 @@
           statusGh.className = 'addon-github-popover-status is-loading';
           statusGh.innerHTML = `${lucide('loader-circle', 13)}<span>저장소 확인 및 다운로드 중</span>`;
         }
-        showToast('GitHub 저장소 확인 및 다운로드 중...', 'info', 3000);
+        const taskId = newProgressTaskId();
+        const pToast = createAddonProgressToast('GitHub 저장소 확인 중...');
+        pToast.update('GitHub 저장소 확인 중...', 'indeterminate');
+        const poller = startInstallProgressPoller(taskId, (prog) => {
+          const desc = describeInstallProgress(prog, 'GitHub 설치');
+          if (!desc) return;
+          pToast.update(desc.msg, desc.percent);
+          if (statusGh && statusGh.classList.contains('is-loading')) {
+            const sp = statusGh.querySelector('span');
+            if (sp) sp.textContent = desc.msg;
+          }
+        });
 
         try {
           const res = await req('/api/addons/install-from-github', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: url })
+            body: JSON.stringify({ url: url, task_id: taskId })
           });
           const data = await res.json().catch(() => ({}));
+          poller.stop();
           if (!res.ok) {
             throw new Error(data.detail || '설치에 실패했습니다.');
           }
           const addon = data.addon || {};
           closeGithubPopover();
-          showToast(`'${addon.name || addon.id}' 설치 완료`, 'success');
+          pToast.complete(`'${addon.name || addon.id}' 설치 완료`, 'success', 3500);
           if (addon.pending_restart) {
             showToast('서버를 재시작하여 새 라우터 적용 필요', 'warning', 6000);
           }
           tab = 'installed';
           await refresh(true);
         } catch (err) {
+          poller.stop();
           if (statusGh) {
             statusGh.style.display = 'flex';
             statusGh.className = 'addon-github-popover-status is-error';
             statusGh.innerHTML = `${lucide('circle-alert', 13)}<span>설치 실패: ${esc(err.message)}</span>`;
           }
-          showToast(`설치 실패: ${err.message}`, 'error', 6000);
+          pToast.complete(`설치 실패: ${err.message}`, 'error', 6000);
         } finally {
+          poller.stop();
           if (btnConfirmGh) btnConfirmGh.disabled = false;
           if (btnCancelGh) btnCancelGh.disabled = false;
           if (inputGh) {
@@ -4563,7 +4942,7 @@
     refresh, render, renderEntries, renderInspector, openSettings, openInfo, closePanel: () => closePanel(), onLeave, setTab, isActive,
     list: () => addons.slice(), launch, overlayOpen, renderOverlay, dismissOverlay, syncOverlays,
     applyThemeIcons, tabIconHtml, getPageDefaultTitle, mountOrActivatePage, deactivateAllPagePanes,
-    destroyPagePane, destroyAllPagePanes, capturePageScrollTop, isPageDirty, getPageDirtyReason, isPageBusy,
+    ensurePageInspector, destroyPagePane, destroyAllPagePanes, capturePageScrollTop, isPageDirty, hasAnyDirtyPage, getPageDirtyReason, isPageBusy,
     isActivePageDocumentLayout, openAddonPage,
     canViewAttachment, openAttachmentInViewer,
   };

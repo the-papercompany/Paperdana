@@ -477,6 +477,10 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], str] = {
     ("POST", "/api/addons/refresh-catalog"): "system_admin",
     ("GET", "/api/addons/{addon_id}/settings"): "read_library",
     ("POST", "/api/addons/{addon_id}/settings"): "system_admin",
+    ("GET", "/api/addons/install-progress/{task_id}"): "read_library",
+    ("GET", "/api/addons/{addon_id}/data-summary"): "system_admin",
+    ("POST", "/api/addons/{addon_id}/data/open-folder"): "system_admin",
+    ("GET", "/api/addons/{addon_id}/data/backup"): "system_admin",
     ("GET", "/static/addons/{addon_id}/{file_path:path}"): "public",
 }
 

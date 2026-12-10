@@ -6023,17 +6023,38 @@ namespace PaperdanaLauncher
 
             ClearStopLocalTraySignal(hostConfigDir);
 
-            bool createdNew = false;
+            int defaultPort = IsDevSandboxRuntime(appDir) ? 8283 : 8282;
+            string singleMutexName = ResolveScopedMutexName("Local\\Paperdana_SingleInstance_Mutex");
+            int existingActivePort = defaultPort;
+            bool existingServerHealthy = false;
             try
             {
-                using (var probeMutex = new Mutex(false, ResolveScopedMutexName("Local\\Paperdana_SingleInstance_Mutex"), out createdNew))
+                // 종료·전환 중인 구 트레이가 뮤텍스를 놓거나 기동 중인 트레이가 포트를 열 때까지 최대 6초 대기
+                for (int probe = 0; probe < 30; probe++)
                 {
-                    if (!createdNew)
+                    bool createdNew = false;
+                    using (var probeMutex = new Mutex(false, singleMutexName, out createdNew))
                     {
-                        int activePort = ReadPortFile(portFile, IsDevSandboxRuntime(appDir) ? 8283 : 8282);
-                        if (!noBrowser) OpenPaperdana("http://localhost:" + activePort, appDir, hostConfigDir, forceApp, forceBrowser, false, "", bypassFocusCheck);
-                        return 0;
+                        if (createdNew)
+                        {
+                            existingServerHealthy = false;
+                            break;
+                        }
                     }
+
+                    existingActivePort = ReadPortFile(portFile, defaultPort);
+                    if (File.Exists(portFile) && IsPortListening(existingActivePort))
+                    {
+                        existingServerHealthy = true;
+                        break;
+                    }
+                    Thread.Sleep(200);
+                }
+
+                if (existingServerHealthy)
+                {
+                    if (!noBrowser) OpenPaperdana("http://localhost:" + existingActivePort, appDir, hostConfigDir, forceApp, forceBrowser, false, "", bypassFocusCheck);
+                    return 0;
                 }
             }
             catch { }
@@ -6141,6 +6162,12 @@ namespace PaperdanaLauncher
                 return 0;
             }
 
+            int preLaunchPort = ReadPortFile(portFile, defaultPort);
+            if (File.Exists(portFile) && IsPortListening(preLaunchPort))
+            {
+                if (!noBrowser) OpenPaperdana("http://localhost:" + preLaunchPort, appDir, hostConfigDir, forceApp, forceBrowser, false, "", bypassFocusCheck);
+                return 0;
+            }
             try { if (File.Exists(portFile)) File.Delete(portFile); } catch { }
             try { if (File.Exists(errFile)) File.Delete(errFile); } catch { }
 
@@ -6184,7 +6211,8 @@ namespace PaperdanaLauncher
 
             int port = isDevSandbox ? 8283 : 8282;
             bool ready = false;
-            for (int i = 0; i < 40; i++)
+            bool exitedCleanly = false;
+            for (int i = 0; i < 80; i++)
             {
                 Thread.Sleep(350);
                 port = ReadPortFile(portFile, port);
@@ -6194,7 +6222,25 @@ namespace PaperdanaLauncher
                     break;
                 }
                 if (proc != null && proc.HasExited)
+                {
+                    try { exitedCleanly = (proc.ExitCode == 0); } catch { }
                     break;
+                }
+            }
+
+            if (!ready && exitedCleanly)
+            {
+                // 동시 실행 경합으로 신규 tray_app이 기존 인스턴스에 위임하고 정상 종료(ExitCode=0)한 경우
+                for (int j = 0; j < 20; j++)
+                {
+                    port = ReadPortFile(portFile, port);
+                    if (File.Exists(portFile) && IsPortListening(port))
+                    {
+                        ready = true;
+                        break;
+                    }
+                    Thread.Sleep(250);
+                }
             }
 
             if (ready)

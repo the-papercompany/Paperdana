@@ -6,6 +6,10 @@
     "shelfstats": { "source": "official", "repo": "the-papercompany/Paperdana" },
     "crossread": { "source": "official", "repo": "the-papercompany/Paperdana" },
     "metaeditplus": { "source": "official", "repo": "the-papercompany/Paperdana" },
-    "rhwp_viewer": { "source": "official", "repo": "the-papercompany/PdAddon-rhwp-viewer", "categories": ["reading"] }
+    "rhwp_viewer": { "source": "official", "repo": "the-papercompany/PdAddon-rhwp-viewer", "categories": ["reading"] },
+    "rhwp_editor": { "source": "official", "repo": "the-papercompany/PdAddon-rhwp-editor", "categories": ["editing", "reading"] },
+    "univer_sheets": { "source": "official", "repo": "the-papercompany/PdAddon-univer-sheets", "categories": ["editing", "analysis"] },
+    "excalidraw": { "source": "official", "repo": "the-papercompany/PdAddon-excalidraw", "categories": ["editing", "organize"] },
+    "shelfbridge": { "source": "official", "repo": "the-papercompany/PdAddon-shelfbridge", "categories": ["integration"] }
   }
 }

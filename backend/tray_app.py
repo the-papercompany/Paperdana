@@ -198,6 +198,59 @@ def _apply_dev_hazard_band(img: Image.Image) -> Image.Image:
     return Image.alpha_composite(src, combined)
 
 
+def _read_port_file(port_file: Path, default_port: int) -> int:
+    if not port_file.exists():
+        return default_port
+    try:
+        content = port_file.read_text(encoding="utf-8").strip()
+        port_str = content.split(":")[0].strip()
+        if port_str.isdigit():
+            p = int(port_str)
+            if 1 <= p <= 65535:
+                return p
+    except Exception:
+        pass
+    return default_port
+
+
+def _is_local_port_listening(port: int, timeout: float = 0.25) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def cleanup_own_runtime_files(
+    port_file: Path = PORT_FILE,
+    pid_file: Path = PID_FILE,
+    expected_pid: Optional[int] = None,
+) -> bool:
+    """현재 프로세스(PID)가 소유한 런타임 파일만 안전하게 정리한다.
+
+    종료 중인 구 인스턴스가 뒤늦게 신규 인스턴스의 paperdana.port / paperdana.pid를
+    덮어지워 Launcher의 시작 감지(File.Exists(portFile))를 깨뜨리는 경합을 방지한다.
+    """
+    my_pid = os.getpid() if expected_pid is None else int(expected_pid)
+    try:
+        if pid_file.exists():
+            raw = pid_file.read_text(encoding="utf-8").strip()
+            if raw.isdigit() and int(raw) != my_pid:
+                return False
+    except Exception:
+        pass
+
+    try:
+        port_file.unlink(missing_ok=True)
+    except Exception:
+        pass
+    try:
+        pid_file.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return True
+
+
 def check_single_instance_or_activate() -> None:
     global _instance_mutex_handle
     if sys.platform != "win32":
@@ -207,9 +260,10 @@ def check_single_instance_or_activate() -> None:
     ERROR_ALREADY_EXISTS = 183
     kernel32 = ctypes.windll.kernel32
     mutex_name = "Local\\Paperdana_SingleInstance_Mutex_Dev" if _is_dev_sandbox() else "Local\\Paperdana_SingleInstance_Mutex"
+    default_port = 8283 if _is_dev_sandbox() else 8282
 
     is_restart = "--restart" in sys.argv
-    max_wait = 12.0 if is_restart else 0.0
+    max_wait = 12.0 if is_restart else 6.0
     start_time = time.time()
 
     while True:
@@ -224,20 +278,18 @@ def check_single_instance_or_activate() -> None:
         if h:
             kernel32.CloseHandle(h)
 
-        if not is_restart or (time.time() - start_time) >= max_wait:
+        # 일반 실행 시 기존 인스턴스가 실제로 포트 응답 중이면 대기 없이 즉시 창 활성화
+        if not is_restart and PORT_FILE.exists():
+            live_port = _read_port_file(PORT_FILE, default_port)
+            if _is_local_port_listening(live_port):
+                break
+
+        if (time.time() - start_time) >= max_wait:
             break
-        time.sleep(0.25)
+        time.sleep(0.2)
 
     # 기존 인스턴스가 여전히 실행 중인 경우
-    target_port = 8283 if _is_dev_sandbox() else 8282
-    if PORT_FILE.exists():
-        try:
-            content = PORT_FILE.read_text(encoding="utf-8").strip()
-            port_str = content.split(":")[0]
-            if port_str.isdigit():
-                target_port = int(port_str)
-        except Exception:
-            pass
+    target_port = _read_port_file(PORT_FILE, default_port)
 
     if not is_restart:
         from backend.services.app_launcher import open_paperdana_window
@@ -652,14 +704,7 @@ def main():
                 logging.error(f"시작 프로그램 설정 열기 실패: {e}")
 
     def cleanup_runtime_files():
-        try:
-            PORT_FILE.unlink(missing_ok=True)
-        except Exception:
-            pass
-        try:
-            PID_FILE.unlink(missing_ok=True)
-        except Exception:
-            pass
+        cleanup_own_runtime_files(PORT_FILE, PID_FILE)
 
     def on_restart(icon, item):
         cleanup_runtime_files()
@@ -724,9 +769,10 @@ def main():
                 logging.debug("[TrayApp] close local app windows skipped: %s", err)
         cleanup_runtime_files()
         server_thread.stop(timeout=2.0)
-        release_single_instance_mutex()
         if icon:
             icon.stop()
+        else:
+            release_single_instance_mutex()
 
     if pystray is None:
         import signal

@@ -680,6 +680,26 @@ function resetSingleSection(section) {
       showToast('[사이드바] 기본값 복원 완료', 'info');
       break;
 
+    case 'topbar':
+      try {
+        localStorage.removeItem('paperdana_topbar_mode');
+        localStorage.removeItem('paperdana_topbar_prev_active');
+      } catch (e) { }
+      if (window.PaperdanaTopBar && typeof window.PaperdanaTopBar.setMode === 'function') {
+        window.PaperdanaTopBar.setMode('on', true);
+      } else {
+        document.documentElement.removeAttribute('data-topbar-mode');
+        const restoreFab = document.getElementById('topbarRestoreFAB');
+        if (restoreFab) restoreFab.hidden = true;
+      }
+      if (dom.settingTopBarModeSegment) {
+        dom.settingTopBarModeSegment.querySelectorAll('.btn-segment').forEach(b => {
+          b.classList.toggle('active', b.dataset.topbarMode === 'on');
+        });
+      }
+      showToast('[상단 도킹바] 기본값 복원 완료', 'info');
+      break;
+
     case 'tabbar':
       try {
         localStorage.removeItem('paperdana_tabbar_hidden');
@@ -1962,6 +1982,40 @@ async function loadRemoteSharedLibraries() {
         info.appendChild(nameEl);
         info.appendChild(metaEl);
 
+        const actions = document.createElement('div');
+        actions.className = 'remote-shared-lib-actions';
+
+        if (items.length >= 2 && !lib.is_default && lib.id) {
+          const defBtn = document.createElement('button');
+          defBtn.type = 'button';
+          defBtn.className = 'remote-shared-lib-default-btn';
+          defBtn.textContent = '기본 지정';
+          defBtn.setAttribute('aria-label', `${lib.name || '서재'} 기본 서재로 지정`);
+          defBtn.addEventListener('click', async () => {
+            defBtn.disabled = true;
+            try {
+              const swRes = await doFetch('/api/libraries/switch', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ library_id: lib.id }),
+              });
+              if (!swRes.ok) {
+                const err = await swRes.json().catch(() => ({}));
+                throw new Error(err.detail || '기본 서재 변경에 실패했습니다.');
+              }
+              await loadRemoteSharedLibraries();
+              if (typeof window.loadLibraries === 'function') {
+                window.loadLibraries().catch(() => {});
+              }
+              showToast(`'${lib.name || '서재'}' 서재를 기본 서재로 지정했습니다`, 'success');
+            } catch (err) {
+              defBtn.disabled = false;
+              showToast(err.message || '기본 서재 변경에 실패했습니다.', 'error');
+            }
+          });
+          actions.appendChild(defBtn);
+        }
+
         const label = document.createElement('label');
         label.className = 'remote-shared-lib-toggle';
         const chk = document.createElement('input');
@@ -2002,8 +2056,9 @@ async function loadRemoteSharedLibraries() {
           }
         });
 
+        actions.appendChild(label);
         row.appendChild(info);
-        row.appendChild(label);
+        row.appendChild(actions);
         listEl.appendChild(row);
       });
     };
@@ -3318,6 +3373,17 @@ function populateSettingsForm(settings) {
   if (dom.settingAutoExpandRightSidebarSegment) {
     dom.settingAutoExpandRightSidebarSegment.querySelectorAll('.btn-segment').forEach(btn => {
       btn.classList.toggle('active', (btn.dataset.autoExpand === 'true') === autoExpand);
+    });
+  }
+
+  // 상단 도킹바 표시 모드 (기기별, 기본값: 켜기)
+  const topBarMode = (window.PaperdanaTopBar && typeof window.PaperdanaTopBar.getMode === 'function')
+    ? window.PaperdanaTopBar.getMode()
+    : (localStorage.getItem('paperdana_topbar_mode') || 'on');
+  if (dom.settingTopBarModeSegment) {
+    const validTopMode = (topBarMode === 'auto' || topBarMode === 'off') ? topBarMode : 'on';
+    dom.settingTopBarModeSegment.querySelectorAll('.btn-segment').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.topbarMode === validTopMode);
     });
   }
 

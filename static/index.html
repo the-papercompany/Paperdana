@@ -403,6 +403,11 @@
                   <span>최근 읽음</span>
                 </button>
               </div>
+              <div class="top-fabar-divider" aria-hidden="true"></div>
+              <button type="button" class="btn-topbar-hide" data-topbar-hide="1" aria-label="상단 도킹바 끄기" data-tooltip="상단 도킹바 끄기">
+                <span class="icon-topbar-collapse" aria-hidden="true"><i data-lucide="chevron-up" width="14" height="14"></i></span>
+                <span class="icon-topbar-pin" aria-hidden="true"><i data-lucide="chevron-down" width="14" height="14"></i></span>
+              </button>
             </header>
           </div>
         </div>
@@ -474,6 +479,11 @@
                   <span class="crumb-title" id="breadcrumbTitle">논문 상세</span>
                   <span class="crumb-author-year" id="breadcrumbAuthorYear"></span>
                 </div>
+                <div class="top-fabar-divider" aria-hidden="true"></div>
+                <button type="button" class="btn-topbar-hide" data-topbar-hide="1" aria-label="상단 도킹바 끄기" data-tooltip="상단 도킹바 끄기">
+                  <span class="icon-topbar-collapse" aria-hidden="true"><i data-lucide="chevron-up" width="14" height="14"></i></span>
+                  <span class="icon-topbar-pin" aria-hidden="true"><i data-lucide="chevron-down" width="14" height="14"></i></span>
+                </button>
               </nav>
             </div>
           </div>
@@ -1020,6 +1030,11 @@
                   <span class="crumb-sep"><i data-lucide="chevron-right" width="14" height="14"></i></span>
                   <span class="crumb-title">컬렉션 상세</span>
                 </div>
+                <div class="top-fabar-divider" aria-hidden="true"></div>
+                <button type="button" class="btn-topbar-hide" data-topbar-hide="1" aria-label="상단 도킹바 끄기" data-tooltip="상단 도킹바 끄기">
+                  <span class="icon-topbar-collapse" aria-hidden="true"><i data-lucide="chevron-up" width="14" height="14"></i></span>
+                  <span class="icon-topbar-pin" aria-hidden="true"><i data-lucide="chevron-down" width="14" height="14"></i></span>
+                </button>
               </nav>
             </div>
           </div>
@@ -1296,6 +1311,11 @@
                   aria-label="애플리케이션">
                   <i data-lucide="app-window" width="14" height="14"></i>
                   <span>애플리케이션</span>
+                </button>
+                <div class="settings-fabar-divider top-fabar-divider" aria-hidden="true"></div>
+                <button type="button" class="btn-topbar-hide" data-topbar-hide="1" aria-label="상단 도킹바 끄기" data-tooltip="상단 도킹바 끄기">
+                  <span class="icon-topbar-collapse" aria-hidden="true"><i data-lucide="chevron-up" width="14" height="14"></i></span>
+                  <span class="icon-topbar-pin" aria-hidden="true"><i data-lucide="chevron-down" width="14" height="14"></i></span>
                 </button>
               </nav>
             </div>
@@ -1928,6 +1948,36 @@
                         <input type="checkbox" id="settingRailBtnSidebar" data-rail-btn="sidebar" checked>
                         <span class="settings-chip-pill"><i data-lucide="panel-left" width="13" height="13"></i><span>사이드바</span></span>
                       </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Group 2-2b: 상단 도킹바 -->
+            <div class="settings-section" id="sectionTopDockBar">
+              <div class="settings-section-header">
+                <div class="settings-section-header-text">
+                  <h4 class="settings-section-title">
+                    <i data-lucide="panel-top" width="16" height="16"></i>
+                    <span>상단 도킹바</span>
+                  </h4>
+                </div>
+                <button type="button" class="btn-section-reset" data-section="topbar" aria-label="상단 도킹바 기본값 복원">
+                  <i data-lucide="rotate-ccw" width="12" height="12"></i>
+                  <span>기본값 복원</span>
+                </button>
+              </div>
+              <div class="settings-list">
+                <div class="settings-row" id="rowSettingTopBarMode">
+                  <div class="settings-row-label">
+                    <span class="settings-row-title">상단 도킹바 표시</span>
+                  </div>
+                  <div class="settings-row-control">
+                    <div class="settings-segment-group" id="settingTopBarModeSegment">
+                      <button type="button" class="btn-segment" data-topbar-mode="off">끄기</button>
+                      <button type="button" class="btn-segment" data-topbar-mode="auto">자동</button>
+                      <button type="button" class="btn-segment active" data-topbar-mode="on">켜기</button>
                     </div>
                   </div>
                 </div>
@@ -3542,6 +3592,11 @@
               <button type="button" class="btn-settings-tab addon-install-github-tab" id="btnAddonInstallGithub" aria-label="GitHub에서 설치" data-tooltip="GitHub 저장소에서 설치">
                 <span class="addon-github-icon" aria-hidden="true"></span>
               </button>
+              <div class="settings-fabar-divider top-fabar-divider" aria-hidden="true"></div>
+              <button type="button" class="btn-topbar-hide" data-topbar-hide="1" aria-label="상단 도킹바 끄기" data-tooltip="상단 도킹바 끄기">
+                <span class="icon-topbar-collapse" aria-hidden="true"><i data-lucide="chevron-up" width="14" height="14"></i></span>
+                <span class="icon-topbar-pin" aria-hidden="true"><i data-lucide="chevron-down" width="14" height="14"></i></span>
+              </button>
             </nav>
           </div>
         </div>
@@ -3626,6 +3681,11 @@
               <button type="button" class="btn-settings-tab" data-help-tab="panelHelpCredits" aria-label="만든 이">
                 <i data-lucide="origami" width="14" height="14"></i>
                 <span>만든 이</span>
+              </button>
+              <div class="settings-fabar-divider top-fabar-divider" aria-hidden="true"></div>
+              <button type="button" class="btn-topbar-hide" data-topbar-hide="1" aria-label="상단 도킹바 끄기" data-tooltip="상단 도킹바 끄기">
+                <span class="icon-topbar-collapse" aria-hidden="true"><i data-lucide="chevron-up" width="14" height="14"></i></span>
+                <span class="icon-topbar-pin" aria-hidden="true"><i data-lucide="chevron-down" width="14" height="14"></i></span>
               </button>
             </nav>
           </div>
@@ -6732,6 +6792,16 @@
   <aside class="tabbar-restore-fab sidebar-edge-fab" id="tabbarRestoreFAB" hidden aria-label="하단 탭 바 보이기">
     <button type="button" class="fab-trigger-btn" id="btnTabBarRestore" aria-label="하단 탭 바 보이기">
       <i data-lucide="chevron-up" width="16" height="16"></i>
+    </button>
+  </aside>
+
+  <!-- Floating Top Docking Bar Restore Controller (상단 도킹바 끄기 시 최우상단 노출: 좌 자동 / 우 켜기) -->
+  <aside class="topbar-restore-fab sidebar-edge-fab" id="topbarRestoreFAB" hidden aria-label="상단 도킹바 복원">
+    <button type="button" class="fab-trigger-btn" id="btnTopbarRestoreAuto" aria-label="상단 도킹바 자동" data-tooltip="상단 도킹바 자동" data-tooltip-pos="bottom">
+      <i data-lucide="chevrons-to-axis-dashed-horizontal" width="16" height="16"></i>
+    </button>
+    <button type="button" class="fab-trigger-btn" id="btnTopbarRestore" aria-label="상단 도킹바 켜기" data-tooltip="상단 도킹바 켜기" data-tooltip-pos="bottom">
+      <i data-lucide="chevron-down" width="16" height="16"></i>
     </button>
   </aside>
 

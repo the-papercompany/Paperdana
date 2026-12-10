@@ -170,6 +170,12 @@
       document.documentElement.setAttribute('data-tabbar-label-mode', tabLabelMode);
     }
 
+    // 상단 도킹바 표시 모드 (기기별, 기본값: 'on' — 'auto' | 'off' 일 때만 속성 부여)
+    var topbarMode = localStorage.getItem('paperdana_topbar_mode');
+    if (topbarMode === 'auto' || topbarMode === 'off') {
+      document.documentElement.setAttribute('data-topbar-mode', topbarMode);
+    }
+
     // 초기 로드 시 사이드바 축소 애니메이션(FOUC) 원천 차단
     var s = localStorage.getItem('paperdana_sidebar_stage');
     var stage = Number(s) || 1;

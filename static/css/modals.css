@@ -6857,6 +6857,38 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
   color: var(--text-muted);
 }
 
+.remote-shared-lib-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.remote-shared-lib-default-btn {
+  padding: 0.18rem 0.48rem;
+  font-size: 0.72rem;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.remote-shared-lib-default-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--accent-blue);
+  background: var(--accent-blue-soft);
+}
+
+.remote-shared-lib-default-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
 .remote-shared-lib-toggle {
   display: inline-flex;
   align-items: center;

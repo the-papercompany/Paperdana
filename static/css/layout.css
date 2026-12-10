@@ -1372,8 +1372,8 @@ html[data-tabbar-hidden="on"]:has(#appSidebarRight[data-right-sidebar-stage="3"]
   backdrop-filter: blur(var(--blur-surface));
   -webkit-backdrop-filter: blur(var(--blur-surface));
   border-radius: 0 0 var(--radius-control-lg, 14px) var(--radius-control-lg, 14px);
-  padding: 4px 18px;
-  gap: 0.75rem;
+  padding: 4px 8px 4px 18px;
+  gap: 0.65rem;
   box-shadow: var(--shadow-floating-capsule);
   border: none !important;
   box-sizing: border-box;
@@ -6074,7 +6074,7 @@ html:fullscreen #appSidebar {
   backdrop-filter: blur(var(--blur-surface));
   -webkit-backdrop-filter: blur(var(--blur-surface));
   border-radius: 0 0 var(--radius-control-lg, 14px) var(--radius-control-lg, 14px);
-  padding: 4px 16px 4px 6px;
+  padding: 4px 8px 4px 6px;
   gap: 8px;
   box-shadow: var(--shadow-floating-capsule);
   border: none !important;
@@ -6355,9 +6355,9 @@ html:fullscreen #appSidebar {
   flex-shrink: 0;
 }
 
-/* 4개 카테고리 탭 */
+/* 4개 카테고리 탭 (텍스트 길이에 맞춰 비례 분배; 바 폭 664px 유지) */
 .settings-tab-fabar .btn-settings-tab {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
   height: 34px;
   border-radius: var(--radius-chip, 9999px);
@@ -6414,11 +6414,12 @@ html:fullscreen #appSidebar {
   container-name: settings-bar;
 }
 
-@container settings-bar (max-width: 460px) {
+@container settings-bar (max-width: 500px) {
   .settings-tab-fabar .btn-settings-tab span {
     display: none;
   }
   .settings-tab-fabar .btn-settings-tab {
+    flex: 1 1 0;
     padding: 0;
   }
 }
@@ -6685,6 +6686,16 @@ html:fullscreen #appSidebar {
   right: 0;
 }
 
+/* 자체 상단 메뉴·툴바를 가진 임베드 앱(에디터·시트·화이트보드 등)은 도킹바가 본문을 가리지 않도록 flow 배치 */
+.addon-page-pane.is-canvas.is-docked-bar > .addon-page-top-bar {
+  position: relative;
+  flex: 0 0 auto;
+  top: auto;
+  left: auto;
+  right: auto;
+  padding-bottom: 6px;
+}
+
 .addon-page-canvas-body {
   flex: 1 1 0;
   min-height: 0;
@@ -6726,6 +6737,28 @@ html:fullscreen #appSidebar {
 
 .addon-page-bar-slot::-webkit-scrollbar {
   display: none;
+}
+
+.addon-page-bar-slot:empty,
+.addon-page-bar-slot:has(> :only-child:empty) {
+  display: none;
+  padding: 0;
+}
+
+/* 데스크톱 인스펙터 펼침 시 캔버스형 애드온 본문도 우측 인스펙터(.sidebar-right-full)와 동일한 카드 프레임으로 정렬 */
+@media (min-width: 1025px) {
+  body:has(#rightPanelDock.is-expanded) .addon-page-pane.is-canvas > .addon-page-canvas-body {
+    width: auto;
+    height: auto;
+    margin: 10px 4px 10px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control-md);
+    box-shadow: var(--shadow-card);
+  }
+
+  html:not([data-topbar-mode="off"]):not([data-topbar-mode="auto"]) body:has(#rightPanelDock.is-expanded) .addon-page-pane.is-canvas.is-docked-bar > .addon-page-canvas-body {
+    margin-top: 4px;
+  }
 }
 
 .btn-addon-page-util {
@@ -8345,6 +8378,160 @@ html:not([data-texture]) #rowTextureStrength {
   justify-content: center;
   pointer-events: auto;
   transition: opacity 0.16s ease;
+}
+
+/* 상단 도킹바 복원 FAB (끄기 모드 시 뷰포트 최우상단 노출; 우측 사이드바 1·2·3단계 및 돋보기 FAB 비충돌 배치) */
+.topbar-restore-fab {
+  top: calc(var(--titlebar-h, 0px) + (var(--topbar-height, 64px) - var(--rail-btn)) / 2);
+  right: calc(var(--rail-w) + 0.65rem);
+  gap: 0.5rem;
+  pointer-events: auto;
+  transition: opacity 0.16s ease;
+}
+
+.topbar-restore-fab[hidden] {
+  display: none;
+}
+
+:root[data-app-view="reader"] .topbar-restore-fab {
+  display: none !important;
+}
+
+html:has(#appSidebarRight[data-right-sidebar-stage="1"]) .topbar-restore-fab {
+  right: calc(var(--sidebar-right-full-w, 380px) + 0.65rem);
+}
+
+html:has(#appSidebarRight[data-right-sidebar-stage="3"]) .topbar-restore-fab {
+  right: calc(var(--rail-w) / 2 + var(--rail-btn) / 2 + 0.5rem);
+}
+
+html:fullscreen .topbar-restore-fab,
+html:fullscreen :is(#shelfTopBar, #detailTopBar, #colDetailTopBar, #settingsTopBar, #addonsTopBar, #helpTopBar, .addon-page-top-bar) {
+  display: none !important;
+}
+
+/* 상단 도킹바 우측 끝 숨기기 버튼 (전 도킹바 공통) */
+.btn-topbar-hide {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.btn-topbar-hide:hover {
+  background: var(--surface-hover);
+  color: var(--text-bright);
+}
+
+.btn-topbar-hide:active {
+  transform: scale(0.92);
+}
+
+.btn-topbar-hide:focus-visible {
+  outline: 2px solid var(--border-active);
+  outline-offset: 2px;
+}
+
+.btn-topbar-hide .icon-topbar-collapse,
+.btn-topbar-hide .icon-topbar-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-topbar-hide .icon-topbar-pin {
+  display: none;
+}
+
+html[data-topbar-mode="auto"] .btn-topbar-hide .icon-topbar-collapse {
+  display: none;
+}
+
+html[data-topbar-mode="auto"] .btn-topbar-hide .icon-topbar-pin {
+  display: inline-flex;
+}
+
+/* 상단 도킹바 모드: 끄기 (off) */
+html[data-topbar-mode="off"] :is(#shelfTopBar, #detailTopBar, #colDetailTopBar, #settingsTopBar, #addonsTopBar, #helpTopBar, .addon-page-top-bar) {
+  display: none !important;
+}
+
+html[data-topbar-mode="off"] #libraryView:not(.is-sheet-mode) {
+  padding-top: 1rem;
+}
+
+html[data-topbar-mode="off"] #libraryView.is-sheet-mode {
+  padding-top: 0.5rem;
+}
+
+/* auto 모드에서는 #libraryView 자체 padding-top을 0으로 유지해야 scroll=0에서도 #shelfTopBar가 y=0 천장에 딱 붙는다 */
+html[data-topbar-mode="auto"] #libraryView:not(.is-sheet-mode) > .readonly-vault-banner:not([style*="display: none"]) {
+  margin-top: 1rem;
+}
+
+html[data-topbar-mode="auto"] #libraryView:not(.is-sheet-mode) > .readonly-vault-banner[style*="display: none"] + .paper-grid {
+  margin-top: 1rem;
+}
+
+html[data-topbar-mode="auto"] #libraryView.is-sheet-mode > #paperGrid {
+  margin-top: 0.5rem;
+}
+
+/* 상단 도킹바 모드: 자동 (천장에 6px 끄트머리 힌트 + 마우스 접근 시 오버레이 슬라이드) */
+html[data-topbar-mode="auto"] :is(#shelfTopBar, #detailTopBar, #colDetailTopBar, #settingsTopBar, #addonsTopBar, #helpTopBar, .addon-page-top-bar) {
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  flex-shrink: 0;
+  align-items: flex-start;
+  overflow: visible;
+}
+
+html[data-topbar-mode="auto"] .addon-page-pane.is-canvas.is-docked-bar > .addon-page-top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+html[data-topbar-mode="auto"] :is(.shelf-bar-wrap, .detail-bar-wrap, .settings-bar-wrap) {
+  position: relative;
+  transform: translateY(calc(-100% + 6px));
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+html[data-topbar-mode="auto"] :is(.shelf-bar-wrap, .detail-bar-wrap, .settings-bar-wrap)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 8px;
+  pointer-events: auto;
+}
+
+html[data-topbar-mode="auto"] :is(.shelf-bar-wrap, .detail-bar-wrap, .settings-bar-wrap):is(:hover, :focus-within, .is-topbar-open) {
+  transform: translateY(0);
+}
+
+@media (hover: none) {
+  html[data-topbar-mode="auto"] :is(.shelf-bar-wrap, .detail-bar-wrap, .settings-bar-wrap) {
+    transform: translateY(0);
+  }
+  html[data-topbar-mode="auto"] :is(.shelf-bar-wrap, .detail-bar-wrap, .settings-bar-wrap)::before {
+    display: none;
+  }
 }
 
 .right-hidden-search-fab:has(.fab-trigger-btn.open),
