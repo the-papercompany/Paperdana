@@ -715,6 +715,16 @@ def main():
         cleanup_own_runtime_files(PORT_FILE, PID_FILE)
 
     def on_restart(icon, item):
+        python_exe = sys.executable
+        tray_script = BASE_DIR / "backend" / "tray_app.py"
+        launched = False
+        # 재시작 도우미: stop_active/icon.stop()로 MainThread가 종료되기 전에 먼저 기동한다 (못 띄울 때만 폴백).
+        try:
+            from backend.restart_helper import launch_restart_helper
+            launched = launch_restart_helper(python_exe, BASE_DIR, os.getpid(), runtime_dir=RUNTIME_DIR)
+        except Exception as e:
+            logging.error(f"Restart helper launch error: {e}")
+
         cleanup_runtime_files()
         server_thread.stop(timeout=2.0)
         release_single_instance_mutex()
@@ -723,15 +733,6 @@ def main():
         except Exception:
             pass
 
-        python_exe = sys.executable
-        tray_script = BASE_DIR / "backend" / "tray_app.py"
-        launched = False
-        # 재시작 도우미: 새 트레이 앱이 정말 떴는지 확인하고 실패 시 재시도한다 (못 띄울 때만 아래 옛 방식으로 폴백)
-        try:
-            from backend.restart_helper import launch_restart_helper
-            launched = launch_restart_helper(python_exe, BASE_DIR, os.getpid(), runtime_dir=RUNTIME_DIR)
-        except Exception as e:
-            logging.error(f"Restart helper launch error: {e}")
         if sys.platform == "win32" and not launched:
             try:
                 import ctypes

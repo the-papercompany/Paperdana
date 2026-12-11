@@ -1,7 +1,8 @@
 param(
     [switch]$Force = $false,
     [string]$Token = "",
-    [int]$WaitPid = 0
+    [int]$WaitPid = 0,
+    [switch]$NoBrowser = $false
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -178,10 +179,16 @@ function Stop-PaperdanaServer {
     # 2. Terminate tray app, uvicorn, and Paperdana.exe launcher belonging ONLY to this workspace/install
     $parentDir = (Split-Path -Parent $repoRoot).TrimEnd('\')
     $escapedParent = [WildcardPattern]::Escape($parentDir)
+    $escapedBundledPy = [WildcardPattern]::Escape((Join-Path $parentDir "runtime\python"))
+    $isAppSubdir = ((Split-Path -Leaf $repoRoot) -ieq "app")
     $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         (
             ($_.Name -in @("python.exe", "pythonw.exe")) -and
-            ($_.ExecutablePath -like "$escapedRoot*" -or $_.CommandLine -like "*$escapedRoot*") -and
+            (
+                $_.ExecutablePath -like "$escapedRoot*" -or
+                $_.CommandLine -like "*$escapedRoot*" -or
+                ($isAppSubdir -and $_.ExecutablePath -like "$escapedBundledPy*")
+            ) -and
             ($_.CommandLine -like "*tray_app.py*" -or $_.CommandLine -like "*backend.main:app*" -or $_.CommandLine -like "*uvicorn*")
         ) -or (
             ($_.Name -in @("Paperdana.exe", "PaperdanaStartup.exe")) -and
@@ -249,14 +256,18 @@ function Start-PaperdanaServer {
     $launcherExe = Join-Path $parentDir "Paperdana.exe"
     if (((Split-Path -Leaf $repoRoot) -ieq "app") -and (Test-Path $launcherExe)) {
         Write-Host "[*] Launching Paperdana desktop app via $launcherExe..." -ForegroundColor Cyan
-        Start-Process -FilePath $launcherExe -WorkingDirectory $parentDir
+        $launcherArgs = @("--local")
+        if ($NoBrowser) { $launcherArgs += "--no-browser" }
+        Start-Process -FilePath $launcherExe -ArgumentList $launcherArgs -WorkingDirectory $parentDir
     } elseif ((Test-Path $venvPython) -and (Test-Path $trayScript)) {
         Write-Host "[*] Launching Paperdana tray app via $venvPython..." -ForegroundColor Cyan
         Start-Process -FilePath $venvPython -ArgumentList "`"$trayScript`" --restart" -WorkingDirectory $repoRoot -WindowStyle Hidden
     } else {
         $runScript = Join-Path $repoRoot "scripts\run_paperdana.ps1"
         if (Test-Path $runScript) {
-            Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$runScript`"" -WorkingDirectory $repoRoot -WindowStyle Hidden
+            $psArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$runScript`" -NonInteractive"
+            if ($NoBrowser) { $psArgs += " -NoBrowser" }
+            Start-Process powershell.exe -ArgumentList $psArgs -WorkingDirectory $repoRoot -WindowStyle Hidden
         }
     }
     
@@ -691,6 +702,9 @@ if (-not $downloadSuccess) {
 if (-not $downloadSuccess) {
     Write-Host ""
     Write-Host "[!] 업데이트가 취소되었습니다. 기존 파일은 변경되지 않았습니다." -ForegroundColor Red
+    if ($Force -or ($WaitPid -gt 0)) {
+        Start-PaperdanaServer
+    }
     if (-not $Force) {
         Read-Host "창을 닫으려면 Enter를 누르세요..."
     }

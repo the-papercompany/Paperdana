@@ -586,14 +586,19 @@ def describe(addon_id: str) -> Dict[str, Any]:
     # 번들된 애드온이 아니거나(외부 설치), 외부에서 내려받아 설치한 복사본이면 dev_mode여도 업데이트 허용
     is_external = addon_id not in bundled_manifests()
     update = bool(st["installed"] and (not dev or is_external) and latest and _version_tuple(latest) > _version_tuple(st["installed_version"]))
-    if update and best:
-        # 바뀐 내역은 새 버전의 것을 보여 준다(앱에 들어 있는 새 버전이면 그 CHANGELOG, 릴리즈면 릴리즈 본문)
-        changelog = _read_doc(store.bundle_dir(addon_id), "CHANGELOG.md") if best["source"] == "bundle" else (best.get("notes") or changelog)
-    elif not folder and best and best.get("notes"):
-        changelog = best.get("notes") or ""
     cat_meta = store.load_catalog_index().get(addon_id, {})
     remote_meta = store.remote_catalog_meta(addon_id)
     it = store.catalog_item(addon_id)
+    if update and best:
+        # 바뀐 내역은 새 버전의 것을 보여 준다(앱에 들어 있는 새 버전이면 그 CHANGELOG, 릴리즈면 릴리즈 본문)
+        changelog = _read_doc(store.bundle_dir(addon_id), "CHANGELOG.md") if best["source"] == "bundle" else (best.get("notes") or changelog)
+    elif not folder:
+        # 미설치 상태: 카탈로그 전체 CHANGELOG.md 우선, 없으면 정제된 릴리즈 본문
+        changelog = (
+            (str(it.get("changelog") or "") if it else "")
+            or (str(best.get("notes") or "") if best else "")
+            or (str(it.get("notes") or "") if it else "")
+        )
     source = cat_meta.get("source") or remote_meta.get("source") or ("official" if addon_id in bundled_manifests() else "community")
     raw_repo = m.get("repository") or (
         f"https://github.com/{cat_meta['repo']}" if cat_meta.get("repo")
@@ -684,6 +689,11 @@ def describe(addon_id: str) -> Dict[str, Any]:
     else:
         tier = "third_party"
 
+    # 구 버전 설치본의 addon.json 에 이전 저장소 URL(예: the-papercompany/Paperdana)이 남아 있어도
+    # 검증된 1st-party 공식 애드온은 현재 공식 카탈로그 저장소 URL로 일관되게 표시한다.
+    if tier == "first_party" and official_cat_repo:
+        repo = f"https://github.com/{official_cat_repo}"
+
     # 용량 자동 산출: 로컬 코드가 있으면 설치/번들 폴더 크기, 카탈로그 둘러보기 상태면 다운로드 ZIP 크기
     size_bytes = _folder_size(folder)
     if size_bytes == 0 and it and it.get("size"):
@@ -731,6 +741,13 @@ def describe(addon_id: str) -> Dict[str, Any]:
     if not cats and isinstance(cat_meta, dict) and cat_meta.get("categories"):
         cats = normalize_categories(cat_meta.get("categories"))
 
+    readme = _read_doc(folder, "README.md")
+    if not readme:
+        readme = (
+            (str(it.get("readme") or "") if it else "")
+            or _text(m.get("description"), 200)
+        )
+
     return {
         "id": addon_id,
         "name": _text(m.get("name"), 40) or addon_id,
@@ -751,7 +768,7 @@ def describe(addon_id: str) -> Dict[str, Any]:
         "compat_reason": why,
         "entries": _entries(addon_id, m),
         "has_settings": bool(m.get("has_settings")),
-        "readme": _read_doc(folder, "README.md"),
+        "readme": readme,
         "changelog": changelog,
         "last_updated": last_up,
         "size_bytes": size_bytes,

@@ -916,6 +916,16 @@ def _github_get_with_auth_fallback(
     return r
 
 
+def _extract_release_notes(body: str) -> str:
+    """릴리즈 본문에서 HTML 주석(<!-- changelog -->), sha256, JSON 매니페스트 블록을 제거한 순수 내역을 반환한다."""
+    raw = str(body or "").strip()
+    m = re.search(r"<!--\s*changelog\s*-->\s*(.*?)\s*<!--\s*/changelog\s*-->", raw, re.S)
+    if m:
+        return m.group(1).strip()[:20000]
+    raw = re.sub(r"\n?sha256:\s*[0-9a-fA-F]{64}.*\Z", "", raw, flags=re.S)
+    return raw.strip()[:20000]
+
+
 def parse_release(rel: Dict[str, Any], expected_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """릴리즈 하나 → 추가 기능 항목.
     1. 공식 릴리즈 포맷: 본문에 'sha256: <hex>' 와 ```json 명세 ``` 가 포함되고 {aid}-{ver}.zip 에셋이 존재
@@ -958,7 +968,6 @@ def parse_release(rel: Dict[str, Any], expected_id: Optional[str] = None) -> Opt
                 manifest = json.loads(mj.group(1))
             except ValueError:
                 manifest = None
-        notes = re.search(r"<!-- changelog -->\s*(.*?)\s*<!-- /changelog -->", body, re.S)
         return {
             "id": aid,
             "version": ver,
@@ -968,7 +977,7 @@ def parse_release(rel: Dict[str, Any], expected_id: Optional[str] = None) -> Opt
             "browser_download_url": asset.get("browser_download_url") or "",
             "size": int(asset.get("size") or 0),
             "manifest": manifest if isinstance(manifest, dict) and manifest.get("id") == aid else None,
-            "notes": notes.group(1) if notes else body,
+            "notes": _extract_release_notes(body),
             "published_at": rel.get("published_at") or "",
         }
 
@@ -998,7 +1007,7 @@ def parse_release(rel: Dict[str, Any], expected_id: Optional[str] = None) -> Opt
             "download_type": "github_zipball",
             "size": int(first_zip.get("size") or 0) if first_zip else 0,
             "manifest": None,
-            "notes": body,
+            "notes": _extract_release_notes(body),
             "published_at": rel.get("published_at") or "",
         }
 
@@ -1030,6 +1039,37 @@ def _fetch_github_repo_manifest(repo: str, ref: str, token: str = "") -> Optiona
         except Exception as e:
             logger.debug("[Addons] %s(%s/%s) addon.json 조회 생략: %s", repo, clean_ref, rel_path, e)
     return None
+
+
+def _fetch_github_repo_doc(repo: str, ref: str, filename: str, aid: str = "", token: str = "") -> str:
+    """미설치 저장소의 raw README.md/CHANGELOG.md 를 1회 읽어 정제된 마크다운 텍스트를 반환한다."""
+    if not REPO_RE.match(str(repo or "")):
+        return ""
+    clean_ref = str(ref or "HEAD").strip() or "HEAD"
+    if ".." in clean_ref or "/" in clean_ref or "?" in clean_ref or "#" in clean_ref:
+        return ""
+    m_tag = TAG_RE.match(clean_ref)
+    target_aid = aid or (m_tag.group(1) if m_tag else "")
+    rel_paths = (
+        [f"addons/{target_aid}/{filename}", filename]
+        if (target_aid and (m_tag or repo.lower().endswith("-essentials")))
+        else [filename]
+    )
+    for rel_path in rel_paths:
+        try:
+            raw_url = f"https://raw.githubusercontent.com/{repo}/{clean_ref}/{rel_path}"
+            r = _github_get_with_auth_fallback(raw_url, token=token, timeout=4.0)
+            if getattr(r, "status_code", 0) != 200:
+                continue
+            raw_bytes = getattr(r, "content", None)
+            if not isinstance(raw_bytes, (bytes, bytearray)) or not raw_bytes or len(raw_bytes) > 512 * 1024:
+                continue
+            text = bytes(raw_bytes).decode("utf-8", errors="replace").strip()
+            if text:
+                return text[:60000]
+        except Exception as e:
+            logger.debug("[Addons] %s(%s/%s) %s 조회 생략: %s", repo, clean_ref, rel_path, filename, e)
+    return ""
 
 
 def _parse_catalog_index_payload(
@@ -1097,6 +1137,9 @@ def _parse_catalog_index_payload(
             continue
 
         is_api_asset = download_url.lower().startswith("https://api.github.com/")
+        notes_txt = _extract_release_notes(str(entry.get("notes") or ""))
+        readme_txt = str(entry.get("readme") or "").strip()[:60000]
+        changelog_txt = str(entry.get("changelog") or "").strip()[:60000]
         item: Dict[str, Any] = {
             "id": aid,
             "version": ver,
@@ -1106,12 +1149,16 @@ def _parse_catalog_index_payload(
             "browser_download_url": download_url,
             "size": int(entry.get("size") or 0),
             "manifest": manifest,
-            "notes": str(entry.get("notes") or "")[:20000],
+            "notes": notes_txt,
             "published_at": str(entry.get("published_at") or ""),
             "source": src,
             "repo": repo,
             "catalog_origin": "official_index",
         }
+        if readme_txt:
+            item["readme"] = readme_txt
+        if changelog_txt:
+            item["changelog"] = changelog_txt
         if not sha256:
             item["download_type"] = "github_zipball"
         if verified_author and src == "partner":
@@ -1471,11 +1518,20 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
                 if not not_modified:
                     # 단독 카탈로그 레포 릴리즈 본문에 JSON 명세 블록이 없으면 해당 태그의 addon.json을 1회 조회해 보완
                     for it in repo_items.values():
+                        ref = str(it.get("tag") or "HEAD")
+                        aid_item = str(it.get("id") or "")
                         if not it.get("manifest"):
-                            ref = str(it.get("tag") or "HEAD")
                             fetched_m = _fetch_github_repo_manifest(repo, ref, token)
                             if fetched_m:
                                 it["manifest"] = fetched_m
+                        if not it.get("readme"):
+                            fetched_readme = _fetch_github_repo_doc(repo, ref, "README.md", aid=aid_item, token=token)
+                            if fetched_readme:
+                                it["readme"] = fetched_readme
+                        if not it.get("changelog"):
+                            fetched_cl = _fetch_github_repo_doc(repo, ref, "CHANGELOG.md", aid=aid_item, token=token)
+                            if fetched_cl:
+                                it["changelog"] = fetched_cl
                     for it in repo_items.values():
                         _cache_item_icons(dict(it, repo=repo), token)
 

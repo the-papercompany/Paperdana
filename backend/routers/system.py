@@ -1361,8 +1361,8 @@ def find_git_executable() -> Optional[str]:
             return c
     return None
 
-def _prepare_clean_shutdown_before_exit() -> Path:
-    """프로세스 종료 직전 DB 자동 백업, 서재 잠금 해제, 트레이 아이콘 정리, 단일 인스턴스 뮤텍스 및 PID/PORT 파일을 정리한다."""
+def _backup_and_unlock_vault_before_exit() -> None:
+    """프로세스 종료 직전 DB 자동 백업 및 서재 잠금을 안전하게 정리한다."""
     try:
         from backend.database import maybe_create_auto_backup
         from backend.vault_lock import get_library_lock_path, read_library_lock
@@ -1375,6 +1375,9 @@ def _prepare_clean_shutdown_before_exit() -> Path:
     except Exception as e:
         logger.debug("[Shutdown] vault lock cleanup skipped: %s", e)
 
+
+def _cleanup_tray_and_runtime_before_exit() -> Path:
+    """트레이 아이콘·단일 인스턴스 뮤텍스 및 PID/PORT 파일을 정리한다."""
     try:
         from backend.tray_app import release_single_instance_mutex, stop_active_tray_icon
         stop_active_tray_icon()
@@ -1391,6 +1394,12 @@ def _prepare_clean_shutdown_before_exit() -> Path:
     return rt_dir
 
 
+def _prepare_clean_shutdown_before_exit() -> Path:
+    """프로세스 종료 직전 DB 자동 백업, 서재 잠금 해제, 트레이 아이콘 정리, 단일 인스턴스 뮤텍스 및 PID/PORT 파일을 정리한다."""
+    _backup_and_unlock_vault_before_exit()
+    return _cleanup_tray_and_runtime_before_exit()
+
+
 def spawn_fresh_tray_app():
     """Starts a fresh backend/tray_app.py process with --restart flag and exits current process."""
     if os.environ.get("PAPERDANA_TESTING") == "1":
@@ -1400,21 +1409,30 @@ def spawn_fresh_tray_app():
     tray_script = BASE_DIR / "backend" / "tray_app.py"
     python_exe = sys.executable
 
-    rt_dir = _prepare_clean_shutdown_before_exit()
-    time.sleep(0.3)
-
     if sys.platform != "win32":
         # Linux / Docker 컨테이너 환경에서는 트레이 런처 대신 프로세스 종료 후 컨테이너 재기동 정책에 위임
+        _prepare_clean_shutdown_before_exit()
+        time.sleep(0.3)
         os._exit(0)
+        return
 
-    # 재시작 도우미: 옛 프로세스가 끝난 뒤 새 트레이 앱을 띄우고, 정말 떴는지(PID·포트) 확인하며 실패 시 재시도한다.
-    # 의존성 변경도 서버가 꺼진 뒤 도우미가 설치한다. 도우미를 못 띄울 때만 아래 옛 방식으로 폴백한다.
+    # 1) DB 자동 백업 및 서재 잠금을 먼저 정리한다.
+    _backup_and_unlock_vault_before_exit()
+    rt_dir = get_runtime_dir()
+
+    # 2) 재시작 도우미는 stop_active_tray_icon() 호출로 MainThread가 종료되기 전에 먼저 띄운다.
+    #    (도우미는 old_pid 종료를 기다린 뒤 새 트레이 앱을 기동하므로 뮤텍스/포트가 풀린 뒤에 실행된다.)
+    #    도우미를 못 띄울 때만 뮤텍스 해제 후 아래 옛 방식으로 폴백한다.
     launched = False
     try:
         from backend.restart_helper import launch_restart_helper
         launched = launch_restart_helper(python_exe, BASE_DIR, os.getpid(), runtime_dir=rt_dir)
     except Exception as e:
         logger.error(f"[TrayAppSpawn] restart helper launch error: {e}")
+
+    # 3) 트레이 아이콘·단일 인스턴스 뮤텍스·런타임 파일 정리
+    _cleanup_tray_and_runtime_before_exit()
+    time.sleep(0.3)
 
     if sys.platform == "win32" and not launched:
         try:
@@ -1471,7 +1489,8 @@ def restart_system_route(request: Request):
         time.sleep(1.0)  # Allow HTTP response to be flushed to client
         spawn_fresh_tray_app()
 
-    threading.Thread(target=do_restart, daemon=True).start()
+    # MainThread가 stop_active_tray_icon() 이후 main()을 빠져나가도 재시작 스레드가 중도 종료되지 않도록 non-daemon으로 기동한다.
+    threading.Thread(target=do_restart, daemon=False, name="PaperdanaSystemRestart").start()
 
     return {
         "status": "started",
@@ -1698,6 +1717,8 @@ def trigger_remote_update_route(
             "estimated_seconds": 20
         }
 
+    is_remote_req = is_remote_client(request)
+
     def do_update_and_restart():
         time.sleep(1.0)  # Allow HTTP response to be flushed to client
         
@@ -1724,11 +1745,13 @@ def trigger_remote_update_route(
             if update_script.exists():
                 try:
                     import tempfile
-                    _prepare_clean_shutdown_before_exit()
+                    _backup_and_unlock_vault_before_exit()
                     cmd = [
                         "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                         "-File", str(update_script), "-Force", "-WaitPid", str(os.getpid()),
                     ]
+                    if is_remote_req:
+                        cmd.append("-NoBrowser")
                     env = dict(os.environ)
                     env["PAPERDANA_GITHUB_REPO"] = update_repo
                     if active_token and re.match(r'^[A-Za-z0-9_.-]+$', active_token):
@@ -1747,15 +1770,18 @@ def trigger_remote_update_route(
                         creationflags=creation_flags,
                         close_fds=True,
                     )
+                    _cleanup_tray_and_runtime_before_exit()
                     time.sleep(0.4)
                     os._exit(0)
+                    return
                 except Exception as e:
                     logger.error(f"[RemoteUpdate] Detached script update error: {e}")
 
         # 3. Always spawn fresh instance and terminate current
         spawn_fresh_tray_app()
 
-    threading.Thread(target=do_update_and_restart, daemon=True).start()
+    # MainThread가 stop_active_tray_icon() 이후 main()을 빠져나가도 업데이트/재시작 스레드가 중도 종료되지 않도록 non-daemon으로 기동한다.
+    threading.Thread(target=do_update_and_restart, daemon=False, name="PaperdanaSystemUpdate").start()
 
     return {
         "status": "started",
