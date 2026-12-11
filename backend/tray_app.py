@@ -565,6 +565,14 @@ def stop_active_tray_icon() -> None:
     global _active_tray_icon
     ic = _active_tray_icon
     _active_tray_icon = None
+    main_mod = sys.modules.get("__main__")
+    if ic is None and main_mod and hasattr(main_mod, "_active_tray_icon"):
+        ic = getattr(main_mod, "_active_tray_icon")
+    if main_mod and hasattr(main_mod, "_active_tray_icon"):
+        try:
+            setattr(main_mod, "_active_tray_icon", None)
+        except Exception:
+            pass
     if ic is not None:
         try:
             ic.visible = False

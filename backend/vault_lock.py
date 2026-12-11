@@ -4,6 +4,7 @@ import os
 import sys
 import time
 import json
+import threading
 from pathlib import Path
 from typing import Optional, Dict, Any
 
@@ -14,6 +15,7 @@ from backend.config import (
 from backend.server_config import get_machine_id
 
 _MACHINE_ID_CACHE: Optional[str] = None
+_LOCK_WRITE_GUARD = threading.Lock()
 
 def get_server_machine_id() -> str:
     """Lazy getter for machine ID to prevent import-time side-effects (OPS-02)."""
@@ -106,19 +108,22 @@ def write_library_lock(max_retries: int = 3, retry_delay: float = 0.05) -> Optio
         "updated_at": time.time(),
         "updated_iso": time.strftime("%Y-%m-%d %H:%M:%S")
     }
-    tmp_lock = lock_path.with_name(f".paperdana.lock.{os.getpid()}.tmp")
+    tmp_lock = lock_path.with_name(
+        f".paperdana.lock.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+    )
     last_err = None
-    for attempt in range(max_retries):
-        try:
-            lock_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_lock.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp_lock, lock_path)
-            return payload
-        except Exception as e:
-            last_err = e
-            if attempt < max_retries - 1:
-                time.sleep(retry_delay)
-                continue
+    with _LOCK_WRITE_GUARD:
+        for attempt in range(max_retries):
+            try:
+                lock_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_lock.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp_lock, lock_path)
+                return payload
+            except Exception as e:
+                last_err = e
+                if attempt < max_retries - 1:
+                    time.sleep(retry_delay)
+                    continue
 
     logger.error(f"Warning: Failed to write .paperdana.lock after {max_retries} attempts: {last_err}")
     try:

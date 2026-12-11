@@ -3572,6 +3572,7 @@ async function checkForCloudConflicts() {
           onConfirm: async () => {
             showToast('충돌 사본 데이터 병합 시작...', 'info');
             try {
+              const doFetch = window.adminFetch || fetch;
               const mergeRes = await doFetch('/api/system/conflicts/resolve', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

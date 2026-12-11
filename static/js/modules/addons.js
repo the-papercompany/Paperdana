@@ -1299,10 +1299,10 @@
       const sizeStr = (cur.size_bytes && typeof formatFileSize === 'function') ? formatFileSize(cur.size_bytes) : '';
       const repoHref = (window.PaperdanaCore && typeof window.PaperdanaCore.safeExternalHref === 'function')
         ? window.PaperdanaCore.safeExternalHref(cur.repository)
-        : (/^https?:\/\//i.test(String(cur.repository || '').trim()) ? String(cur.repository).trim() : '#');
+        : (/^https?:\/\//i.test(String(cur.repository || '').trim()) ? esc(String(cur.repository).trim()) : '#');
       const repoHtml = cur.repository
         ? (repoHref !== '#'
-          ? `<a href="${esc(repoHref)}" target="_blank" rel="noopener noreferrer">${esc(String(cur.repository).replace(/^https?:\/\//i, ''))}</a>`
+          ? `<a href="${repoHref}" target="_blank" rel="noopener noreferrer">${esc(String(cur.repository).replace(/^https?:\/\//i, ''))}</a>`
           : esc(cur.repository))
         : '';
       el.innerHTML = `
@@ -4162,6 +4162,11 @@
       xhr.open('POST', url, true);
       xhr.withCredentials = true;
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      const deviceId = (global.PaperdanaCore && typeof global.PaperdanaCore.getOrCreateDeviceId === 'function')
+        ? global.PaperdanaCore.getOrCreateDeviceId()
+        : '';
+      if (deviceId) xhr.setRequestHeader('X-Paperdana-Device-Id', deviceId);
+      if (global.CLIENT_INSTANCE_ID) xhr.setRequestHeader('X-Paperdana-Client-Id', global.CLIENT_INSTANCE_ID);
       xhr.upload.onprogress = (ev) => {
         if (typeof onUploadProgress === 'function') {
           onUploadProgress(ev.loaded, ev.total, ev.lengthComputable, 'uploading');

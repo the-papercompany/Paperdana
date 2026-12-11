@@ -862,7 +862,7 @@ function initMultiSelectAndBulkActions() {
           });
         }
       } else if (action === 'transfer-paper') {
-        if (hasCap('edit_biblio') && paper && typeof window.openTransferModal === 'function') {
+        if (hasCap('system_admin') && paper && typeof window.openTransferModal === 'function') {
           window.openTransferModal({ paperIds: [paper.id] });
         }
       } else if (action === 'bulk-download-pdf') {
@@ -870,7 +870,7 @@ function initMultiSelectAndBulkActions() {
       } else if (action === 'bulk-download-package') {
         if (hasCap('export_library')) handleBulkDownloadPapers('package');
       } else if (action === 'bulk-transfer-papers') {
-        if (hasCap('edit_biblio')) {
+        if (hasCap('system_admin')) {
           const ids = state.selectedPaperIds ? Array.from(state.selectedPaperIds) : [];
           if (ids.length > 0 && typeof window.openTransferModal === 'function') {
             window.openTransferModal({ paperIds: ids });

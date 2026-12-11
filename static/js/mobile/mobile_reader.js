@@ -6,7 +6,9 @@
   'use strict';
 
   const M = global.MobileApp;
+  const Core = M.Core || global.PaperdanaCore || {};
   const {
+    state,
     el,
     iconHtml,
     refreshIcons,
@@ -237,8 +239,11 @@
     let savedReadPage = targetPaper && targetPaper.last_read_page ? Number(targetPaper.last_read_page) : 0;
     if (!canPersistServerProgress && targetPaper && typeof Core.getLocalViewerProgress === 'function') {
       const localEntry = Core.getLocalViewerProgress(targetPaper.id);
-      if (localEntry && Number(localEntry.page) > 0) {
-        savedReadPage = Number(localEntry.page);
+      const localPage = (localEntry && typeof localEntry === 'object')
+        ? Number(localEntry.page)
+        : Number(localEntry);
+      if (Number.isFinite(localPage) && localPage > 0) {
+        savedReadPage = localPage;
       }
     }
     const effectivePage = (opts.page && Number(opts.page) > 0)
@@ -250,7 +255,8 @@
       embed: 'mobile',
       baseHash: baseHash,
       page: effectivePage,
-      search: opts.search
+      search: opts.search,
+      readonly: Boolean(state && state.isReadOnly)
     });
 
     renderMobilePdfHeaderTitle(targetPaper, titleOrFallback);
@@ -270,9 +276,19 @@
     const pid = Number(paperId);
     const pg = Number(pageNum);
     if (!pid || !pg || pg < 1) return;
-    if (currentReaderPaper && Number(currentReaderPaper.id) === pid) {
-      if (Number(currentReaderPaper.last_read_page) === pg) return;
+    const isCurrent = Boolean(currentReaderPaper && Number(currentReaderPaper.id) === pid);
+    const existingPaper = isCurrent ? currentReaderPaper : M.findMobilePaper(pid);
+    const prevPage = existingPaper ? (Number(existingPaper.last_read_page) || 0) : 0;
+    const hasReadHistory = Boolean(
+      (existingPaper && existingPaper.last_read_at && String(existingPaper.last_read_at).trim())
+      || prevPage > 1
+    );
+    // 처음 연 글을 1쪽에서 바로 닫으면 최근 읽음에 등록하지 않는다 (최소 2쪽 이상 이동 시 기록)
+    if (pg <= 1 && !hasReadHistory) return;
+    if (isCurrent) {
+      if (prevPage === pg && hasReadHistory) return;
       currentReaderPaper.last_read_page = pg;
+      currentReaderPaper.last_read_at = new Date().toISOString();
     }
     const optimisticTs = new Date().toISOString();
     M.syncPaperAcrossState({ id: pid, last_read_page: pg, last_read_at: optimisticTs });
@@ -326,8 +342,8 @@
     el.pdfViewerModal.setAttribute('aria-hidden', 'true');
     el.pdfViewerIframe.src = 'about:blank';
     currentReaderPaper = null;
-    if (wasOpen && !opts.skipHistory) {
-      popOverlayHistoryIfNeeded('pdf');
+    if (wasOpen) {
+      popOverlayHistoryIfNeeded('pdf', { skipHistory: Boolean(opts.skipHistory) });
     }
   }
 
@@ -337,7 +353,7 @@
     if (isReaderPdfSaving()) {
       pendingCloseReaderAfterSave = true;
       if (opts.skipHistory) {
-        pushOverlayHistoryState('pdf');
+        pushOverlayHistoryState('pdf', { force: true });
       }
       M.showMobileToast('PDF 주석 저장 중입니다. 완료 시 자동으로 닫힙니다.', 'info');
       return;
@@ -345,7 +361,7 @@
 
     if (hasUnsavedReaderAnnotations()) {
       if (opts.skipHistory) {
-        pushOverlayHistoryState('pdf');
+        pushOverlayHistoryState('pdf', { force: true });
       }
       openMobileReaderUnsavedModal();
       return;

@@ -1448,7 +1448,6 @@ def download_from_github(target: str, progress_cb: Optional[Any] = None) -> byte
 
     parsed = parse_github_input(target)
     token = _token()
-    headers = _headers(token)
 
     # 1. 직접 ZIP 링크
     if parsed["type"] == "direct_zip":

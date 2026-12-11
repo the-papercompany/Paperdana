@@ -295,7 +295,7 @@ def inject_metadata_to_pdf(pdf_path: Path, paper: Dict[str, Any]) -> Tuple[bool,
     temp_path = pdf_path.with_name(f"__meta_tmp_{uuid.uuid4().hex[:8]}.pdf.tmp")
     try:
         shutil.copyfile(pdf_path, temp_path)
-    except Exception as e:
+    except Exception:
         return False, "locked", None, None
 
     doc = None
@@ -353,7 +353,7 @@ def inject_metadata_to_pdf(pdf_path: Path, paper: Dict[str, Any]) -> Tuple[bool,
         stat = pdf_path.stat()
         return True, "synced", new_hash, stat.st_mtime_ns
 
-    except Exception as e:
+    except Exception:
         return False, "corrupted", None, None
     finally:
         if doc is not None:

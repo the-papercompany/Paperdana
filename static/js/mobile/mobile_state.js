@@ -179,6 +179,23 @@
     }
   }
 
+  function safeStorageGet(key, fallback = '') {
+    try {
+      const v = localStorage.getItem(key);
+      return v !== null ? v : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function readInitialTheme() {
+    try {
+      return toDomThemeId(localStorage.getItem('paperdana_theme') || 'light');
+    } catch (_) {
+      return 'light';
+    }
+  }
+
   const state = {
     settings: {},
     allPapers: [],
@@ -186,7 +203,7 @@
     filteredPapers: [],
     renderedCount: 0,
     chunkSize: 15,
-    viewMode: localStorage.getItem('paperdana_mobile_view_mode') || 'grid',
+    viewMode: safeStorageGet('paperdana_mobile_view_mode', 'grid') || 'grid',
     currentTab: 'all',
     lastFeedTab: 'all',
     shelfScope: 'all',
@@ -209,8 +226,8 @@
     serverSearchSort: '',
     searchPassagesMap: new Map(),
     loadedSort: '',
-    sortBy: localStorage.getItem('paperdana_mobile_sort') || 'newest',
-    theme: toDomThemeId(localStorage.getItem('paperdana_theme') || 'light'),
+    sortBy: safeStorageGet('paperdana_mobile_sort', 'newest') || 'newest',
+    theme: readInitialTheme(),
     themeStyle: 'latte',
     darkThumbInvert: readDarkThumbInvert(),
     thumbnailHeight: readThumbnailHeight(),
@@ -221,8 +238,8 @@
     isReadOnly: false,
     activeLibraryId: (Core && typeof Core.getStoredActiveLibraryId === 'function')
       ? Core.getStoredActiveLibraryId()
-      : (localStorage.getItem('paperdana_active_lib_id') || ''),
-    activeLibraryPath: localStorage.getItem('paperdana_active_lib_path') || '',
+      : safeStorageGet('paperdana_active_lib_id', ''),
+    activeLibraryPath: safeStorageGet('paperdana_active_lib_path', ''),
     collections: [],
     activePaperDetail: null,
     activeFullDetailPaper: null,
@@ -734,12 +751,18 @@
       const ta = document.createElement('textarea');
       ta.value = text;
       ta.setAttribute('readonly', '');
-      ta.className = 'hidden';
+      ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      ta.style.fontSize = '16px';
       document.body.appendChild(ta);
+      ta.focus({ preventScroll: true });
       ta.select();
+      try { ta.setSelectionRange(0, text.length); } catch (_) {}
       const ok = document.execCommand('copy');
       ta.remove();
-      return ok;
+      return Boolean(ok);
     } catch (_) {
       return false;
     }
@@ -828,9 +851,8 @@
           const curLibId = state.activeLibraryId
             || (state.currentLibrary?.id)
             || (Core && typeof Core.getStoredActiveLibraryId === 'function' ? Core.getStoredActiveLibraryId() : '')
-            || localStorage.getItem('paperdana_active_lib_id')
-            || '';
-          const curLibPath = state.activeLibraryPath || (state.currentLibrary?.path) || localStorage.getItem('paperdana_active_lib_path') || '';
+            || safeStorageGet('paperdana_active_lib_id', '');
+          const curLibPath = state.activeLibraryPath || (state.currentLibrary?.path) || safeStorageGet('paperdana_active_lib_path', '');
 
           const safeLibId = curLibId ? encodeURIComponent(String(curLibId).trim()) : '';
           const safeLibPath = curLibPath ? encodeURIComponent(String(curLibPath).trim()) : '';
@@ -879,34 +901,71 @@
   const historyCtrl = {
     isHandlingPopState: false,
     ignoreNextPopState: false,
+    pendingReplaceOverlay: null,
     stack: [],
   };
 
-  function pushOverlayHistoryState(overlayType) {
-    if (historyCtrl.isHandlingPopState) return;
+  function pushOverlayHistoryState(overlayType, opts = {}) {
+    if (historyCtrl.isHandlingPopState && !opts.force) return;
     try {
-      const top = historyCtrl.stack[historyCtrl.stack.length - 1];
-      if (top === overlayType && global.history.state && global.history.state.paperdanaOverlay === overlayType) {
+      if (historyCtrl.pendingReplaceOverlay) {
+        const prevType = historyCtrl.pendingReplaceOverlay;
+        historyCtrl.pendingReplaceOverlay = null;
+        const idx = historyCtrl.stack.lastIndexOf(prevType);
+        if (idx >= 0) {
+          historyCtrl.stack[idx] = overlayType;
+        } else {
+          historyCtrl.stack.push(overlayType);
+        }
+        global.history.replaceState({ paperdanaOverlay: overlayType, depth: historyCtrl.stack.length }, '');
         return;
       }
-      historyCtrl.stack.push(overlayType);
+      const top = historyCtrl.stack[historyCtrl.stack.length - 1];
+      if (!opts.force && top === overlayType && global.history.state && global.history.state.paperdanaOverlay === overlayType) {
+        return;
+      }
+      if (top !== overlayType || opts.force) {
+        if (top !== overlayType) historyCtrl.stack.push(overlayType);
+      }
       global.history.pushState({ paperdanaOverlay: overlayType, depth: historyCtrl.stack.length }, '');
     } catch (_) {}
   }
 
-  function popOverlayHistoryIfNeeded(overlayType) {
-    if (historyCtrl.isHandlingPopState) {
-      const idx = historyCtrl.stack.lastIndexOf(overlayType);
-      if (idx >= 0) historyCtrl.stack.splice(idx, 1);
+  function popOverlayHistoryIfNeeded(overlayType, opts = {}) {
+    if (opts.replaceHistory) {
+      historyCtrl.pendingReplaceOverlay = overlayType;
+      return;
+    }
+    const idx = historyCtrl.stack.lastIndexOf(overlayType);
+    if (idx >= 0) historyCtrl.stack.splice(idx, 1);
+    if (historyCtrl.isHandlingPopState || opts.skipHistory) {
       return;
     }
     try {
       const curState = global.history.state;
-      const idx = historyCtrl.stack.lastIndexOf(overlayType);
-      if (idx >= 0) historyCtrl.stack.splice(idx, 1);
       if (curState && curState.paperdanaOverlay === overlayType) {
         historyCtrl.ignoreNextPopState = true;
         global.history.back();
+      }
+    } catch (_) {}
+  }
+
+  function popOverlayHistoryLayers(overlayTypes) {
+    if (!Array.isArray(overlayTypes) || overlayTypes.length === 0) return;
+    let poppedCount = 0;
+    overlayTypes.forEach((t) => {
+      const idx = historyCtrl.stack.lastIndexOf(t);
+      if (idx >= 0) {
+        historyCtrl.stack.splice(idx, 1);
+        poppedCount += 1;
+      }
+    });
+    if (historyCtrl.isHandlingPopState || poppedCount <= 0) return;
+    try {
+      const curState = global.history.state;
+      if (curState && curState.paperdanaOverlay) {
+        historyCtrl.ignoreNextPopState = true;
+        global.history.go(-poppedCount);
       }
     } catch (_) {}
   }
@@ -974,5 +1033,7 @@
     buildPdfJsViewerUrl,
     pushOverlayHistoryState,
     popOverlayHistoryIfNeeded,
+    popOverlayHistoryLayers,
+    safeStorageGet,
   });
 })(window);

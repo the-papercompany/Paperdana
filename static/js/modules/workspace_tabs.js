@@ -885,7 +885,7 @@
         return;
       }
       if (typeof global.openReaderModal === 'function') {
-        await global.openReaderModal(paper, tab.reader.page || 1, {
+        const opened = await global.openReaderModal(paper, tab.reader.page || 1, {
           search: tab.reader.search || '',
           fromTabRestore: true,
           notesOpen: (typeof tab.reader.notesOpen === 'boolean') ? tab.reader.notesOpen : null,
@@ -894,8 +894,9 @@
           notesMode: tab.reader.notesMode || 'preview',
           leftSidebarStage: [1, 2, 3].includes(Number(tab.reader.leftSidebarStage)) ? Number(tab.reader.leftSidebarStage) : null,
         });
+        if (opened === false) return false;
       }
-      return;
+      return true;
     }
 
     tab.view = 'library';
@@ -942,8 +943,14 @@
         const flushed = await flushBeforeLeavingActiveTab();
         if (!flushed) return false;
       }
+      const prevActiveTabId = activeTabId;
       activeTabId = target.id;
-      await applyTabToWorkspace(target);
+      const applied = await applyTabToWorkspace(target);
+      if (applied === false) {
+        activeTabId = prevActiveTabId;
+        renderTabBar();
+        return false;
+      }
       target.titleHint = computeTabTitle(target);
       renderTabBar();
       schedulePersist();
@@ -1049,7 +1056,10 @@
       }
       if (closing.view === 'reader' && closing.reader && closing.reader.paperId) {
         const pid = Number(closing.reader.paperId);
-        if (wasActive) await flushBeforeLeavingActiveTab();
+        if (wasActive) {
+          const flushed = await flushBeforeLeavingActiveTab();
+          if (!flushed) return false;
+        }
         if (typeof global.evictReaderFrame === 'function') global.evictReaderFrame(pid);
         try {
           global.dispatchEvent(new CustomEvent('paperdana:reader_close', { detail: { paper: { id: pid } } }));
@@ -1062,6 +1072,11 @@
       return false;
     }
 
+    if (wasActive) {
+      const flushed = await flushBeforeLeavingActiveTab();
+      if (!flushed) return false;
+    }
+
     if (closing.view === 'settings') {
       if (global.SettingsSidePanel && typeof global.SettingsSidePanel.onLeaveSettings === 'function') {
         global.SettingsSidePanel.onLeaveSettings();
@@ -1070,10 +1085,6 @@
     }
     if (closing.view === 'addon_page' && global.Addons && typeof global.Addons.destroyPagePane === 'function') {
       global.Addons.destroyPagePane(closing.id);
-    }
-
-    if (wasActive) {
-      await flushBeforeLeavingActiveTab();
     }
 
     const closingReaderPaperId = (closing.view === 'reader' && closing.reader && closing.reader.paperId)
@@ -1404,7 +1415,8 @@
         }
         isApplyingHistory = true;
         try {
-          await flushBeforeLeavingActiveTab();
+          const flushed = await flushBeforeLeavingActiveTab();
+          if (!flushed) return false;
           if (tab.view === 'addon_page' && global.Addons && typeof global.Addons.destroyPagePane === 'function') {
             global.Addons.destroyPagePane(tab.id);
           }
@@ -1425,7 +1437,8 @@
     if (isApplyingHistory || isSwitchingTab) return false;
     isApplyingHistory = true;
     try {
-      await flushBeforeLeavingActiveTab();
+      const flushed = await flushBeforeLeavingActiveTab();
+      if (!flushed) return false;
       tab.historyIndex -= 1;
       applyHistoryEntryToTab(tab, tab.history[tab.historyIndex]);
       await applyTabToWorkspace(tab);
@@ -1443,7 +1456,8 @@
     if (isApplyingHistory || isSwitchingTab) return false;
     isApplyingHistory = true;
     try {
-      await flushBeforeLeavingActiveTab();
+      const flushed = await flushBeforeLeavingActiveTab();
+      if (!flushed) return false;
       tab.historyIndex += 1;
       applyHistoryEntryToTab(tab, tab.history[tab.historyIndex]);
       await applyTabToWorkspace(tab);
@@ -1637,6 +1651,11 @@
       global.state.activeCollectionId = null;
       syncSectionHeaderForCollection(null);
       if (typeof global.loadPapers === 'function') global.loadPapers(false);
+    } else {
+      const activeTab = getActiveTab();
+      if (activeTab && activeTab.view === 'library' && activeTab.library && activeTab.library.activeCollectionId > 0) {
+        syncSectionHeaderForCollection(activeTab.library.activeCollectionId);
+      }
     }
     const hasCollectionTab = tabs.some(t => t.library && t.library.activeCollectionId > 0);
     if (changed) {
@@ -1669,8 +1688,8 @@
       tab.library.searchQuery = q;
       tab.titleHint = computeTabTitle(tab);
       const cur = tab.history && tab.history[tab.historyIndex];
-      if (cur && cur.view === 'library' && cur.library) {
-        cur.library.searchQuery = q;
+      if (cur && cur.view === 'library') {
+        cur.searchQuery = q;
       }
       renderTabBar();
       schedulePersist();

@@ -46,6 +46,7 @@ from backend.routers.common import (
     _record_login_failure, _record_login_success,
     is_host_allowed, is_remote_no_auth_enabled, is_server_config_io_locked,
     REMOTE_LOCKED_DETAIL, extract_bearer_token,
+    is_trusted_proxy_peer, get_trusted_proxy_hosts,
 )
 
 # Timing-safe token verification helper (SEC-01)
@@ -60,7 +61,10 @@ def _verify_token_constant_time(candidate: str, expected: str) -> bool:
 
 class SensitiveDataFilter(logging.Filter):
     """Masks authentication tokens in access/server logs to prevent credential leakage (SEC-04 / SEC-07)."""
-    _TOKEN_REGEX = re.compile(r'(token=)[^&\s"\'\)]+|((?:Bearer\s+))\S+|(X-Paperdana-Token[\'"]?\s*[:=]\s*[\'"]?)[^\s,\'"]+', re.IGNORECASE)
+    _TOKEN_REGEX = re.compile(
+        r'(token=|pd_session=)[^&\s;"\'\)]+|((?:Bearer\s+))\S+|(X-Paperdana-Token[\'"]?\s*[:=]\s*[\'"]?)[^\s,\'"]+',
+        re.IGNORECASE,
+    )
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.msg, str):
@@ -337,8 +341,8 @@ app = FastAPI(title=__title__, description=__description__, version=__version__,
 # Compress HTML/CSS/JS/JSON >= 1KB (excludes binary PDF/WebP/ZIP and 206 Range responses)
 app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 
-# Cloudflare Tunnel & Local Reverse Proxy Awareness (trust loopback daemon only to prevent LAN X-Forwarded-For spoofing)
-app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=["127.0.0.1", "::1"])
+# Cloudflare Tunnel & Local Reverse Proxy Awareness (trust loopback + PAPERDANA_TRUSTED_PROXIES + Docker bridge)
+app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=get_trusted_proxy_hosts())
 _cors_origins = [o.strip() for o in os.environ.get("PAPERDANA_CORS_ORIGINS", "").split(",") if o.strip()]
 _cors_origins_lower = frozenset(o.rstrip("/").lower() for o in _cors_origins)
 
@@ -439,6 +443,7 @@ _ALLOWED_WHEN_RO_PATHS = frozenset({
     "/api/scan/smart-sync",
     "/api/citations/render",
     "/api/metadata/lookup",
+    "/api/system/heartbeat",
     "/api/system/recovery/retry",
     "/api/system/recovery/restore",
     "/api/system/conflicts/resolve",
@@ -455,6 +460,7 @@ _EXEMPT_ACTIVE_LIB_MUTATION_PATHS = frozenset({
     "/api/libraries/force-takeover",
     "/api/libraries/recent",
     "/api/system/view-mode",
+    "/api/system/heartbeat",
     "/api/system/update",
     "/api/system/restart",
     "/api/system/clipboard/read",
@@ -496,6 +502,29 @@ _NO_SHARED_LIB_EXEMPT_PATHS = frozenset({
 })
 
 
+_LIBRARY_DATA_API_PREFIXES = (
+    "/api/papers",
+    "/api/collections",
+    "/api/export",
+    "/api/import",
+    "/api/fulltext",
+    "/api/upload",
+    "/api/scan",
+    "/api/stats",
+    "/api/tools/",
+)
+
+
+def _is_active_db_schema_ready() -> bool:
+    """직접 DB_PATH를 바인딩하는 단위 테스트(init_db 완료)와 미초기화 빈 DB를 구분한다."""
+    try:
+        from backend.db import connection as db_conn
+        p = Path(db_conn.DB_PATH)
+        return p.exists() and p.is_file() and p.stat().st_size > 0
+    except Exception:
+        return False
+
+
 def _is_lib_query_allowed_path(path: str) -> bool:
     return any(p.match(path) for p in _LIB_QUERY_ALLOWED_PATTERNS)
 
@@ -510,6 +539,15 @@ def _resolve_and_bind_request_library(request: Request) -> Optional[Response]:
     ):
         return None
     if not is_library_setup_completed():
+        if req_path.startswith(_LIBRARY_DATA_API_PREFIXES) and not _is_active_db_schema_ready():
+            return _apply_security_headers(JSONResponse(
+                status_code=503,
+                content={
+                    "detail": "서재 초기 설정이 아직 완료되지 않았습니다. 먼저 서재를 생성하거나 연결해 주세요.",
+                    "error_code": "LIBRARY_NOT_INITIALIZED",
+                    "setup_required": True,
+                },
+            ))
         return None
 
     from backend.library_runtime import (
@@ -611,12 +649,14 @@ def _check_device_revocation_and_touch(request: Request) -> Optional[Response]:
     cookie_token = request.cookies.get("pd_session", "")
     auth_header = request.headers.get("authorization", "")
     bearer = extract_bearer_token(auth_header)
+    custom_hdr = (request.headers.get("x-paperdana-token") or "").strip()
     try:
         from backend.services.device_registry import is_device_revoked, is_session_revoked, touch_device
-        revoked = (bool(device_id) and is_device_revoked(device_id)) or (
-            bool(cookie_token) and is_session_revoked(cookie_token)
-        ) or (
-            bool(bearer) and is_session_revoked(bearer)
+        revoked = (
+            (bool(device_id) and is_device_revoked(device_id))
+            or (bool(cookie_token) and is_session_revoked(cookie_token))
+            or (bool(bearer) and is_session_revoked(bearer))
+            or (bool(custom_hdr) and is_session_revoked(custom_hdr))
         )
         if revoked:
             is_auth_route = req_path.startswith("/api/auth/") or req_path == "/api/version"
@@ -784,10 +824,11 @@ def _check_same_origin(request: Request) -> Optional[Response]:
     """브라우저 교차 출처(Cross-Origin) 및 샌드박스(Origin: null) 상태에서 발생하는 변경 요청(CSRF/Drive-by 공격)을 차단합니다."""
     if request.method not in _MUTATION_METHODS:
         return None
-    client_ip = request.client.host if request.client else ""
-    is_loopback = client_ip in ("127.0.0.1", "::1", "localhost")
+    raw_peer = getattr(getattr(request, "state", None), "raw_peer_ip", None)
+    client_ip = (raw_peer if raw_peer is not None else (request.client.host if request.client else "")).strip()
+    is_trusted_proxy = is_trusted_proxy_peer(client_ip)
     raw_fwd_host = request.headers.get("x-forwarded-host")
-    req_host = (raw_fwd_host if (raw_fwd_host and is_loopback) else request.headers.get("host") or "").split(",")[0].strip().lower()
+    req_host = (raw_fwd_host if (raw_fwd_host and is_trusted_proxy) else request.headers.get("host") or "").split(",")[0].strip().lower()
     origin = request.headers.get("origin")
     if origin is not None:
         clean_origin = origin.strip()
@@ -937,7 +978,12 @@ def _check_remote_auth(request: Request) -> Optional[Response]:
 
     from backend.services.device_registry import is_device_revoked, is_session_revoked, get_session_info
     from backend.server_config import match_access_key
-    if (device_id and is_device_revoked(device_id)) or (cookie_token and is_session_revoked(cookie_token)) or (bearer and is_session_revoked(bearer)):
+    if (
+        (device_id and is_device_revoked(device_id))
+        or (cookie_token and is_session_revoked(cookie_token))
+        or (bearer and is_session_revoked(bearer))
+        or (custom_hdr and is_session_revoked(custom_hdr))
+    ):
         resp = JSONResponse(
             status_code=401,
             content={
@@ -1169,6 +1215,8 @@ PDFJS_DEFAULT_STYLE = "latte"
 
 # PDF.js 툴바를 숨겨 이중 바를 없앤다 (Step 0-C 결정).
 PDFJS_ALLOWED_EMBEDS = frozenset({"mobile"})
+_STATIC_REV_CACHE_LOCK = threading.Lock()
+_STATIC_REV_CACHE_MAX = 512
 _STATIC_REV_CACHE: Dict[str, Any] = {}
 
 def _static_revision(rel_path: str) -> str:
@@ -1179,11 +1227,15 @@ def _static_revision(rel_path: str) -> str:
         target = STATIC_DIR / rel_path
         st = target.stat()
         cache_key = str(target)
-        cached = _STATIC_REV_CACHE.get(cache_key)
+        with _STATIC_REV_CACHE_LOCK:
+            cached = _STATIC_REV_CACHE.get(cache_key)
         if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
             return cached[2]
         digest = hashlib.sha256(target.read_bytes()).hexdigest()[:8]
-        _STATIC_REV_CACHE[cache_key] = (st.st_mtime_ns, st.st_size, digest)
+        with _STATIC_REV_CACHE_LOCK:
+            if len(_STATIC_REV_CACHE) >= _STATIC_REV_CACHE_MAX:
+                _STATIC_REV_CACHE.clear()
+            _STATIC_REV_CACHE[cache_key] = (st.st_mtime_ns, st.st_size, digest)
         return digest
     except OSError:
         return "0"
@@ -1658,7 +1710,7 @@ def _apply_initial_dom_theme(html: str, theme: str) -> str:
 
 
 _INDEX_RENDER_CACHE_LOCK = threading.Lock()
-_INDEX_RENDER_CACHE: Dict[Tuple[bool, str], Tuple[Tuple[int, int], Tuple[str, ...], Tuple[str, ...], str]] = {}
+_INDEX_RENDER_CACHE: Dict[Tuple[bool, str, str, bool], Tuple[Tuple[int, int], Tuple[str, ...], Tuple[str, ...], str]] = {}
 _STATIC_ASSET_REL_RE = re.compile(r'(?:href|src)="/static/((?:css/[A-Za-z0-9_.-]+\.css)|(?:js/[A-Za-z0-9_/.-]+\.js))(?:\?[^"]*)?"')
 
 

@@ -915,7 +915,8 @@ function resetSingleSection(section) {
     'formats',
     'fulltext-index',
     'always-rescan-refresh',
-    'server-network',
+    'server-port',
+    'telemetry',
     'attachment-limits'
   ]);
   if (serverBackedSections.has(section)) {

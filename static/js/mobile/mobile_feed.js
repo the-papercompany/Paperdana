@@ -139,11 +139,18 @@
     }
 
     if (el.shelfScopeChips) {
+      const hMode = getEffectiveHiddenMode();
       el.shelfScopeChips.querySelectorAll('.shelf-scope-chip').forEach(btn => {
         const sc = btn.dataset.shelfScope;
         const isActive = !isCollection && tab === 'all' && state.shelfScope === sc;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        if (sc === 'all') {
+          const labelSpan = btn.querySelector('span');
+          if (labelSpan) {
+            labelSpan.textContent = hMode === 'only' ? '숨긴 글' : '전체';
+          }
+        }
       });
     }
   }
@@ -178,9 +185,15 @@
       if (localSub === 'true' || localSub === 'false') {
         loaded.include_subcollections = (localSub === 'true');
       }
+      const localHidden = localStorage.getItem('paperdana_mobile_hidden_mode');
+      if (localHidden === 'off' || localHidden === 'show' || localHidden === 'only') {
+        loaded.hidden_papers_mode = localHidden;
+      }
     } catch (_) {}
     state.settings = loaded;
-    if (!localStorage.getItem('paperdana_thumbnail_height') && loaded.thumbnail_height && typeof M.applyThumbnailHeight === 'function') {
+    let savedThumbHeight = null;
+    try { savedThumbHeight = localStorage.getItem('paperdana_thumbnail_height'); } catch (_) {}
+    if (!savedThumbHeight && loaded.thumbnail_height && typeof M.applyThumbnailHeight === 'function') {
       M.applyThumbnailHeight(loaded.thumbnail_height);
     }
     updateMarkerChipsUI();
@@ -225,8 +238,10 @@
       if (state.currentTab === 'settings' && typeof M.renderMobileSettingsContent === 'function') {
         M.renderMobileSettingsContent();
       }
+      return !data.needs_setup;
     } catch (e) {
       console.warn('Failed to load libraries', e);
+      return false;
     }
   }
 

@@ -389,6 +389,8 @@ def _best(aid: str) -> Optional[Dict[str, Any]]:
     return next((c for c in _candidates(aid) if compat(c["manifest"])[0]), None)
 
 
+_ADDON_STATIC_REV_CACHE_LOCK = threading.Lock()
+_ADDON_STATIC_REV_CACHE_MAX = 512
 _ADDON_STATIC_REV_CACHE: Dict[str, tuple] = {}
 
 
@@ -409,11 +411,15 @@ def _addon_static_hash(addon_id: str, name: str) -> str:
             return ""
         st = target.stat()
         key = str(target)
-        cached = _ADDON_STATIC_REV_CACHE.get(key)
+        with _ADDON_STATIC_REV_CACHE_LOCK:
+            cached = _ADDON_STATIC_REV_CACHE.get(key)
         if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
             return cached[2]
         digest = hashlib.sha256(target.read_bytes()).hexdigest()[:8]
-        _ADDON_STATIC_REV_CACHE[key] = (st.st_mtime_ns, st.st_size, digest)
+        with _ADDON_STATIC_REV_CACHE_LOCK:
+            if len(_ADDON_STATIC_REV_CACHE) >= _ADDON_STATIC_REV_CACHE_MAX:
+                _ADDON_STATIC_REV_CACHE.clear()
+            _ADDON_STATIC_REV_CACHE[key] = (st.st_mtime_ns, st.st_size, digest)
         return digest
     except OSError:
         return ""
@@ -574,18 +580,23 @@ def describe(addon_id: str) -> Dict[str, Any]:
     st_repo = str(st.get("github_repo") or "").strip()
 
     # 개발자 인증 티어 판정 (물리적 번들 · 비내장 공식 카탈로그 · 검증 파트너 레지스트리 + 실제 설치 출처·저장소 교차 검증)
+    official_authors = ("페이퍼컴퍼니", "PaperCompany")
     author_clean = _text(m.get("author"), 60)
     is_bundled = addon_id in bundled_manifests()
+    bundled_author = _text((bundled_manifests().get(addon_id) or {}).get("author"), 60) if is_bundled else ""
     official_cat_repo = _official_catalog_repo(addon_id)
-    if is_bundled and author_clean in ("페이퍼컴퍼니", "PaperCompany"):
-        if not st["installed"] or (
-            resolved_source in ("bundle", "catalog")
-            and (not st_repo or store.is_official_repo(st_repo))
-        ):
+    if is_bundled and (author_clean in official_authors or bundled_author in official_authors):
+        verified_bundled_install = (
+            (resolved_source in ("bundle", "catalog") and (not st_repo or store.is_official_repo(st_repo)))
+            or (resolved_source == "github" and bool(st_repo) and store.is_official_repo(st_repo))
+        )
+        if not st["installed"] or verified_bundled_install:
             tier = "first_party"
+            if bundled_author in official_authors and author_clean not in official_authors:
+                author_clean = bundled_author
         else:
             tier = "third_party"
-    elif official_cat_repo and author_clean in ("페이퍼컴퍼니", "PaperCompany"):
+    elif official_cat_repo and author_clean in official_authors:
         if not st["installed"] or (
             resolved_source in ("catalog", "github")
             and st_repo.lower() == official_cat_repo.lower()
@@ -1033,7 +1044,23 @@ def update(addon_id: str, task_id: Optional[str] = None) -> Dict[str, Any]:
             raise ValueError("이미 가장 새 버전입니다.")
         from_v = st["installed_version"]
         m = _put_code(addon_id, best, keep_previous=True, task_id=task_id)
-        _set_state(addon_id, installed_version=str(m.get("version")))
+        cat_meta = store.load_catalog_index().get(addon_id) or {}
+        if best.get("source") == "bundle":
+            new_source = "bundle"
+            new_repo = str(cat_meta.get("repo") or store.REPO).strip()
+        else:
+            best_item = best.get("item") or {}
+            new_repo = str(best_item.get("repo") or cat_meta.get("repo") or "").strip()
+            cat_repo = str(cat_meta.get("repo") or "").strip()
+            is_catalog_release = bool(cat_meta and (not cat_repo or not new_repo or new_repo.lower() == cat_repo.lower()))
+            new_source = "catalog" if is_catalog_release else "github"
+        state_kw: Dict[str, Any] = {
+            "installed_version": str(m.get("version")),
+            "install_source": new_source,
+        }
+        if new_repo:
+            state_kw["github_repo"] = new_repo
+        _set_state(addon_id, **state_kw)
         _after_code_change(addon_id)
         _call_hook(addon_id, "on_update", from_v)
         set_install_progress(task_id, "done")

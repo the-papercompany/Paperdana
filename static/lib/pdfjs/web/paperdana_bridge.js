@@ -71,10 +71,14 @@
         else myHtml.removeAttribute(attr);
       });
 
+      const parentVaultReadOnly = Boolean(
+        (window.parent.libraryState && window.parent.libraryState.current && window.parent.libraryState.current.read_only)
+        || (window.parent.state && window.parent.state.isReadOnly)
+      );
       const parentUploadBlocked = pHtml.getAttribute('data-can-upload-pdf') === '0';
-      if (parentUploadBlocked) {
+      if (parentUploadBlocked || parentVaultReadOnly) {
         myHtml.setAttribute('data-pdf-readonly', '1');
-      } else if (new URLSearchParams(window.location.search).get('paperdana_readonly') !== '1') {
+      } else if (pHtml.hasAttribute('data-remote-role') || new URLSearchParams(window.location.search).get('paperdana_readonly') !== '1') {
         myHtml.removeAttribute('data-pdf-readonly');
       }
 
@@ -100,7 +104,7 @@
       });
       parentTextureObserver.observe(pHtml, {
         attributes: true,
-        attributeFilter: ['data-texture', 'data-texture-chrome', 'data-texture-strength', 'data-theme', 'data-theme-style', 'data-can-upload-pdf', 'data-viewer-readonly'],
+        attributeFilter: ['data-texture', 'data-texture-chrome', 'data-texture-strength', 'data-theme', 'data-theme-style', 'data-can-upload-pdf', 'data-viewer-readonly', 'data-remote-role'],
       });
       window.addEventListener('unload', () => {
         try { if (parentTextureObserver) parentTextureObserver.disconnect(); } catch (_) {}
@@ -1383,9 +1387,8 @@
     }
   }, true);
 
-  // Bind to capture phase on both document and window
+  // Bind to capture phase on document once (avoid duplicate copy firing on window + document)
   document.addEventListener('copy', handlePdfCopyEvent, true);
-  window.addEventListener('copy', handlePdfCopyEvent, true);
   document.addEventListener('mouseup', schedulePdfTextSelect, true);
   document.addEventListener('keyup', (e) => {
     if (e.shiftKey || e.key === 'Escape') schedulePdfTextSelect();
@@ -1420,6 +1423,105 @@
         }
       }
     } catch (e) {}
+  };
+
+  let annotFocusSeq = 0;
+  let annotFocusTimer = null;
+
+  window.paperdanaFocusAnnotRect = function (pageNum, rect) {
+    const pg = parseInt(pageNum, 10);
+    if (!pg || pg < 1 || !Array.isArray(rect) || rect.length !== 4) return;
+    const coords = rect.map(Number);
+    if (coords.some(n => !Number.isFinite(n))) return;
+
+    annotFocusSeq += 1;
+    const mySeq = annotFocusSeq;
+    if (annotFocusTimer) {
+      clearTimeout(annotFocusTimer);
+      annotFocusTimer = null;
+    }
+
+    const attemptFocus = (attempt) => {
+      if (mySeq !== annotFocusSeq) return;
+      try {
+        const app = window.PDFViewerApplication;
+        const pdfViewer = app && app.pdfViewer;
+        if (!app || !app.pdfDocument || !app.pagesCount) {
+          if (attempt < 40) {
+            annotFocusTimer = setTimeout(() => attemptFocus(attempt + 1), 120);
+          }
+          return;
+        }
+        const safePage = Math.max(1, Math.min(app.pagesCount, pg));
+        if (app.page !== safePage) {
+          app.page = safePage;
+        }
+        const pv = (pdfViewer && typeof pdfViewer.getPageView === 'function')
+          ? pdfViewer.getPageView(safePage - 1)
+          : null;
+        const pageDiv = (pv && pv.div) || document.querySelector(`.page[data-page-number="${safePage}"]`);
+        const vp = pv && pv.viewport;
+
+        let pagePtW = 0;
+        let pagePtH = 0;
+        if (vp) {
+          if (vp.rawDims && vp.rawDims.pageWidth > 0 && vp.rawDims.pageHeight > 0) {
+            const rot = ((vp.rotation || 0) % 360 + 360) % 360;
+            pagePtW = (rot === 90 || rot === 270) ? vp.rawDims.pageHeight : vp.rawDims.pageWidth;
+            pagePtH = (rot === 90 || rot === 270) ? vp.rawDims.pageWidth : vp.rawDims.pageHeight;
+          } else if (vp.scale > 0) {
+            const unitScale = vp.scale * (vp.userUnit || 1);
+            pagePtW = vp.width / unitScale;
+            pagePtH = vp.height / unitScale;
+          }
+        }
+
+        const pageReady = !!(pageDiv && pageDiv.clientHeight >= 20 && pagePtW > 0 && pagePtH > 0);
+        const renderedEnough = !!(pv && (pv.renderingState === 3 || (pv.pdfPage && attempt >= 6) || attempt >= 12));
+        if (!pageReady || !renderedEnough) {
+          if (attempt < 40) {
+            annotFocusTimer = setTimeout(() => attemptFocus(attempt + 1), 100);
+          }
+          return;
+        }
+
+        const [x0, y0, x1, y1] = coords;
+        const fx0 = Math.max(0, Math.min(1, x0 / pagePtW));
+        const fy0 = Math.max(0, Math.min(1, y0 / pagePtH));
+        const fx1 = Math.max(fx0, Math.min(1, x1 / pagePtW));
+        const fy1 = Math.max(fy0, Math.min(1, y1 / pagePtH));
+
+        const container = document.getElementById('viewerContainer');
+        if (container) {
+          const pageRect = pageDiv.getBoundingClientRect();
+          const contRect = container.getBoundingClientRect();
+          const rectMidY = pageDiv.clientHeight * ((fy0 + fy1) / 2);
+          const rectMidX = pageDiv.clientWidth * ((fx0 + fx1) / 2);
+          const targetTop = container.scrollTop + (pageRect.top - contRect.top) + rectMidY - (container.clientHeight * 0.42);
+          const targetLeft = container.scrollLeft + (pageRect.left - contRect.left) + rectMidX - (container.clientWidth * 0.5);
+          container.scrollTo({
+            top: Math.max(0, targetTop),
+            left: Math.max(0, targetLeft),
+            behavior: 'smooth',
+          });
+        }
+
+        document.querySelectorAll('.pd-annot-focus-ring').forEach((n) => n.remove());
+        const ring = document.createElement('div');
+        ring.className = 'pd-annot-focus-ring';
+        ring.style.left = `${(fx0 * 100).toFixed(3)}%`;
+        ring.style.top = `${(fy0 * 100).toFixed(3)}%`;
+        ring.style.width = `${Math.max((fx1 - fx0) * 100, 1.5).toFixed(3)}%`;
+        ring.style.height = `${Math.max((fy1 - fy0) * 100, 1.5).toFixed(3)}%`;
+        pageDiv.appendChild(ring);
+
+        setTimeout(() => {
+          if (ring.parentNode) ring.remove();
+        }, 1850);
+      } catch (_) {}
+    };
+
+    attemptFocus(0);
   };
 
   if (document.readyState === 'loading') {

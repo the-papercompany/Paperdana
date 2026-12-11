@@ -544,7 +544,6 @@ def parse_bibtex_content(bib_text: str) -> List[Dict[str, Any]]:
             continue
 
         doc_type = type_map.get(raw_type, "journal")
-        bib_key = match.group(2).strip()
 
         # Find the matching closing brace for this entry
         brace_depth = 1
@@ -558,7 +557,8 @@ def parse_bibtex_content(bib_text: str) -> List[Dict[str, Any]]:
                 brace_depth -= 1
             i += 1
 
-        body = bib_text[body_start:i-1]
+        body_end = i - 1 if brace_depth == 0 else i
+        body = bib_text[body_start:body_end]
         pos = i
 
         # Parse key = value pairs inside the body

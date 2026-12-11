@@ -4092,9 +4092,16 @@ namespace PaperdanaLauncher
                 }
 
                 string savedKey = ClientRemoteKeyStore.LoadKey(_hostConfigDir, _initialUrl);
-                if (string.IsNullOrEmpty(savedKey)) return;
-
                 _autoLoginAttemptedUrl = _initialUrl;
+                if (string.IsNullOrEmpty(savedKey))
+                {
+                    var nonePayload = new Dictionary<string, object>();
+                    nonePayload["type"] = "paperdana:auto_login_none";
+                    string noneJson = new JavaScriptSerializer().Serialize(nonePayload);
+                    _webView.CoreWebView2.PostWebMessageAsJson(noneJson);
+                    return;
+                }
+
                 var payload = new Dictionary<string, object>();
                 payload["type"] = "paperdana:auto_login";
                 payload["key"] = savedKey;
@@ -5282,6 +5289,8 @@ namespace PaperdanaLauncher
             {
                 return string.Equals(title, "Paperdana", StringComparison.Ordinal) ||
                        string.Equals(title, "페이퍼다나", StringComparison.Ordinal) ||
+                       title.StartsWith("Paperdana (", StringComparison.Ordinal) ||
+                       title.StartsWith("페이퍼다나 (", StringComparison.Ordinal) ||
                        title.StartsWith("Paperdana [", StringComparison.Ordinal) ||
                        title.StartsWith("페이퍼다나 [", StringComparison.Ordinal);
             }

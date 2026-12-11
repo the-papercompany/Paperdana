@@ -371,9 +371,10 @@ def generate_notes_hwpx(paper: Dict[str, Any], notes: str, template_bytes: Optio
         ET.register_namespace(prefix, uri)
 
     try:
+        from backend.utils.xml_safe import safe_parse_xml_bytes
         with zipfile.ZipFile(io.BytesIO(template_bytes), "r") as z_in:
             sec0_raw = z_in.read("Contents/section0.xml")
-        root = ET.fromstring(sec0_raw)
+        root = safe_parse_xml_bytes(sec0_raw, entry_name="Contents/section0.xml")
     except Exception as e:
         raise ValueError(f"HWPX 템플릿의 섹션 구조(Contents/section0.xml)를 파싱할 수 없습니다: {e}")
 

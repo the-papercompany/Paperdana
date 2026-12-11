@@ -109,7 +109,7 @@
   }
 
   function getSelectedLineBounds(val, start, end) {
-    const lineStart = val.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+    const lineStart = start > 0 ? (val.lastIndexOf('\n', start - 1) + 1) : 0;
     let lineEnd = val.indexOf('\n', end);
     if (lineEnd === -1) lineEnd = val.length;
     // 선택 끝이 다음 줄 맨 앞(\n 직후)이면 그 줄은 포함하지 않음

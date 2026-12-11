@@ -116,8 +116,11 @@
     el.bottomSheetModal.classList.add('closed');
     el.bottomSheetModal.setAttribute('aria-hidden', 'true');
     state.activePaperDetail = null;
-    if (wasOpen && !opts.skipHistory) {
-      popOverlayHistoryIfNeeded('sheet');
+    if (wasOpen) {
+      popOverlayHistoryIfNeeded('sheet', {
+        skipHistory: Boolean(opts.skipHistory),
+        replaceHistory: Boolean(opts.replaceHistory),
+      });
     }
   }
 
@@ -362,7 +365,7 @@
           renderSearchHitsInto(hitsBox, paper, data, {
             initialLimit: 8,
             moreBtnId: 'btnSheetShowAllHits',
-            onBeforeOpenPdf: () => closeBottomSheet({ skipHistory: true }),
+            onBeforeOpenPdf: () => closeBottomSheet({ replaceHistory: true }),
             onMemoHit: () => {
               const notesBoxEl = document.getElementById('sheetInspectorNotesPreview');
               if (notesBoxEl && notesBoxEl.scrollIntoView) {
@@ -390,7 +393,7 @@
           metaBodyEl.innerHTML = renderSheetMetaSectionsHtml(full, { hasSearchHits: hasVisibleHits });
           refreshIcons(metaBodyEl);
           const notesBox = document.getElementById('sheetInspectorNotesPreview');
-          bindDeepLinksInContainer(notesBox, paper.id, () => closeBottomSheet({ skipHistory: true }));
+          bindDeepLinksInContainer(notesBox, paper.id, () => closeBottomSheet({ replaceHistory: true }));
         }
       } catch (_) {}
     }
@@ -472,7 +475,7 @@
     const btnOpenPdf = document.getElementById('btnSheetOpenPdf');
     if (btnOpenPdf && !paper.is_missing) {
       btnOpenPdf.addEventListener('click', () => {
-        closeBottomSheet({ skipHistory: true });
+        closeBottomSheet({ replaceHistory: true });
         M.openPdfViewer(paper.id, paper.title || paper.filename);
       });
     }
@@ -480,7 +483,7 @@
     const btnOpenDetail = document.getElementById('btnSheetOpenFullDetail');
     if (btnOpenDetail) {
       btnOpenDetail.addEventListener('click', () => {
-        closeBottomSheet({ skipHistory: true });
+        closeBottomSheet({ replaceHistory: true });
         M.openMobileDetailView(paper.id);
       });
     }
@@ -497,7 +500,7 @@
     });
 
     const notesBox = document.getElementById('sheetInspectorNotesPreview');
-    bindDeepLinksInContainer(notesBox, paper.id, () => closeBottomSheet({ skipHistory: true }));
+    bindDeepLinksInContainer(notesBox, paper.id, () => closeBottomSheet({ replaceHistory: true }));
 
     hydrateInspectorSheetAsync(paper, seq);
   }
@@ -821,8 +824,8 @@
   }
 
   function openUploadPdfSheet() {
-    if (state.isReadOnly) {
-      M.showMobileToast('읽기 전용 서재에서는 PDF를 추가할 수 없습니다.', 'warning');
+    if (state.isReadOnly || (typeof Core.hasCapability === 'function' && !Core.hasCapability('upload_pdf'))) {
+      M.showMobileToast('읽기 전용 권한에서는 PDF를 추가할 수 없습니다.', 'warning');
       return;
     }
     const colOpts = buildCollectionOptionsFlat();
@@ -964,7 +967,7 @@
             const goBtn = document.getElementById('btnUploadGoDetail');
             if (goBtn && targetPaperId) {
               goBtn.addEventListener('click', () => {
-                closeBottomSheet({ skipHistory: true });
+                closeBottomSheet({ replaceHistory: true });
                 M.openMobileDetailView(targetPaperId);
               });
             }
@@ -986,8 +989,8 @@
   }
 
   function openPaperCollectionsAssignSheet(paperId) {
-    if (state.isReadOnly) {
-      M.showMobileToast('읽기 전용 서재에서는 컬렉션을 변경할 수 없습니다.', 'warning');
+    if (state.isReadOnly || (typeof Core.hasCapability === 'function' && !Core.hasCapability('edit_biblio'))) {
+      M.showMobileToast('읽기 전용 권한에서는 컬렉션을 변경할 수 없습니다.', 'warning');
       return;
     }
     const paper = M.findMobilePaper(paperId);
@@ -1148,7 +1151,7 @@
     const btnEdit = document.getElementById('btnActionEditMeta');
     if (btnEdit) {
       btnEdit.addEventListener('click', () => {
-        closeBottomSheet({ skipHistory: true });
+        closeBottomSheet({ replaceHistory: true });
         M.openMobileEditMetaView(paperId);
       });
     }
@@ -1156,8 +1159,8 @@
     const btnHidden = document.getElementById('btnActionToggleHidden');
     if (btnHidden) {
       btnHidden.addEventListener('click', async () => {
-        if (state.isReadOnly) {
-          M.showMobileToast('읽기 전용 서재에서는 숨김 상태를 변경할 수 없습니다.', 'warning');
+        if (state.isReadOnly || (typeof Core.hasCapability === 'function' && !Core.hasCapability('edit_biblio'))) {
+          M.showMobileToast('읽기 전용 권한에서는 숨김 상태를 변경할 수 없습니다.', 'warning');
           return;
         }
         btnHidden.disabled = true;
@@ -1173,11 +1176,18 @@
           const newHidden = Boolean(data.is_hidden);
           M.syncPaperAcrossState({ id: paperId, is_hidden: newHidden ? 1 : 0 });
           await M.loadPapers();
-          closeBottomSheet();
+          if (state.currentTab === 'search' && typeof M.runMobileServerSearch === 'function') {
+            M.runMobileServerSearch(state.searchQuery);
+          }
           if (newHidden) {
+            closeBottomSheet({ skipHistory: true });
             M.closeMobileDetailView({ skipHistory: true });
+            if (typeof M.popOverlayHistoryLayers === 'function') {
+              M.popOverlayHistoryLayers(['sheet', 'detail']);
+            }
             M.showMobileToast('글을 숨겼습니다.', 'success');
           } else {
+            closeBottomSheet();
             M.refreshMobileDetailViewIfOpen(paperId);
             M.showMobileToast('글 숨김을 해제했습니다.', 'success');
           }
@@ -1221,8 +1231,14 @@
           M.removePaperFromState(paperId);
           await M.loadCollections();
           M.applyFiltersAndRender();
+          if (state.currentTab === 'search' && typeof M.renderMobileSearchResults === 'function') {
+            M.renderMobileSearchResults();
+          }
           closeBottomSheet({ skipHistory: true });
-          M.closeMobileDetailView();
+          M.closeMobileDetailView({ skipHistory: true });
+          if (typeof M.popOverlayHistoryLayers === 'function') {
+            M.popOverlayHistoryLayers(['sheet', 'detail']);
+          }
           M.showMobileToast('글을 휴지통으로 이동했습니다.', 'success', 5500, {
             label: '실행 취소',
             onClick: async () => {
@@ -1231,6 +1247,9 @@
                 if (!restoreRes.ok) throw new Error('복원 실패');
                 await M.loadCollections();
                 await M.loadPapers();
+                if (state.currentTab === 'search' && typeof M.runMobileServerSearch === 'function') {
+                  M.runMobileServerSearch(state.searchQuery);
+                }
                 M.showMobileToast('휴지통 이동을 취소했습니다.', 'info');
               } catch (_) {
                 M.showMobileToast('복원에 실패했습니다.', 'error');

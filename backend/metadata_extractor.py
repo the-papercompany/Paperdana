@@ -493,7 +493,6 @@ def slice_top_metadata_spans(page: fitz.Page, header_h: float, footer_h: float) 
     In almost all academic layouts, the Title, Subtitle, Author, Affiliation, and Abstract
     occupy the full page width, before the text splits into 2-columns (Introduction / 서론).
     """
-    page_w = page.rect.width
     text_dict = page.get_text("dict")
     spans = []
 

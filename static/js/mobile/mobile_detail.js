@@ -167,17 +167,30 @@
     }
   }
 
-  function flushPendingDetailNotes() {
+  function flushPendingDetailNotes(statusElemOverride = null) {
     if (state.notesSaveTimer) {
       clearTimeout(state.notesSaveTimer);
       state.notesSaveTimer = null;
       const closingPaper = state.activeFullDetailPaper;
       const notesInput = document.getElementById('mobileDetailNotesInput');
+      const statusEl = statusElemOverride || document.getElementById('mobileDetailNotesStatus');
       if (closingPaper && notesInput && notesInput.value !== (closingPaper.notes || '')) {
-        savePaperNotes(closingPaper.id, notesInput.value, null);
+        savePaperNotes(closingPaper.id, notesInput.value, statusEl);
+      } else if (statusEl && statusEl.textContent === '저장 중...') {
+        statusEl.className = 'notes-save-status is-saved';
+        statusEl.textContent = '저장됨';
       }
     }
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushPendingDetailNotes();
+    }
+  });
+  global.addEventListener('pagehide', () => {
+    flushPendingDetailNotes();
+  });
 
   function renderDetailMarkdownPreview(notesText) {
     const clean = String(notesText || '').trim();
@@ -620,6 +633,9 @@
           M.syncPaperAcrossState({ id: paper.id, is_hidden: newHidden ? 1 : 0 });
           btnToggleHide.classList.toggle('active', newHidden);
           await M.loadPapers();
+          if (state.currentTab === 'search' && typeof M.runMobileServerSearch === 'function') {
+            M.runMobileServerSearch(state.searchQuery);
+          }
           M.showMobileToast(newHidden ? '글을 숨겼습니다.' : '글 숨김을 해제했습니다.', 'success');
         } catch (err) {
           M.showMobileToast((err && err.message) || '숨김 처리 실패', 'error');
@@ -695,7 +711,7 @@
 
     const switchToPreview = () => {
       if (!previewEl || !inputEl) return;
-      flushPendingDetailNotes();
+      flushPendingDetailNotes(statusEl);
       previewEl.innerHTML = renderDetailMarkdownPreview(inputEl.value);
       refreshIcons(previewEl);
       if (toolbarHost) toolbarHost.classList.add('hidden');
@@ -941,7 +957,8 @@
       const name = escapeHtml(att.original_name || att.filename || '첨부 문서');
       const ext = escapeHtml((att.file_ext || '').toUpperCase() || 'FILE');
       const sizeStr = escapeHtml(M.formatFileSize(att.file_size || 0));
-      const viewUrl = `/api/papers/${paperId}/attachments/${att.id}/view`;
+      const rawViewUrl = `/api/papers/${paperId}/attachments/${att.id}/view`;
+      const viewUrl = (Core && typeof Core.withLibParam === 'function') ? Core.withLibParam(rawViewUrl) : rawViewUrl;
       const dlUrl = `/api/papers/${paperId}/attachments/${att.id}/download`;
       return `
         <div class="detail-attachment-row">
@@ -1082,8 +1099,8 @@
     el.paperDetailViewMobile.classList.add('closed');
     el.paperDetailViewMobile.setAttribute('aria-hidden', 'true');
     state.activeFullDetailPaper = null;
-    if (wasOpen && !opts.skipHistory) {
-      popOverlayHistoryIfNeeded('detail');
+    if (wasOpen) {
+      popOverlayHistoryIfNeeded('detail', { skipHistory: Boolean(opts.skipHistory) });
     }
   }
 
@@ -1609,8 +1626,8 @@
   }
 
   function openMobileEditMetaView(paperId) {
-    if (state.isReadOnly) {
-      M.showMobileToast('읽기 전용 서재에서는 서지정보를 수정할 수 없습니다.', 'warning');
+    if (state.isReadOnly || (typeof Core.hasCapability === 'function' && !Core.hasCapability('edit_biblio'))) {
+      M.showMobileToast('읽기 전용 권한에서는 서지정보를 수정할 수 없습니다.', 'warning');
       return;
     }
     const paper = M.findMobilePaper(paperId);
@@ -1648,8 +1665,8 @@
     el.mobileEditMetaView.setAttribute('aria-hidden', 'true');
     editingMetaPaper = null;
     initialEditMetaSnapshot = null;
-    if (wasOpen && !opts.skipHistory) {
-      popOverlayHistoryIfNeeded('editmeta');
+    if (wasOpen) {
+      popOverlayHistoryIfNeeded('editmeta', { skipHistory: Boolean(opts.skipHistory) });
     }
   }
 
@@ -1659,7 +1676,7 @@
       if (dirtyBox) {
         dirtyBox.classList.remove('hidden');
         dirtyBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        if (opts.skipHistory) pushOverlayHistoryState('editmeta');
+        if (opts.skipHistory) pushOverlayHistoryState('editmeta', { force: true });
         return;
       }
     }

@@ -330,6 +330,30 @@ def is_trusted_proxy_peer(peer_ip: str) -> bool:
     return False
 
 
+def get_trusted_proxy_hosts() -> List[str]:
+    """ProxyHeadersMiddleware에 전달할 신뢰 프록시 IP/CIDR 목록을 구성한다 (HIGH-01 / SEC-11)."""
+    hosts: List[str] = ["127.0.0.1", "::1"]
+    env_raw = os.environ.get("PAPERDANA_TRUSTED_PROXIES", "").strip()
+    if env_raw:
+        for entry in env_raw.split(","):
+            cand = entry.strip()
+            if not cand:
+                continue
+            normalized = cand
+            try:
+                if "/" in cand:
+                    normalized = str(ipaddress.ip_network(cand, strict=False))
+                else:
+                    normalized = str(ipaddress.ip_address(cand))
+            except ValueError:
+                pass
+            if normalized not in hosts:
+                hosts.append(normalized)
+    if is_docker_environment() and "172.17.0.0/16" not in hosts:
+        hosts.append("172.17.0.0/16")
+    return hosts
+
+
 def _split_host_header(host_header: Optional[str]) -> str:
     """Host 헤더에서 포트를 떼어낸 호스트 이름(소문자)을 반환합니다. IPv6 리터럴은 대괄호를 벗깁니다."""
     h = (host_header or "").strip().lower()
@@ -491,22 +515,15 @@ _login_failures: OrderedDict[str, Tuple[int, float, float, float]] = OrderedDict
 
 
 def _get_client_ip(request: Request) -> str:
-    """레이트리밋 키 산출용 클라이언트 IP (SEC-02).
-    ProxyHeadersMiddleware 실행 전후와 무관하게 원본 소켓 peer가 로컬 루프백일 때만 프록시 헤더를 신뢰합니다.
+    """레이트리밋 키 산출용 클라이언트 IP (SEC-02 / HIGH-01).
+    ProxyHeadersMiddleware 실행 전후와 무관하게 원본 소켓 peer가 신뢰 프록시(루프백·PAPERDANA_TRUSTED_PROXIES·Docker 브리지)일 때만 프록시 헤더를 신뢰합니다.
     """
     state_obj = getattr(request, "state", None)
     raw_peer = getattr(state_obj, "raw_peer_ip", None) if state_obj else None
     client_obj = getattr(request, "client", None)
     peer = (raw_peer if raw_peer is not None else (client_obj.host if client_obj and getattr(client_obj, "host", None) else "")).strip()
 
-    is_loopback = False
-    if peer:
-        try:
-            is_loopback = ipaddress.ip_address(peer).is_loopback
-        except ValueError:
-            is_loopback = peer in ("127.0.0.1", "::1", "localhost", "testclient")
-
-    if is_loopback:
+    if is_trusted_proxy_peer(peer):
         cf_ip = request.headers.get("cf-connecting-ip")
         if cf_ip:
             return cf_ip.strip()

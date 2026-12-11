@@ -1790,6 +1790,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var currentThemeStyle = "dana"
     private var isTerminating = false
     private var isRestartingServer = false
+    private var backendGeneration: Int = 0
+    private var intentionallyStoppedProcessIds: Set<ObjectIdentifier> = []
     private var unexpectedExitTimestamps: [Date] = []
 
     private lazy var appSupportDir: URL = {
@@ -2538,9 +2540,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             syncConnectionModeUI()
             refreshMainWebViewShellScript()
             loadSplashHTML(subtitle: "\(currentRemoteSummary())에 연결하는 중...")
+            let detached = detachBackendProcessForStop()
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else { return }
-                self.stopBackendServer(waitSeconds: 3.0)
+                self.terminateAndWaitBackendProcess(detached.process, logHandle: detached.logHandle, waitSeconds: 3.0)
                 DispatchQueue.main.async {
                     self.isRestartingServer = false
                     self.connectToRemoteTarget()
@@ -2557,9 +2560,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         refreshMainWebViewShellScript()
         loadSplashHTML(subtitle: "로컬 서버를 시작하는 중...")
         isRestartingServer = true
+        let detached = detachBackendProcessForStop()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            self.stopBackendServer(waitSeconds: 3.0)
+            self.terminateAndWaitBackendProcess(detached.process, logHandle: detached.logHandle, waitSeconds: 3.0)
             DispatchQueue.main.async {
                 self.isRestartingServer = false
                 self.startOrAttachBackendServer()
@@ -2686,9 +2690,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
         isRestartingServer = true
         loadSplashHTML(subtitle: "로컬 서버를 재시작하는 중...")
+        let detached = detachBackendProcessForStop()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            self.stopBackendServer(waitSeconds: 4.0)
+            self.terminateAndWaitBackendProcess(detached.process, logHandle: detached.logHandle, waitSeconds: 4.0)
             DispatchQueue.main.async {
                 self.isRestartingServer = false
                 self.startOrAttachBackendServer()
@@ -2829,6 +2834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         do {
             try proc.run()
+            backendGeneration += 1
             backendProcess = proc
         } catch {
             loadErrorHTML(
@@ -2839,15 +2845,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return
         }
 
-        waitForServerReady(process: proc)
+        waitForServerReady(process: proc, generation: backendGeneration)
     }
 
-    private func waitForServerReady(process: Process) {
+    private func waitForServerReady(process: Process, generation: Int) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             let deadline = Date().addingTimeInterval(25.0)
             while Date() < deadline {
-                if self.isTerminating || self.isRestartingServer {
+                if self.isTerminating || self.isRestartingServer || self.isRemoteMode {
                     return
                 }
                 if !process.isRunning {
@@ -2857,6 +2863,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                     let port = self.readActivePort()
                     if self.probePingSync(port: port) {
                         DispatchQueue.main.async {
+                            guard self.backendGeneration == generation,
+                                  !self.isTerminating,
+                                  !self.isRestartingServer,
+                                  !self.isRemoteMode else { return }
                             self.onServerBecameReady(port: port)
                         }
                         return
@@ -2866,7 +2876,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             }
 
             DispatchQueue.main.async {
-                if !self.serverReady && !self.isTerminating && !self.isRestartingServer {
+                if self.backendGeneration == generation && !self.serverReady && !self.isTerminating && !self.isRestartingServer && !self.isRemoteMode {
                     self.statusAddressMenuItem?.title = "서버 응답 없음"
                     let logTail = self.readLauncherLogTail()
                     self.loadErrorHTML(
@@ -2910,14 +2920,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     private func handleBackendExited(_ finishedProc: Process) {
-        try? logFileHandle?.close()
-        logFileHandle = nil
-        if backendProcess === finishedProc {
-            backendProcess = nil
-        }
-        serverReady = false
+        let procId = ObjectIdentifier(finishedProc)
+        let wasIntentionallyStopped = intentionallyStoppedProcessIds.remove(procId) != nil
+        let isCurrentProc = (backendProcess === finishedProc)
 
-        if isTerminating || isRestartingServer {
+        if isCurrentProc {
+            try? logFileHandle?.close()
+            logFileHandle = nil
+            backendProcess = nil
+            serverReady = false
+        }
+
+        if wasIntentionallyStopped || !isCurrentProc || isTerminating || isRestartingServer || isRemoteMode {
             return
         }
 
@@ -2929,7 +2943,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             statusAddressMenuItem?.title = "서버 재연결 중..."
             loadSplashHTML(subtitle: "서버를 다시 시작하는 중...")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                guard let self = self, !self.isTerminating else { return }
+                guard let self = self,
+                      !self.isTerminating,
+                      !self.isRestartingServer,
+                      !self.isRemoteMode else { return }
                 self.startOrAttachBackendServer()
             }
             return
@@ -2943,9 +2960,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         )
     }
 
-    private func stopBackendServer(waitSeconds: TimeInterval) {
-        guard let proc = backendProcess else { return }
-        if proc.isRunning {
+    private func detachBackendProcessForStop() -> (process: Process?, logHandle: FileHandle?) {
+        let proc = backendProcess
+        let fh = logFileHandle
+        if let p = proc {
+            intentionallyStoppedProcessIds.insert(ObjectIdentifier(p))
+        }
+        backendGeneration += 1
+        backendProcess = nil
+        logFileHandle = nil
+        serverReady = false
+        return (proc, fh)
+    }
+
+    private func terminateAndWaitBackendProcess(_ proc: Process?, logHandle: FileHandle?, waitSeconds: TimeInterval) {
+        if let proc = proc, proc.isRunning {
             proc.terminate() // SIGTERM -> tray_app.py가 안전 백업 및 잠금 해제 후 종료
             let deadline = Date().addingTimeInterval(waitSeconds)
             while proc.isRunning && Date() < deadline {
@@ -2955,9 +2984,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 kill(proc.processIdentifier, SIGKILL)
             }
         }
-        backendProcess = nil
-        try? logFileHandle?.close()
-        logFileHandle = nil
+        try? logHandle?.close()
+    }
+
+    private func stopBackendServer(waitSeconds: TimeInterval) {
+        let detached = detachBackendProcessForStop()
+        terminateAndWaitBackendProcess(detached.process, logHandle: detached.logHandle, waitSeconds: waitSeconds)
     }
 
     private func readLauncherLogTail() -> String {
@@ -3330,6 +3362,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             height: max(500, h)
         )
 
+        // noopener 팝업은 window.opener가 nil이므로 mainWebView의 isChildWindow=false 스크립트를 그대로 쓰면
+        // 중복 커스텀 타이틀바 및 mainWebView 전용 브리지 메시지 호출이 발생한다. 전용 컨트롤러로 분리한다.
+        let childController = WKUserContentController()
+        childController.addUserScript(makeBridgeUserScript(isChildWindow: true, titlebarLeftInset: 0))
+        configuration.userContentController = childController
+
         let child = ChildWebWindowController(
             configuration: configuration,
             initialRequest: nil,
@@ -3476,8 +3514,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             // NAT-01: 네이티브 검증이 완료된 오리진에서만 자동 로그인 키를 전달한다.
             return
         }
-        guard let savedKey = ClientRemoteKeyStore.loadKey(url: remoteTargetUrl), !savedKey.isEmpty else { return }
         autoLoginAttemptedUrl = remoteTargetUrl
+        guard let savedKey = ClientRemoteKeyStore.loadKey(url: remoteTargetUrl), !savedKey.isEmpty else {
+            let nonePayload: [String: String] = ["type": "paperdana:auto_login_none"]
+            if let noneData = try? JSONSerialization.data(withJSONObject: nonePayload, options: []),
+               let noneStr = String(data: noneData, encoding: .utf8) {
+                let noneJs = "try{window.chrome&&window.chrome.webview&&window.chrome.webview._dispatchFromNative(\(noneStr));}catch(_){}"
+                wv.evaluateJavaScript(noneJs, completionHandler: nil)
+            }
+            return
+        }
         let payload: [String: String] = ["type": "paperdana:auto_login", "key": savedKey]
         guard let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: []),
               let jsonStr = String(data: jsonData, encoding: .utf8) else { return }

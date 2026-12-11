@@ -127,8 +127,14 @@
     }
   }
 
+  function hasCap(cap) {
+    return !(global.PaperdanaCore && typeof global.PaperdanaCore.hasCapability === 'function')
+      || global.PaperdanaCore.hasCapability(cap);
+  }
+
   function setNotesMode(mode) {
-    notesMode = (mode === 'edit') ? 'edit' : 'preview';
+    const requestedEdit = (mode === 'edit') && hasCap('edit_notes');
+    notesMode = requestedEdit ? 'edit' : 'preview';
     const isPreview = notesMode === 'preview';
     const btnEdit = $('btnColDetailNotesModeEdit');
     const btnPreview = $('btnColDetailNotesModePreview');
@@ -159,6 +165,7 @@
   }
 
   async function saveCollectionDetailNotesImmediate() {
+    if (!hasCap('edit_notes')) return 'skipped';
     if (!activeColId) return;
     const cid = activeColId;
     const ta = $('colDetailNotesInput');
@@ -564,6 +571,7 @@
 
         card.querySelector('.btn-attachment-delete')?.addEventListener('click', async (e) => {
           e.stopPropagation();
+          if (!hasCap('permanent_delete')) return;
           const ok = await global.confirmAsync({
             title: '연결 문서 삭제',
             body: `'${esc(displayName)}' 문서를 삭제할까요?<br><small>디스크의 연결 파일도 함께 삭제됩니다.</small>`,
@@ -592,7 +600,9 @@
         if (!rawUrl) return;
         const details = getColWebLinkDetails(rawUrl);
         const titleText = link.title && link.title !== '외부 웹 링크' ? link.title : details.label;
-        const safeHref = (typeof global.safeExternalHref === 'function') ? global.safeExternalHref(rawUrl) : rawUrl;
+        const safeHref = (typeof global.safeExternalHref === 'function')
+          ? global.safeExternalHref(rawUrl)
+          : (/^https?:\/\//i.test(rawUrl) ? esc(rawUrl) : '#');
         const card = document.createElement('div');
         card.className = 'weblink-card';
         card.setAttribute('data-col-link-id', String(link.id));
@@ -601,12 +611,12 @@
           <div class="weblink-info-col">
             <span class="weblink-ext-badge badge-${esc(details.badge.toLowerCase())}">${esc(details.badge)}</span>
             <div class="weblink-text-wrap">
-              <a href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer" class="weblink-title-link">${esc(titleText)}</a>
+              <a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="weblink-title-link">${esc(titleText)}</a>
               <span class="weblink-url-sub">${esc(rawUrl)}</span>
             </div>
           </div>
           <div class="weblink-actions">
-            <a href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer" class="btn-attachment-action btn-attachment-open" aria-label="새 탭에서 열기">
+            <a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="btn-attachment-action btn-attachment-open" aria-label="새 탭에서 열기">
               ${typeof global.lucideIcon === 'function' ? global.lucideIcon('external-link', 'width="14" height="14"') : ''}
             </a>
             <button type="button" class="btn-attachment-action btn-attachment-replace" aria-label="수정">
@@ -620,11 +630,13 @@
 
         card.querySelector('.btn-attachment-replace')?.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (!hasCap('edit_biblio')) return;
           openColWebLinkDrawer({ id: link.id, url: rawUrl, title: link.title || '' });
         });
 
         card.querySelector('.btn-attachment-delete')?.addEventListener('click', async (e) => {
           e.stopPropagation();
+          if (!hasCap('permanent_delete')) return;
           const ok = await global.confirmAsync({
             title: '웹 링크 삭제',
             body: `'${esc(titleText)}' 웹 링크 연결을 해제할까요?`,
@@ -810,7 +822,7 @@
     row.querySelector('[data-read-paper]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       if (typeof global.openReaderModal === 'function') {
-        global.openReaderModal(p.id);
+        global.openReaderModal(p);
       }
     });
 
@@ -1000,8 +1012,8 @@
     });
     $('btnColDetailEdit')?.addEventListener('click', () => {
       const col = findCollectionById(activeColId);
-      if (col && typeof global.openCollectionModal === 'function') {
-        global.openCollectionModal(null, col);
+      if (col && typeof global.openCollectionEditModal === 'function') {
+        global.openCollectionEditModal(col);
       }
     });
     $('btnColDetailDownloadPackage')?.addEventListener('click', () => {
@@ -1017,6 +1029,7 @@
       }
     });
     $('btnColDetailAddSub')?.addEventListener('click', () => {
+      if (!hasCap('edit_biblio')) return;
       const col = findCollectionById(activeColId);
       if (!col) return;
       const depth = col.depth !== undefined ? Number(col.depth) : Math.max(0, getAncestorChain(col).length - 1);
@@ -1128,6 +1141,7 @@
     const webLinkInput = $('colDetailWebLinkUrlInput');
 
     $('btnColDetailAddFile')?.addEventListener('click', () => {
+      if (!hasCap('upload_pdf')) return;
       if (!dropzoneEl) {
         if (fileInput) fileInput.click();
         return;
@@ -1142,6 +1156,7 @@
     dropzoneEl?.addEventListener('click', () => fileInput && fileInput.click());
 
     $('btnColDetailAddWebLink')?.addEventListener('click', () => {
+      if (!hasCap('edit_biblio')) return;
       if (!webLinkDrawer) return;
       const isVisible = webLinkDrawer.style.display !== 'none' && !editingWebLinkId;
       if (isVisible) {

@@ -916,21 +916,22 @@
       if (typeof global.promptAdminAuthModal === 'function') {
         try { response._authPrompted = true; } catch (_) {}
         if (!activeAuthPromise) {
-          let customPrompt = {};
-          try {
-            const clone = response.clone();
-            const errJson = await clone.json();
-            if (errJson && errJson.error_code === 'SESSION_REVOKED') {
-              customPrompt = {
-                title: '연결 세션 해제됨',
-                desc: '다른 기기에서 이 기기의 연결을 해제했습니다. 계속 작업하려면 접속 비밀번호를 다시 입력해주세요.'
-              };
-            }
-          } catch (_) {}
+          activeAuthPromise = (async () => {
+            let customPrompt = {};
+            try {
+              const clone = response.clone();
+              const errJson = await clone.json();
+              if (errJson && errJson.error_code === 'SESSION_REVOKED') {
+                customPrompt = {
+                  title: '연결 세션 해제됨',
+                  desc: '다른 기기에서 이 기기의 연결을 해제했습니다. 계속 작업하려면 접속 비밀번호를 다시 입력해주세요.'
+                };
+              }
+            } catch (_) {}
 
-          PaperdanaCore.setStoredAdminToken('');
-
-          activeAuthPromise = global.promptAdminAuthModal(customPrompt).finally(() => {
+            PaperdanaCore.setStoredAdminToken('');
+            return await global.promptAdminAuthModal(customPrompt);
+          })().finally(() => {
             activeAuthPromise = null;
           });
         }
@@ -2827,7 +2828,7 @@
     // 열람자 메모 입력창은 readonly 유지(복사·인용 점프 허용, 편집 차단)
     try {
       const notesLocked = !hasCapability('edit_notes');
-      ['detailNotesTextarea', 'colDetailNotesTextarea', 'readerNotesTextarea', 'mobileDetailNotesInput'].forEach(id => {
+      ['notesInput', 'colDetailNotesInput', 'readerNotesTextarea', 'mobileDetailNotesInput'].forEach(id => {
         const ta = document.getElementById(id);
         if (ta) ta.readOnly = notesLocked;
       });

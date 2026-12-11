@@ -296,8 +296,17 @@ function collectUnsavedNotesForLibraryDrift() {
       }
     }
     const readerDirty = (typeof readerNotesDirty !== 'undefined') && readerNotesDirty;
-    if (readerDirty && dom.readerNotesTextarea && typeof currentReaderPaper !== 'undefined' && currentReaderPaper) {
-      items.push({ source: 'reader', paper_id: currentReaderPaper.id, title: currentReaderPaper.title || '', notes: dom.readerNotesTextarea.value || '' });
+    if (readerDirty && dom.readerNotesTextarea) {
+      const isReaderColTab = (typeof readerNotesActiveTab !== 'undefined') && readerNotesActiveTab === 'collection';
+      if (isReaderColTab) {
+        const colId = (typeof readerActiveColId !== 'undefined') ? readerActiveColId : null;
+        if (colId) {
+          const colObj = (state.collections || []).find(c => Number(c.id) === Number(colId));
+          items.push({ source: 'reader_collection', collection_id: colId, title: (colObj && colObj.name) || '', notes: dom.readerNotesTextarea.value || '' });
+        }
+      } else if (typeof currentReaderPaper !== 'undefined' && currentReaderPaper) {
+        items.push({ source: 'reader', paper_id: currentReaderPaper.id, title: currentReaderPaper.title || '', notes: dom.readerNotesTextarea.value || '' });
+      }
     }
   } catch (_) { }
   return items;
@@ -882,9 +891,7 @@ const dom = {
   detailPubSep0: document.getElementById('detailPubSep0'),
   detailPubSep1: document.getElementById('detailPubSep1'),
   detailPubSep2: document.getElementById('detailPubSep2'),
-  breadcrumbShelf: document.getElementById('breadcrumbShelf'),
   breadcrumbSep: document.getElementById('breadcrumbSep'),
-  breadcrumbTitle: document.getElementById('breadcrumbTitle'),
   breadcrumbAuthorYear: document.getElementById('breadcrumbAuthorYear'),
 
   detailFloatingActionBar: document.getElementById('detailFloatingActionBar'),
@@ -907,7 +914,6 @@ const dom = {
   detailFileHashRow: document.getElementById('detailFileHashRow'),
   detailFileHash: document.getElementById('detailFileHash'),
   detailFileAnnotations: document.getElementById('detailFileAnnotations'),
-  detailPdfMetaStatus: document.getElementById('detailPdfMetaStatus'),
   detailDbThumbnail: document.getElementById('detailDbThumbnail'),
   detailKeywordsRow: document.getElementById('detailKeywordsRow'),
   detailKeywordsChips: document.getElementById('detailKeywordsChips'),
@@ -1456,6 +1462,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (window._desktopAutoLoginPromise) {
     try { await window._desktopAutoLoginPromise; } catch (_) {}
   }
+  window._desktopBootLibrariesStarted = true;
   const libraryReady = await loadLibraries();
   setupMultiDeviceSync();
   if (typeof PaperdanaCore !== 'undefined' && typeof PaperdanaCore.startServerConnectionMonitor === 'function') {
@@ -6318,6 +6325,10 @@ function initEventListeners() {
       attachments.forEach(att => {
         const ext = (att.file_ext || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         const sizeStr = typeof formatFileSize === 'function' ? formatFileSize(att.file_size) : '';
+        const rawAttDlUrl = `/api/papers/${paper.id}/attachments/${att.id}/download`;
+        const attDlUrl = (typeof PaperdanaCore !== 'undefined' && typeof PaperdanaCore.withLibParam === 'function')
+          ? PaperdanaCore.withLibParam(rawAttDlUrl)
+          : rawAttDlUrl;
         resourcesHtml += `
           <div class="attachment-card" data-att-id="${att.id}">
             <div class="attachment-info-col">
@@ -6331,7 +6342,7 @@ function initEventListeners() {
               <button type="button" class="btn-attachment-action btn-attachment-open" data-action="open-attachment" data-att-id="${att.id}" data-tooltip="열기" aria-label="열기">
                 <i data-lucide="book-open" width="14" height="14"></i>
               </button>
-              <a href="/api/papers/${paper.id}/attachments/${att.id}/download" download="${escapeHtml(att.original_name || att.filename)}" class="btn-attachment-action btn-attachment-download" data-tooltip="다운로드" aria-label="다운로드">
+              <a href="${escapeHtml(attDlUrl)}" download="${escapeHtml(att.original_name || att.filename)}" class="btn-attachment-action btn-attachment-download" data-tooltip="다운로드" aria-label="다운로드">
                 <i data-lucide="download" width="14" height="14"></i>
               </a>
             </div>
@@ -7362,7 +7373,7 @@ function initEventListeners() {
       e.stopPropagation();
       const target = currentColMenuTarget;
       closeColContextMenu();
-      if (!hasColCap('edit_biblio')) return;
+      if (!hasColCap('system_admin')) return;
       if (target && target.col && typeof window.openTransferModal === 'function') {
         window.openTransferModal({
           collectionId: target.col.id,
@@ -10465,16 +10476,17 @@ function updateCardMarkersInGrid(paperId, paper) {
     if (indicatorsWrap) {
       let notesChip = indicatorsWrap.querySelector('.chip-notes');
       if (hasNotes) {
-        const notesSnippet = String(paper.notes).trim();
+        const rawNotes = (typeof paper.notes === 'string') ? paper.notes.trim() : '';
+        const notesSnippet = rawNotes;
         const memoTerms = (state.searchInfo && state.searchInfo.memo_terms) || (typeof getMemoSearchTerms === 'function' ? getMemoSearchTerms(state.searchQuery) : []);
         const isNotesHit = typeof isMemoHit === 'function' ? isMemoHit(paper, memoTerms) : false;
         const hitClass = isNotesHit ? ' is-hit' : '';
         const tooltipSnippet = isNotesHit && typeof getMemoTooltipSnippet === 'function'
-          ? getMemoTooltipSnippet(paper.notes || notesSnippet, memoTerms)
+          ? getMemoTooltipSnippet(rawNotes, memoTerms)
           : (notesSnippet.slice(0, 80) + (notesSnippet.length > 80 ? '...' : ''));
         const tooltipText = isNotesHit
           ? `메모 (검색어 일치): ${tooltipSnippet}`
-          : `메모: ${tooltipSnippet}`;
+          : (tooltipSnippet ? `메모: ${tooltipSnippet}` : '메모 있음');
         if (!notesChip) {
           notesChip = document.createElement('span');
           notesChip.className = `sys-chip chip-notes${hitClass}`;
@@ -10859,9 +10871,12 @@ function openNotesConflictModal({ paperId, clientNotes, serverNotes, onForce, on
   if (btnCopy) {
     btnCopy.onclick = async () => {
       try {
-        await navigator.clipboard.writeText(clientNotes || '');
-        showToast('클립보드 복사 완료', 'info');
-      } catch (_) { }
+        const copied = await copyTextWithFallback(clientNotes || '');
+        if (copied) showToast('클립보드 복사 완료', 'info');
+        else showToast('클립보드 복사 실패', 'error');
+      } catch (_) {
+        showToast('클립보드 복사 실패', 'error');
+      }
       closeModal(true);
     };
   }
@@ -11059,10 +11074,14 @@ function setupMultiDeviceSync() {
                 const fresh = await pRes.json();
                 if (fresh && fresh.id === openPaperId) {
                   if (state.selectedPaper && state.selectedPaper.id === openPaperId) {
+                    const prevDetailNotes = state.selectedPaper.notes || '';
+                    const detailHasUnsaved = dom.notesInput
+                      && state.selectedPaper.notes !== undefined
+                      && (dom.notesInput.value || '') !== prevDetailNotes;
                     Object.assign(state.selectedPaper, fresh);
-                    if (dom.detailNotesTextarea && document.activeElement !== dom.detailNotesTextarea && !(typeof detailNotesDirty !== 'undefined' && detailNotesDirty)) {
-                      dom.detailNotesTextarea.value = fresh.notes || '';
-                      if (typeof renderDetailNotesPreview === 'function') renderDetailNotesPreview();
+                    if (dom.notesInput && document.activeElement !== dom.notesInput && !detailHasUnsaved) {
+                      dom.notesInput.value = fresh.notes || '';
+                      if (typeof renderNotes === 'function') renderNotes(fresh.notes || '');
                     }
                   }
                   if (openReaderP && openReaderP.id === openPaperId) {
@@ -11413,6 +11432,10 @@ function renderAllConnectedResources(paper) {
     const safeExt = ext.replace(/[^a-z0-9]/g, '');
     const sizeStr = formatFileSize(att.file_size);
     const dateStr = formatDateTimeString(att.updated_at || att.created_at);
+    const rawDetailAttDlUrl = `/api/papers/${paper.id}/attachments/${att.id}/download`;
+    const detailAttDlUrl = (typeof PaperdanaCore !== 'undefined' && typeof PaperdanaCore.withLibParam === 'function')
+      ? PaperdanaCore.withLibParam(rawDetailAttDlUrl)
+      : rawDetailAttDlUrl;
     html += `
       <div class="attachment-card" data-att-id="${att.id}">
         <div class="attachment-info-col">
@@ -11426,7 +11449,7 @@ function renderAllConnectedResources(paper) {
           <button type="button" class="btn-attachment-action btn-attachment-open" data-action="open-attachment" data-att-id="${att.id}" data-tooltip="열기" aria-label="열기">
             ${lucideIcon('book-open', `width="14" height="14"`)}
           </button>
-          <a href="/api/papers/${paper.id}/attachments/${att.id}/download" download="${escapeHtml(att.original_name || att.filename)}" class="btn-attachment-action btn-attachment-download" data-tooltip="다운로드" aria-label="다운로드">
+          <a href="${escapeHtml(detailAttDlUrl)}" download="${escapeHtml(att.original_name || att.filename)}" class="btn-attachment-action btn-attachment-download" data-tooltip="다운로드" aria-label="다운로드">
             ${lucideIcon('download', `width="14" height="14"`)}
           </a>
           <button type="button" class="btn-attachment-action btn-attachment-unlink" data-action="unlink-attachment" data-att-id="${att.id}" data-tooltip="연결 해제" aria-label="연결 해제">
@@ -12283,7 +12306,8 @@ async function copySelectedPapersBiblio(hwpQuotes = false) {
       return;
     }
     const fullText = lines.join('\n');
-    await navigator.clipboard.writeText(fullText);
+    const copied = await copyTextWithFallback(fullText);
+    if (!copied) throw new Error('Clipboard copy failed');
 
     let activeId = state.settings?.active_citation_format || 'preset_default';
     if (activeId === 'preset_kci') activeId = 'preset_default';
@@ -12972,6 +12996,9 @@ async function handleRemoveTag(tagToRemove) {
     });
     if (!res.ok) throw new Error('태그 삭제 실패');
 
+    targetPaper.tags = updatedStr;
+    const pInList = (state.papers || []).find(p => p.id === paperId);
+    if (pInList) pInList.tags = updatedStr;
     if (state.currentView === 'detail' && state.selectedPaper && state.selectedPaper.id === paperId) {
       renderDetailTags(updatedStr);
     }
@@ -13833,6 +13860,33 @@ function initDesktopTitlebar() {
   if (!wv || typeof wv.addEventListener !== 'function') return;
 
   let _desktopAutoLoginAttempted = false;
+  let _resolveDesktopAutoLoginGate = null;
+  let _desktopAutoLoginGateTimer = null;
+  let _desktopAutoLoginGateSettled = false;
+
+  const settleDesktopAutoLoginGate = () => {
+    if (_desktopAutoLoginGateSettled) return;
+    _desktopAutoLoginGateSettled = true;
+    if (_desktopAutoLoginGateTimer) {
+      clearTimeout(_desktopAutoLoginGateTimer);
+      _desktopAutoLoginGateTimer = null;
+    }
+    if (typeof _resolveDesktopAutoLoginGate === 'function') {
+      const fn = _resolveDesktopAutoLoginGate;
+      _resolveDesktopAutoLoginGate = null;
+      fn();
+    }
+  };
+
+  if (shell && shell.isRemote) {
+    window._desktopAutoLoginPromise = new Promise((resolve) => {
+      _resolveDesktopAutoLoginGate = resolve;
+      _desktopAutoLoginGateTimer = setTimeout(() => {
+        settleDesktopAutoLoginGate();
+      }, 1800);
+    });
+  }
+
   async function handleDesktopAutoLogin(rawKey) {
     let key = String(rawKey || '').trim();
     if (_desktopAutoLoginAttempted || !key) return;
@@ -13863,15 +13917,18 @@ function initDesktopTitlebar() {
           closeAdminAuthModal(sessionTok || 'ok');
         }
         await refreshRemoteAdminStatus();
-        try {
-          const ready = await loadLibraries();
-          if (ready) {
-            await loadSettings();
-            loadCollections();
-            await loadPapers();
-            loadStats();
-          }
-        } catch (_) {}
+        // DOMContentLoaded 부팅이 아직 loadLibraries() 전이면 중복 로딩하지 않고 부팅 흐름에 맡긴다.
+        if (window._desktopBootLibrariesStarted) {
+          try {
+            const ready = await loadLibraries();
+            if (ready) {
+              await loadSettings();
+              loadCollections();
+              await loadPapers();
+              loadStats();
+            }
+          } catch (_) {}
+        }
       } else if (res.status === 401 || res.status === 403) {
         // 401/403 수신 시 재시도 금지 (레이트리밋 429 방어) — 1회 안내 토스트 + 로그인 모달
         showToast('저장된 접속 키가 만료되었거나 해제되었습니다. 원격 서버 연결 설정에서 새 키를 입력해 주세요.', 'warning');
@@ -13890,10 +13947,23 @@ function initDesktopTitlebar() {
   wv.addEventListener('message', (e) => {
     const data = e && e.data;
     if (!data || !data.type) return;
+    if (data.type === 'paperdana:auto_login_none') {
+      settleDesktopAutoLoginGate();
+      return;
+    }
     if (data.type === 'paperdana:auto_login') {
       const incomingKey = String(data.key || '');
       try { data.key = ''; } catch (_) {}
-      window._desktopAutoLoginPromise = Promise.resolve(handleDesktopAutoLogin(incomingKey));
+      if (_desktopAutoLoginGateTimer) {
+        clearTimeout(_desktopAutoLoginGateTimer);
+        _desktopAutoLoginGateTimer = null;
+      }
+      const loginPromise = Promise.resolve(handleDesktopAutoLogin(incomingKey));
+      if (!_desktopAutoLoginGateSettled) {
+        loginPromise.finally(() => settleDesktopAutoLoginGate());
+      } else {
+        window._desktopAutoLoginPromise = loginPromise;
+      }
       return;
     }
     PaperdanaDownloadTracker.handleShellMessage(data, wv);

@@ -226,8 +226,8 @@
       el.adminAuthModal.classList.add('closed');
       el.adminAuthModal.setAttribute('aria-hidden', 'true');
     }
-    if (wasOpen && !opts.skipHistory) {
-      popOverlayHistoryIfNeeded('auth');
+    if (wasOpen) {
+      popOverlayHistoryIfNeeded('auth', { skipHistory: Boolean(opts.skipHistory) });
     }
     const resolveFn = pendingMobileAuthResolve;
     const rejectFn = pendingMobileAuthReject;
@@ -277,10 +277,16 @@
         closeAdminAuthModal(sessionTok);
 
         const prevRole = _mobileRoleState.role;
-        const needInitialBoot = !_mobileBooted;
+        const needInitialBoot = !_mobileBooted && !_mobileBootInProgress;
+        if (_mobileBootInProgress) {
+          // initApp()가 paperdanaFetch 재시도 후 나머지 부트 시퀀스를 이어서 수행한다.
+          return;
+        }
         try { await refreshMobileRoleStatus(); } catch (_) {}
         startMobileBackgroundTasks();
         if (needInitialBoot || prevRole !== _mobileRoleState.role) {
+          const retryAuthBtn = document.getElementById('btnRetryMobileAuth');
+          if (retryAuthBtn) retryAuthBtn.remove();
           try { await M.loadSettings(); } catch (_) {}
           await M.loadLibraries();
           await M.loadCollections();
@@ -314,10 +320,16 @@
     global.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       M.deferredInstallPrompt = e;
+      if (state.currentTab === 'settings' && typeof M.renderMobileSettingsContent === 'function') {
+        M.renderMobileSettingsContent();
+      }
     });
 
     global.addEventListener('appinstalled', () => {
       M.deferredInstallPrompt = null;
+      if (state.currentTab === 'settings' && typeof M.renderMobileSettingsContent === 'function') {
+        M.renderMobileSettingsContent();
+      }
       showMobileToast('홈 화면에 Paperdana 앱이 설치되었습니다.', 'success');
     });
 
@@ -330,12 +342,12 @@
       try {
         if (el.mobileReaderConflictModal && !el.mobileReaderConflictModal.classList.contains('closed')) {
           M.hideMobileReaderConflictModal();
-          pushOverlayHistoryState('pdf');
+          pushOverlayHistoryState('pdf', { force: true });
           return;
         }
         if (el.mobileReaderUnsavedModal && !el.mobileReaderUnsavedModal.classList.contains('closed')) {
           M.hideMobileReaderUnsavedModal();
-          pushOverlayHistoryState('pdf');
+          pushOverlayHistoryState('pdf', { force: true });
           return;
         }
         if (el.adminAuthModal && !el.adminAuthModal.classList.contains('closed')) {
@@ -617,6 +629,7 @@
 
   let _mobileRoleState = { isLocal: true, role: 'local', authRequired: false, authenticated: false };
   let _mobileBooted = false;
+  let _mobileBootInProgress = false;
   let _mobileBgStarted = false;
 
   function startMobileBackgroundTasks() {
@@ -626,7 +639,7 @@
       if (document.visibilityState === 'visible') {
         fetch('/api/system/heartbeat', { method: 'POST' }).catch(() => {});
       }
-    }, 5000);
+    }, 30000);
     M.setupMobileSync();
     if (typeof PaperdanaCore !== 'undefined' && typeof PaperdanaCore.startServerConnectionMonitor === 'function') {
       PaperdanaCore.startServerConnectionMonitor({ showToast: showMobileToast });
@@ -761,21 +774,50 @@
     setupPwaSupport();
     refreshIcons(document.body);
 
+    _mobileBootInProgress = true;
     try {
       await M.loadSettings();
     } catch (err) {
+      _mobileBootInProgress = false;
+      const isAuthErr = Boolean(err && err.status === 401);
       if (el.feedStatusCount) {
-        el.feedStatusCount.textContent = (err && err.status === 401) ? '인증 필요' : '연결 대기';
+        el.feedStatusCount.textContent = isAuthErr ? '인증 필요' : '연결 대기';
+      }
+      if (isAuthErr) {
+        try { await refreshMobileRoleStatus(); } catch (_) {}
+        if (el.emptyFeedView) {
+          el.emptyFeedView.classList.remove('hidden');
+          if (el.emptyFeedText) {
+            el.emptyFeedText.textContent = '원격 접속 인증이 필요합니다';
+          }
+          if (!document.getElementById('btnRetryMobileAuth')) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = 'btnRetryMobileAuth';
+            btn.className = 'btn btn-primary';
+            btn.textContent = '원격 접속 인증';
+            btn.addEventListener('click', () => {
+              promptAdminAuthModal({ title: '원격 접속 인증', desc: '접속 키를 입력해 주세요.' }).catch(() => {});
+            });
+            el.emptyFeedView.appendChild(btn);
+          }
+        }
       }
       return;
     }
 
+    const retryAuthBtn = document.getElementById('btnRetryMobileAuth');
+    if (retryAuthBtn) retryAuthBtn.remove();
+
     await refreshMobileRoleStatus();
 
-    await M.loadLibraries();
-    M.loadCollections();
-    M.loadPapers();
+    const libReady = await M.loadLibraries();
+    if (libReady !== false) {
+      M.loadCollections();
+      M.loadPapers();
+    }
     _mobileBooted = true;
+    _mobileBootInProgress = false;
 
     startMobileBackgroundTasks();
   }

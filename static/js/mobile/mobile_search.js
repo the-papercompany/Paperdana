@@ -35,6 +35,14 @@
   let searchDebounceTimer = null;
   let searchAbortController = null;
   let searchSeq = 0;
+  const SEARCH_CHUNK_SIZE = 25;
+  const PASSAGES_PAGE_SIZE = 30;
+  let searchRenderedCount = 0;
+  let searchPassagesOffset = 0;
+  let searchPassagesHasMore = false;
+  let searchPassagesLoading = false;
+  let searchSentinelEl = null;
+  let searchSentinelObserver = null;
 
   function clearSearchDebounce() {
     if (searchDebounceTimer) {
@@ -275,12 +283,90 @@
     `;
   }
 
-  function renderMobileSearchResults() {
+  function ensureSearchSentinel() {
+    if (!el.mobileSearchResults || !el.mobileSearchResults.parentNode) return null;
+    if (!searchSentinelEl) {
+      searchSentinelEl = document.createElement('div');
+      searchSentinelEl.id = 'mobileSearchSentinel';
+      searchSentinelEl.className = 'feed-sentinel hidden';
+      el.mobileSearchResults.insertAdjacentElement('afterend', searchSentinelEl);
+    }
+    if (!searchSentinelObserver && 'IntersectionObserver' in global) {
+      searchSentinelObserver = new IntersectionObserver((entries) => {
+        if (!entries[0] || !entries[0].isIntersecting) return;
+        const papers = Array.isArray(state.serverSearchPapers) ? state.serverSearchPapers : [];
+        if (searchRenderedCount < papers.length) {
+          renderMobileSearchResults(true);
+        }
+      }, { rootMargin: '240px 0px' });
+      searchSentinelObserver.observe(searchSentinelEl);
+    }
+    return searchSentinelEl;
+  }
+
+  async function loadMoreSearchPassagesIfNeeded(mySeq) {
+    const trimmed = String(state.searchQuery || '').trim();
+    if (!trimmed || !shouldFetchPassages(trimmed) || !searchPassagesHasMore || searchPassagesLoading) return;
+    if (searchRenderedCount <= searchPassagesOffset) return;
+    searchPassagesLoading = true;
+    try {
+      const params = buildSearchQueryParams(trimmed);
+      params.set('offset', String(searchPassagesOffset));
+      params.set('limit', String(PASSAGES_PAGE_SIZE));
+      const res = await fetch(`/api/fulltext/passages?${params.toString()}`, {
+        signal: searchAbortController ? searchAbortController.signal : undefined
+      });
+      if (mySeq !== searchSeq || !res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (mySeq !== searchSeq || !data || !Array.isArray(data.items)) return;
+
+      const items = data.items;
+      searchPassagesOffset += items.length;
+      searchPassagesHasMore = Boolean(data.has_more || items.length >= PASSAGES_PAGE_SIZE);
+
+      const updatedIds = [];
+      items.forEach(item => {
+        const pid = Number(item.paper_id || (item.paper && item.paper.id) || 0);
+        if (pid > 0) {
+          state.searchPassagesMap.set(pid, item);
+          updatedIds.push(pid);
+        }
+      });
+
+      // 이미 렌더링된 카드 중 스니펫이 새로 도착한 카드만 부분 갱신
+      if (el.mobileSearchResults && updatedIds.length > 0) {
+        const papers = Array.isArray(state.serverSearchPapers) ? state.serverSearchPapers : [];
+        const byId = new Map(papers.map(p => [Number(p.id), p]));
+        updatedIds.forEach(pid => {
+          const cardEl = el.mobileSearchResults.querySelector(`.search-result-card[data-search-card-id="${pid}"]`);
+          const paperObj = byId.get(pid);
+          if (cardEl && paperObj && !cardEl.querySelector('.search-result-snippets')) {
+            const tpl = document.createElement('template');
+            tpl.innerHTML = renderSearchResultCardHtml(paperObj).trim();
+            const nextCard = tpl.content.firstElementChild;
+            if (nextCard) {
+              cardEl.replaceWith(nextCard);
+              refreshIcons(nextCard);
+            }
+          }
+        });
+      }
+    } catch (_) {
+      // AbortError 등은 무시
+    } finally {
+      searchPassagesLoading = false;
+    }
+  }
+
+  function renderMobileSearchResults(append = false) {
     if (!el.mobileSearchResults) return;
     if (typeof M.updateSearchActiveDot === 'function') M.updateSearchActiveDot();
+    const sentinel = ensureSearchSentinel();
 
     if (!hasActiveSearchFilter()) {
       el.mobileSearchResults.innerHTML = '';
+      searchRenderedCount = 0;
+      if (sentinel) sentinel.classList.add('hidden');
       if (el.mobileSearchStatusRow) el.mobileSearchStatusRow.classList.add('hidden');
       if (el.mobileSearchEmpty) el.mobileSearchEmpty.classList.add('hidden');
       renderRecentSearches();
@@ -294,30 +380,52 @@
 
     const papers = Array.isArray(state.serverSearchPapers) ? state.serverSearchPapers : [];
 
-    // Highlight memo filter chip if any matching paper has a notes hit
-    const memoTerms = getMemoSearchTerms(state.searchQuery);
-    const anyMemoHit = Boolean((state.searchQuery || '').trim())
-      && papers.some(p => Boolean(p.notes_hit || (memoTerms.length > 0 && isMemoHit(p, memoTerms))));
-    if (el.markerChipBar) {
-      const memoChip = el.markerChipBar.querySelector('.marker-chip[data-marker="memo"]');
-      if (memoChip) memoChip.classList.toggle('is-hit', anyMemoHit);
-    }
+    if (!append) {
+      el.mobileSearchResults.innerHTML = '';
+      searchRenderedCount = 0;
 
-    if (el.mobileSearchStatusRow) {
-      el.mobileSearchStatusRow.classList.remove('hidden');
-      if (el.mobileSearchStatusCount) el.mobileSearchStatusCount.textContent = `${papers.length}편`;
+      // Highlight memo filter chip if any matching paper has a notes hit
+      const memoTerms = getMemoSearchTerms(state.searchQuery);
+      const anyMemoHit = Boolean((state.searchQuery || '').trim())
+        && papers.some(p => Boolean(p.notes_hit || (memoTerms.length > 0 && isMemoHit(p, memoTerms))));
+      if (el.markerChipBar) {
+        const memoChip = el.markerChipBar.querySelector('.marker-chip[data-marker="memo"]');
+        if (memoChip) memoChip.classList.toggle('is-hit', anyMemoHit);
+      }
+
+      if (el.mobileSearchStatusRow) {
+        el.mobileSearchStatusRow.classList.remove('hidden');
+        if (el.mobileSearchStatusCount) el.mobileSearchStatusCount.textContent = `${papers.length}편`;
+      }
     }
 
     if (papers.length === 0) {
       el.mobileSearchResults.innerHTML = '';
+      searchRenderedCount = 0;
+      if (sentinel) sentinel.classList.add('hidden');
       if (el.mobileSearchEmpty) el.mobileSearchEmpty.classList.remove('hidden');
       return;
     }
 
     if (el.mobileSearchEmpty) el.mobileSearchEmpty.classList.add('hidden');
-    el.mobileSearchResults.innerHTML = papers.map(renderSearchResultCardHtml).join('');
-    refreshIcons(el.mobileSearchResults);
+    const nextChunk = papers.slice(searchRenderedCount, searchRenderedCount + SEARCH_CHUNK_SIZE);
+    if (nextChunk.length > 0) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = nextChunk.map(renderSearchResultCardHtml).join('');
+      const frag = tpl.content;
+      const insertedEls = Array.from(frag.children);
+      el.mobileSearchResults.appendChild(frag);
+      insertedEls.forEach(node => refreshIcons(node));
+      searchRenderedCount += nextChunk.length;
+    }
+
+    if (sentinel) {
+      sentinel.classList.toggle('hidden', searchRenderedCount >= papers.length);
+    }
     scheduleMobileSearchWindowing();
+    if (append) {
+      loadMoreSearchPassagesIfNeeded(searchSeq);
+    }
   }
 
   let mobileWindowingRaf = 0;
@@ -398,13 +506,17 @@
       state.serverSearchSort = state.sortBy;
 
       const nextMap = new Map();
-      if (passagesData && Array.isArray(passagesData.items)) {
-        passagesData.items.forEach(item => {
-          const pid = Number(item.paper_id || (item.paper && item.paper.id) || 0);
-          if (pid > 0) nextMap.set(pid, item);
-        });
-      }
+      const passageItems = (passagesData && Array.isArray(passagesData.items)) ? passagesData.items : [];
+      passageItems.forEach(item => {
+        const pid = Number(item.paper_id || (item.paper && item.paper.id) || 0);
+        if (pid > 0) nextMap.set(pid, item);
+      });
       state.searchPassagesMap = nextMap;
+      searchPassagesOffset = passageItems.length;
+      searchPassagesHasMore = Boolean(
+        wantPassages && passagesData && (passagesData.has_more || passageItems.length >= PASSAGES_PAGE_SIZE)
+      );
+      searchPassagesLoading = false;
 
       if (trimmed && (opts.saveRecent || state.serverSearchPapers.length > 0)) {
         addRecentSearch(trimmed);

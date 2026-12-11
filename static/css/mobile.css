@@ -70,7 +70,7 @@ body {
   background-color: var(--bg-primary);
   color: var(--text-main);
   line-height: 1.45;
-  min-height: 100vh;
+  min-height: calc(var(--app-vh, 1vh) * 100);
   padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
   overflow-x: hidden;
   user-select: none;
@@ -1085,7 +1085,7 @@ input, textarea, select, button {
 .mobile-settings-view {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 116px);
+  min-height: calc(var(--app-vh, 1vh) * 100 - 116px);
 }
 
 .mobile-settings-tabs-wrap {
@@ -1533,7 +1533,7 @@ input, textarea, select, button {
   background: var(--sheet-bg);
   border-radius: var(--radius-sheet-top) var(--radius-sheet-top) 0 0;
   border-top: 1px solid var(--border-subtle);
-  max-height: 85vh;
+  max-height: calc(var(--app-vh, 1vh) * 85);
   display: flex;
   flex-direction: column;
   z-index: var(--z-base);
@@ -1724,12 +1724,12 @@ input, textarea, select, button {
 }
 
 .sheet-markers-bar.is-compact {
-  padding-bottom: 6px;
+  padding-bottom: 4px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .sheet-markers-bar.is-compact .marker-toggle-btn {
-  height: 18px;
+  height: 36px;
   padding: 0;
 }
 
@@ -1919,7 +1919,7 @@ input, textarea, select, button {
 
 .sheet-hit-snippet mark.search-hit,
 .search-result-card mark.search-hit,
-.detail-body-scroll mark.search-hit {
+.mobile-detail-body mark.search-hit {
   background: var(--search-hit-bg);
   color: var(--search-hit-fg, var(--text-bright));
   border-radius: var(--radius-paper-xs);
@@ -2607,7 +2607,7 @@ input, textarea, select, button {
    ========================================================================== */
 .mobile-auth-sheet,
 .mobile-reader-unsaved-sheet {
-  max-height: 85vh;
+  max-height: calc(var(--app-vh, 1vh) * 85);
   width: 100%;
   max-width: 100vw;
   box-sizing: border-box;
@@ -3347,7 +3347,7 @@ html[data-can-edit-notes="0"] .md-toolbar-host-mobile {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 48vh;
+  max-height: calc(var(--app-vh, 1vh) * 48);
   overflow-y: auto;
 }
 
@@ -3705,7 +3705,7 @@ html[data-can-edit-notes="0"] .md-toolbar-host-mobile {
 .mobile-search-view {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 116px);
+  min-height: calc(var(--app-vh, 1vh) * 100 - 116px);
 }
 
 .mobile-search-sticky {

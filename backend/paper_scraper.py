@@ -1066,9 +1066,7 @@ def scrape_or_lookup_metadata(query: str, timeout: int = 12) -> Dict[str, Any]:
 
     # 2. 만약 URL이 없고 순수 DOI 형태인 경우, https://doi.org/{doi} URL로 간주하여 1순위로 국내 랜딩 페이지 스크래핑 시도
     doi_match = re.search(r"(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)", cleaned_query)
-    is_pure_doi = False
     if not urls and doi_match:
-        is_pure_doi = True
         urls = [f"https://doi.org/{doi_match.group(1)}"]
 
     if not urls:

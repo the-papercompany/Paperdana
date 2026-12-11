@@ -218,6 +218,11 @@
     const curVaultName = escapeHtml(
       (state.currentLibrary && state.currentLibrary.name) || state.settings?.library_name || '서재'
     );
+    const Core = M.Core || global.PaperdanaCore || {};
+    const canAdmin = !(typeof Core.hasCapability === 'function' && !Core.hasCapability('system_admin'));
+    const canMultiSwitch = Boolean(state.multiLibraryEnabled) || (Array.isArray(state.libraries) && state.libraries.length >= 2);
+    const canSwitchVault = canAdmin || canMultiSwitch;
+    const canInstallPwa = Boolean(M.deferredInstallPrompt);
     const hiddenMode = typeof M.getEffectiveHiddenMode === 'function' ? M.getEffectiveHiddenMode() : 'off';
     const recentReadDays = typeof M.getEffectiveRecentReadDays === 'function' ? M.getEffectiveRecentReadDays() : 7;
     const version = escapeHtml(el.mobileSettingsView?.dataset.version || '');
@@ -251,7 +256,7 @@
         <div class="settings-rows-group">
           <div class="settings-row">
             <span class="settings-row-title">${curVaultName}</span>
-            <button type="button" class="btn-section-action" id="btnSettingsSwitchVault">서재 전환</button>
+            ${canSwitchVault ? '<button type="button" class="btn-section-action" id="btnSettingsSwitchVault">서재 전환</button>' : ''}
           </div>
 
           <div class="settings-row is-stacked">
@@ -298,6 +303,17 @@
         </div>
         <div class="mob-marker-summary-grid">${markerItemsHtml}</div>
       </div>
+
+      ${canInstallPwa ? `
+      <div class="settings-section">
+        <div class="settings-section-header">
+          <h4 class="settings-section-title">
+            ${iconHtml('download', 'width="16" height="16"')}
+            <span>앱 설치</span>
+          </h4>
+          <button type="button" class="btn-section-action" id="btnMobileInstallPwa">홈 화면에 설치</button>
+        </div>
+      </div>` : ''}
 
       <div class="settings-section">
         <div class="settings-section-header">
@@ -559,7 +575,7 @@
                 </li>
               </ul>
               <p class="credits-note">
-                Lucide v1.55.0 은 ISC License 로 배포됩니다.
+                Lucide v1.89.0 은 ISC License 로 배포됩니다.
                 전문은 <a href="/static/lib/lucide/LICENSE" target="_blank" rel="noopener noreferrer">LICENSE</a>.
               </p>
             </div>
@@ -768,6 +784,23 @@
       btnSwitch.addEventListener('click', () => M.openVaultSheet());
     }
 
+    const btnInstallPwa = document.getElementById('btnMobileInstallPwa');
+    if (btnInstallPwa) {
+      btnInstallPwa.addEventListener('click', async () => {
+        const evt = M.deferredInstallPrompt;
+        if (!evt || typeof evt.prompt !== 'function') return;
+        btnInstallPwa.disabled = true;
+        try {
+          await evt.prompt();
+          await evt.userChoice;
+        } catch (_) {
+        } finally {
+          M.deferredInstallPrompt = null;
+          renderMobileSettingsContent();
+        }
+      });
+    }
+
     const hiddenSeg = document.getElementById('mobSettingsHiddenModeSeg');
     if (hiddenSeg) {
       hiddenSeg.addEventListener('click', async (e) => {
@@ -776,6 +809,7 @@
         const mode = btn.dataset.hiddenMode;
         if (!state.settings) state.settings = {};
         state.settings.hidden_papers_mode = mode;
+        try { localStorage.setItem('paperdana_mobile_hidden_mode', mode); } catch (_) {}
         hiddenSeg.querySelectorAll('.btn-segment').forEach(b => {
           b.classList.toggle('active', b.dataset.hiddenMode === mode);
         });

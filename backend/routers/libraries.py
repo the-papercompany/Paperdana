@@ -389,6 +389,21 @@ def browse_folder_route(req: FolderBrowseRequest, request: Request):
             "detail": str(e)
         }
 
+def _reject_temp_library_path_if_real_host(target_path: Path) -> None:
+    """실제 호스트 상태 파일을 사용할 때 시스템 임시 폴더 하위 서재 지정을 사전 차단한다 (MED-02)."""
+    import tempfile
+    from backend.config import get_state_path, HOST_CONFIG_DIR
+    if get_state_path() != (HOST_CONFIG_DIR / "state.json").resolve():
+        return
+    temp_dir = Path(tempfile.gettempdir()).resolve()
+    resolved = target_path.resolve()
+    if resolved == temp_dir or resolved.is_relative_to(temp_dir):
+        raise HTTPException(
+            status_code=400,
+            detail="시스템 임시 폴더(TEMP/tmp) 안에는 서재를 생성하거나 열 수 없습니다. 영구 보관 가능한 폴더를 선택해 주세요.",
+        )
+
+
 @router.post("/api/libraries/setup")
 def setup_initial_library(req: LibrarySetupRequest, request: Request):
     """
@@ -427,6 +442,7 @@ def setup_initial_library(req: LibrarySetupRequest, request: Request):
             status_code=400,
             detail="기본 서재 보관소 폴더 자체는 개별 서재로 직접 지정할 수 없습니다. 하위의 개별 서재 폴더를 지정해 주세요."
         )
+    _reject_temp_library_path_if_real_host(target_path)
 
     if target_path.exists():
         insp = inspect_folder_type(target_path)
@@ -519,6 +535,7 @@ def switch_library_route(req: LibrarySwitchRequest, request: Request):
             status_code=400,
             detail="기본 서재 보관소 폴더 자체는 개별 서재로 직접 열 수 없습니다. 하위의 개별 서재 폴더를 선택해 주세요."
         )
+    _reject_temp_library_path_if_real_host(target_path)
 
     if target_path.exists():
         insp = inspect_folder_type(target_path)

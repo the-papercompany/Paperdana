@@ -24,7 +24,8 @@ let activeReaderPaperId = null;
 let unsavedModalTargetContext = null; // { paperId, tabId, onResolved }
 
 function _isViewerLocalProgressOnly() {
-  return (typeof window.hasCapability === 'function') && !window.hasCapability('edit_notes');
+  return (typeof window.PaperdanaCore !== 'undefined' && typeof window.PaperdanaCore.hasCapability === 'function')
+    && !window.PaperdanaCore.hasCapability('edit_notes');
 }
 
 function _resolvePaperStartPage(paper) {
@@ -766,12 +767,15 @@ async function switchReaderNotesTab(targetTab) {
   }
 }
 
-async function saveReaderCollectionNotesImmediate(targetColId = null) {
+async function saveReaderCollectionNotesImmediate(targetColId = null, force = false) {
   if (window.PaperdanaCore && typeof window.PaperdanaCore.hasCapability === 'function' && !window.PaperdanaCore.hasCapability('edit_notes')) {
-    return;
+    return 'skipped';
+  }
+  if (!readerNotesDirty && !force) {
+    return 'clean';
   }
   const colId = targetColId || readerActiveColId;
-  if (!colId) return;
+  if (!colId) return 'skipped';
   const newNotes = dom.readerNotesTextarea ? dom.readerNotesTextarea.value : '';
 
   if (typeof window.setNotesSavedStatus === 'function') {
@@ -786,6 +790,9 @@ async function saveReaderCollectionNotesImmediate(targetColId = null) {
     });
     if (!res.ok) throw new Error('Collection notes save failed');
 
+    if (!targetColId || Number(targetColId) === Number(readerActiveColId)) {
+      readerNotesDirty = false;
+    }
     readerColNotesCache[colId] = newNotes;
     const col = (state.collections || []).find(c => c.id === colId);
     if (col) {
@@ -827,6 +834,7 @@ async function loadReaderCollectionNotes(colId) {
     const cached = readerColNotesCache[colId];
     if (readerNotesActiveTab === 'collection' && readerActiveColId === colId) {
       if (dom.readerNotesTextarea) dom.readerNotesTextarea.value = cached;
+      readerNotesDirty = false;
       if (typeof window.setNotesSavedStatus === 'function') {
         window.setNotesSavedStatus(dom.readerNotesSavedStatus, 'idle');
       }
@@ -854,6 +862,7 @@ async function loadReaderCollectionNotes(colId) {
       }
 
       if (dom.readerNotesTextarea) dom.readerNotesTextarea.value = notes;
+      readerNotesDirty = false;
       if (typeof window.setNotesSavedStatus === 'function') {
         window.setNotesSavedStatus(dom.readerNotesSavedStatus, 'idle');
       }
@@ -994,8 +1003,17 @@ function _syncCachedPaperFields(dst, src) {
 
 async function openReaderModal(paper, targetPage = 1, options = {}) {
   if (!paper) return;
+  if (typeof paper === 'number' || typeof paper === 'string') {
+    const numericId = Number(paper);
+    if (!Number.isFinite(numericId) || numericId <= 0) return;
+    const found = (window.state && Array.isArray(window.state.papers))
+      ? window.state.papers.find(x => Number(x.id) === numericId)
+      : null;
+    paper = found || { id: numericId };
+  }
   const opts = options || {};
   const pid = Number(paper.id);
+  if (!Number.isFinite(pid) || pid <= 0) return;
 
   // 중복 PDF 탭 방지: 다른 탭에 이미 같은 논문의 PDF가 열려 있으면 새 탭/중복 iframe을 만들지 않고 그 탭으로 점프
   if (!opts.fromTabRestore && !opts.forceReload && pid > 0
@@ -1069,7 +1087,7 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
   const pdfJsViewerUrl = buildPdfJsViewerUrl(pdfViewApi, { cacheBust: now, page: effectivePage, baseHash: paper.file_hash, search: readerSearch });
 
   if (!isCacheHit) {
-    if (!ensurePoolCapacityFor(pid)) return;
+    if (!ensurePoolCapacityFor(pid)) return false;
     const poolEl = document.getElementById('readerFramePool');
     const legacyFrame = document.getElementById('pdfFrame');
     if (legacyFrame && !legacyFrame.dataset.readerPaperId) {
@@ -1152,10 +1170,10 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
     : null;
 
   // Setup Top Tab Strip (Paper Notes vs Collection Notes)
-  const prevTab = (restoredNotesTab === 'paper' || restoredNotesTab === 'collection')
-    ? restoredNotesTab
+  const prevTab = isRestore
+    ? ((restoredNotesTab === 'collection') ? 'collection' : 'paper')
     : readerNotesActiveTab;
-  const prevColId = restoredActiveColId || readerActiveColId;
+  const prevColId = isRestore ? restoredActiveColId : readerActiveColId;
   setupReaderNotesTabStrip(paper, prevTab, prevColId);
   // 261108 PDF 인덱싱 계획 §7.4: '주석' 탭은 논문을 열 때마다 닫힌 상태로 시작하고 개수만 새로 받는다
   if (window.ReaderAnnotations) {
@@ -1289,7 +1307,6 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
   }
 
   initReaderListenersOnce();
-  attachPdfFrameKeyListeners(entry);
   syncPdfViewerRightInset({ instant: true });
   updateReaderLogicalPageDisplay(effectivePage || 1);
 
@@ -1693,6 +1710,9 @@ function syncPaperToReaderPool(paperId, patch) {
 window.syncPaperToReaderPool = syncPaperToReaderPool;
 
 async function saveReaderNotesImmediate(force = false, snapshotOverride = null) {
+  if (window.PaperdanaCore && typeof window.PaperdanaCore.hasCapability === 'function' && !window.PaperdanaCore.hasCapability('edit_notes')) {
+    return 'skipped';
+  }
   // FE-P0-03: 비동기 저장·409 충돌 모달 해소 완료 전까지 currentReaderPaper가 null로 지워지지 않도록 스냅샷 확보
   const paper = currentReaderPaper;
   const targetPaper = (snapshotOverride && snapshotOverride.paper) || paper;
@@ -2254,7 +2274,10 @@ function insertCurrentPageCitationTag(targetTextarea = null) {
     }
   }
 
-  if (textarea) {
+  const canEditNotes = !(window.PaperdanaCore && typeof window.PaperdanaCore.hasCapability === 'function')
+    || window.PaperdanaCore.hasCapability('edit_notes');
+
+  if (textarea && canEditNotes) {
     // If target view is in preview mode, switch to edit mode so the textarea is visible and editable
     if (textarea === dom.readerNotesTextarea && readerNotesMode === 'preview') {
       setReaderNotesMode('edit');
@@ -2396,7 +2419,20 @@ function attachPdfFrameKeyListeners(entry = null) {
   if (!frame) return;
   try {
     const cw = frame.contentWindow;
-    if (!cw || !cw.document || cw._paperdanaKeyListenersAttached) return;
+    if (!cw || !cw.document) return;
+    const frameHref = String((cw.location && cw.location.href) || '');
+    if (!frameHref || frameHref === 'about:blank' || cw.document.readyState === 'loading') return;
+    if (!cw.PDFViewerApplication) return;
+    if (!cw.PDFViewerApplication.eventBus) {
+      if (cw.PDFViewerApplication.initializedPromise && !cw._paperdanaKeyListenersPendingInit) {
+        cw._paperdanaKeyListenersPendingInit = true;
+        cw.PDFViewerApplication.initializedPromise
+          .then(() => attachPdfFrameKeyListeners(frameEntry))
+          .catch(() => {});
+      }
+      return;
+    }
+    if (cw._paperdanaKeyListenersAttached) return;
     cw._paperdanaKeyListenersAttached = true;
 
     const isThisActive = () => (frameEntry ? isEntryActive(frameEntry) : isPdfReaderActive());
@@ -2806,6 +2842,10 @@ function initReaderListenersOnce() {
 
     if (btnApplyLogicalPage && inputLogicalPage) {
       const applyCalibration = async () => {
+        if (window.PaperdanaCore && typeof window.PaperdanaCore.hasCapability === 'function' && !window.PaperdanaCore.hasCapability('edit_biblio')) {
+          showToast('쪽수 보정 권한이 없습니다', 'warning');
+          return;
+        }
         const targetLog = parseInt(inputLogicalPage.value, 10);
         if (isNaN(targetLog) || targetLog <= 0) {
           showToast('올바른 쪽수를 입력', 'warning');
@@ -2858,6 +2898,10 @@ function initReaderListenersOnce() {
     if (btnResetLogicalPage) {
       btnResetLogicalPage.addEventListener('click', async (e) => {
         e.stopPropagation();
+        if (window.PaperdanaCore && typeof window.PaperdanaCore.hasCapability === 'function' && !window.PaperdanaCore.hasCapability('edit_biblio')) {
+          showToast('쪽수 보정 권한이 없습니다', 'warning');
+          return;
+        }
         const p = currentReaderPaper || state.selectedPaper;
         if (!p || !p.id) return;
         const phys = getCurrentReaderPhysicalPage();
@@ -3123,6 +3167,7 @@ function initReaderListenersOnce() {
     document.addEventListener('paste', (e) => {
       if (!isPdfReaderActive() || !checkIsReaderNotesOpen()) return;
       if (readerNotesMode !== 'preview') return;
+      if (window.PaperdanaCore && typeof window.PaperdanaCore.hasCapability === 'function' && !window.PaperdanaCore.hasCapability('edit_notes')) return;
       const activeEl = document.activeElement;
       if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)) return;
 
