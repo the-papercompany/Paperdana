@@ -99,12 +99,22 @@ VERIFIED_PARTNERS: Dict[str, Dict[str, str]] = {
 
 
 def _official_catalog_repo(aid: str) -> str:
-    """catalog.json에 source=='official'로 등록된 공식 조직(the-papercompany/*) 저장소를 반환한다."""
+    """catalog.json 또는 공식 카탈로그 인덱스에 source=='official'로 등록된 공식 조직(the-papercompany/*) 저장소를 반환한다."""
+    org_prefix = f"{store.OFFICIAL_GITHUB_ORG.lower()}/"
     cat_meta = store.load_catalog_index().get(aid) or {}
-    if str(cat_meta.get("source") or "").strip().lower() != "official":
-        return ""
-    repo = str(cat_meta.get("repo") or "").strip()
-    return repo if repo.lower().startswith(f"{store.OFFICIAL_GITHUB_ORG.lower()}/") else ""
+    if str(cat_meta.get("source") or "").strip().lower() == "official":
+        repo = str(cat_meta.get("repo") or "").strip()
+        if repo.lower().startswith(org_prefix):
+            return repo
+    remote_meta = store.remote_catalog_meta(aid)
+    if (
+        remote_meta.get("catalog_origin") == "official_index"
+        and str(remote_meta.get("source") or "").strip().lower() == "official"
+    ):
+        repo = str(remote_meta.get("repo") or "").strip()
+        if repo.lower().startswith(org_prefix):
+            return repo
+    return ""
 
 
 def _reserved_addon_repo(aid: str) -> Optional[str]:
@@ -116,6 +126,9 @@ def _reserved_addon_repo(aid: str) -> Optional[str]:
     cat_meta = store.load_catalog_index().get(aid)
     if cat_meta:
         return str(cat_meta.get("repo") or "").strip()
+    remote_meta = store.remote_catalog_meta(aid)
+    if remote_meta.get("catalog_origin") == "official_index" and remote_meta.get("source") in ("official", "partner"):
+        return str(remote_meta.get("repo") or "").strip()
     return None
 
 
@@ -124,6 +137,9 @@ def _reserved_catalog_repos() -> set:
     repos = set(store.OFFICIAL_REPO_ALIASES)
     for meta in store.load_catalog_index().values():
         if isinstance(meta, dict) and meta.get("repo"):
+            repos.add(str(meta["repo"]).strip().lower())
+    for meta in store.remote_catalog_meta().values():
+        if isinstance(meta, dict) and meta.get("source") in ("official", "partner") and meta.get("repo"):
             repos.add(str(meta["repo"]).strip().lower())
     for meta in VERIFIED_PARTNERS.values():
         if isinstance(meta, dict) and meta.get("repo"):
@@ -344,10 +360,10 @@ def _status(addon_id: str) -> Dict[str, str]:
 
 
 def _sync_installed(aid: str, st: Dict[str, Any]) -> Dict[str, Any]:
-    """설치 기록을 실제 복사본에 맞춘다. v0.10.38 이전 설치(앱 폴더를 바로 쓰던 것)는 여기서 복사본을 만든다(한 번)."""
+    """설치 기록을 실제 복사본에 맞추고, 구 내장 공식 애드온의 github_repo를 최신 공식 저장소로 자동 마이그레이션한다."""
     if not st["installed"]:
         return st
-    if store.dev_mode():
+    if store.dev_mode() and aid in bundled_manifests():
         v = (bundled_manifests().get(aid) or {}).get("version", st["installed_version"])
     else:
         m = store.read_manifest(store.current_dir(aid))
@@ -358,9 +374,27 @@ def _sync_installed(aid: str, st: Dict[str, Any]) -> Dict[str, Any]:
             except Exception as e:
                 logger.error("[Addons] %s 복사본을 만들지 못했습니다: %s", aid, e)
         v = (m or {}).get("version", st["installed_version"])
+
+    updates: Dict[str, Any] = {}
     if v and v != st["installed_version"]:
-        _set_state(aid, installed_version=v)
-        st = dict(st, installed_version=v)
+        updates["installed_version"] = v
+
+    local_cat_meta = store.load_catalog_index().get(aid) or {}
+    if str(local_cat_meta.get("source") or "").strip().lower() == "official":
+        target_repo = str(local_cat_meta.get("repo") or "").strip()
+        inst_src = str(st.get("install_source") or "").strip().lower()
+        cur_repo = str(st.get("github_repo") or "").strip()
+        if (
+            target_repo
+            and target_repo.lower().startswith(f"{store.OFFICIAL_GITHUB_ORG.lower()}/")
+            and inst_src in ("", "bundle", "catalog")
+            and cur_repo.lower() != target_repo.lower()
+        ):
+            updates["github_repo"] = target_repo
+
+    if updates:
+        _set_state(aid, **updates)
+        st = dict(st, **updates)
     return st
 
 
@@ -558,33 +592,42 @@ def describe(addon_id: str) -> Dict[str, Any]:
     elif not folder and best and best.get("notes"):
         changelog = best.get("notes") or ""
     cat_meta = store.load_catalog_index().get(addon_id, {})
+    remote_meta = store.remote_catalog_meta(addon_id)
     it = store.catalog_item(addon_id)
-    source = cat_meta.get("source") or ("official" if addon_id in bundled_manifests() else "community")
+    source = cat_meta.get("source") or remote_meta.get("source") or ("official" if addon_id in bundled_manifests() else "community")
     raw_repo = m.get("repository") or (
         f"https://github.com/{cat_meta['repo']}" if cat_meta.get("repo")
-        else (f"https://github.com/{it['repo']}" if it and it.get("repo") else "")
+        else (
+            f"https://github.com/{remote_meta['repo']}" if remote_meta.get("repo")
+            else (f"https://github.com/{it['repo']}" if it and it.get("repo") else "")
+        )
     )
     repo = _text(raw_repo, 500)
     last_up = _last_updated(changelog)
     if not last_up and it and it.get("published_at"):
         last_up = str(it["published_at"])[:10]
 
-    # 설치 출처 결정: 명시적 install_source 가 있으면 우선, 없으면 번들은 bundle / 외부는 zip 기본
-    raw_source = str(st.get("install_source") or "").strip().lower()
-    if raw_source:
-        resolved_source = raw_source
-    elif st["installed"]:
-        resolved_source = "bundle" if addon_id in bundled_manifests() else "zip"
-    else:
-        resolved_source = ""
-    st_repo = str(st.get("github_repo") or "").strip()
-
-    # 개발자 인증 티어 판정 (물리적 번들 · 비내장 공식 카탈로그 · 검증 파트너 레지스트리 + 실제 설치 출처·저장소 교차 검증)
+    # 개발자 인증 티어 판정 준비
     official_authors = ("페이퍼컴퍼니", "PaperCompany")
     author_clean = _text(m.get("author"), 60)
     is_bundled = addon_id in bundled_manifests()
     bundled_author = _text((bundled_manifests().get(addon_id) or {}).get("author"), 60) if is_bundled else ""
     official_cat_repo = _official_catalog_repo(addon_id)
+
+    # 설치 출처 결정: 명시적 install_source 가 있으면 우선, 없으면 번들/마이그레이션된 공식 카탈로그는 bundle / 외부는 zip 기본
+    raw_source = str(st.get("install_source") or "").strip().lower()
+    st_repo = str(st.get("github_repo") or "").strip()
+    if raw_source:
+        resolved_source = raw_source
+    elif st["installed"]:
+        if is_bundled or (official_cat_repo and st_repo.lower() == official_cat_repo.lower()):
+            resolved_source = "bundle"
+        else:
+            resolved_source = "zip"
+    else:
+        resolved_source = ""
+
+    # 개발자 인증 티어 판정 (물리적 번들 · 공식 카탈로그 · 검증 파트너 레지스트리/인덱스 + 실제 설치 출처·저장소 교차 검증)
     if is_bundled and (author_clean in official_authors or bundled_author in official_authors):
         verified_bundled_install = (
             (resolved_source in ("bundle", "catalog") and (not st_repo or store.is_official_repo(st_repo)))
@@ -597,13 +640,14 @@ def describe(addon_id: str) -> Dict[str, Any]:
         else:
             tier = "third_party"
     elif official_cat_repo and author_clean in official_authors:
-        if not st["installed"] or (
-            resolved_source in ("catalog", "github")
-            and st_repo.lower() == official_cat_repo.lower()
-        ):
-            tier = "first_party"
+        if st["installed"]:
+            verified_official = (
+                resolved_source in ("bundle", "catalog", "github")
+                and st_repo.lower() == official_cat_repo.lower()
+            )
         else:
-            tier = "third_party"
+            verified_official = (not it) or (str(it.get("repo") or "").strip().lower() == official_cat_repo.lower())
+        tier = "first_party" if verified_official else "third_party"
     elif addon_id in VERIFIED_PARTNERS and author_clean == VERIFIED_PARTNERS[addon_id].get("author"):
         partner_repo = str(VERIFIED_PARTNERS[addon_id].get("repo") or "").strip().lower()
         if st["installed"]:
@@ -615,6 +659,28 @@ def describe(addon_id: str) -> Dict[str, Any]:
         else:
             verified_partner_install = bool(partner_repo) and cat_meta.get("repo", "").lower() == partner_repo
         tier = "second_party" if verified_partner_install else "third_party"
+    elif remote_meta.get("catalog_origin") == "official_index" and remote_meta.get("source") == "partner":
+        partner_author = str(remote_meta.get("verified_author") or "").strip()
+        partner_repo = str(remote_meta.get("repo") or "").strip().lower()
+        if (
+            partner_author
+            and partner_repo
+            and not partner_repo.startswith(f"{store.OFFICIAL_GITHUB_ORG.lower()}/")
+            and author_clean == partner_author
+        ):
+            if st["installed"]:
+                verified_partner_install = (
+                    resolved_source in ("catalog", "github", "bundle")
+                    and st_repo.lower() == partner_repo
+                )
+            else:
+                verified_partner_install = bool(
+                    it and it.get("catalog_origin") == "official_index"
+                    and str(it.get("repo") or "").strip().lower() == partner_repo
+                )
+            tier = "second_party" if verified_partner_install else "third_party"
+        else:
+            tier = "third_party"
     else:
         tier = "third_party"
 
@@ -650,9 +716,13 @@ def describe(addon_id: str) -> Dict[str, Any]:
         try:
             from backend.server_config import load_server_config
             cfg_repos = {str(r.get("repo", "")).lower() for r in (load_server_config().get("custom_addon_repos") or []) if isinstance(r, dict)}
+            in_official_index = (
+                remote_meta.get("catalog_origin") == "official_index"
+                and tracked_repo.lower() == str(remote_meta.get("repo") or "").strip().lower()
+            )
             if tracked_repo.lower() in cfg_repos and tracked_repo.lower() not in _reserved_catalog_repos():
                 is_custom_repo_registered = True
-            if tracked_repo.lower() in cfg_repos or store.is_official_repo(tracked_repo):
+            if tracked_repo.lower() in cfg_repos or store.is_official_repo(tracked_repo) or in_official_index:
                 is_repo_registered = True
         except Exception as ex:
             logger.debug("등록 저장소 여부 조회 실패: %s", ex)
@@ -699,7 +769,11 @@ def describe(addon_id: str) -> Dict[str, Any]:
         "sideloaded": bool(
             st["installed"] and tier != "first_party" and (
                 resolved_source in ("zip", "github")
-                or (addon_id not in bundled_manifests() and addon_id not in store.load_catalog_index())
+                or (
+                    addon_id not in bundled_manifests()
+                    and addon_id not in store.load_catalog_index()
+                    and not remote_meta
+                )
             )
         ),
         "install_source": resolved_source,
@@ -905,7 +979,7 @@ def install(addon_id: str, task_id: Optional[str] = None) -> Dict[str, Any]:
             reasons = [compat(c["manifest"])[1] for c in _candidates(addon_id)]
             raise ValueError(f"이 앱에서는 설치할 수 없습니다 ({reasons[0] if reasons else '설치할 버전 없음'}).")
         m = _put_code(addon_id, best, keep_previous=False, task_id=task_id)
-        cat_meta = store.load_catalog_index().get(addon_id) or {}
+        cat_meta = store.load_catalog_index().get(addon_id) or store.remote_catalog_meta(addon_id) or {}
         src_type = "bundle" if best.get("source") == "bundle" else "catalog"
         gh_repo = str(cat_meta.get("repo") or best.get("repo") or (store.REPO if addon_id in bundled_manifests() else "")).strip()
         state_kw: Dict[str, Any] = {
@@ -1044,7 +1118,7 @@ def update(addon_id: str, task_id: Optional[str] = None) -> Dict[str, Any]:
             raise ValueError("이미 가장 새 버전입니다.")
         from_v = st["installed_version"]
         m = _put_code(addon_id, best, keep_previous=True, task_id=task_id)
-        cat_meta = store.load_catalog_index().get(addon_id) or {}
+        cat_meta = store.load_catalog_index().get(addon_id) or store.remote_catalog_meta(addon_id) or {}
         if best.get("source") == "bundle":
             new_source = "bundle"
             new_repo = str(cat_meta.get("repo") or store.REPO).strip()
@@ -1274,7 +1348,7 @@ def _detach_custom_repo(repo_str: str, clear_addon_links: bool = True) -> List[D
         updates["custom_addon_repos"] = new_repos
 
     if clear_addon_links:
-        reserved_ids = set(bundled_manifests().keys()) | set(store.load_catalog_index().keys())
+        reserved_ids = set(bundled_manifests().keys()) | set(store.load_catalog_index().keys()) | set(store.remote_catalog_meta().keys())
         saved_addons = cfg.get("addons") or {}
         if isinstance(saved_addons, dict):
             new_addons = dict(saved_addons)

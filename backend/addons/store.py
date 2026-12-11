@@ -42,8 +42,11 @@ logger = logging.getLogger("paperdana.addons.store")
 BUNDLE_DIR = Path(__file__).resolve().parent          # backend/addons — 앱에 들어 있는 것
 REPO = "the-papercompany/Paperdana"
 OFFICIAL_GITHUB_ORG = "the-papercompany"
+CATALOG_INDEX_URL = "https://raw.githubusercontent.com/the-papercompany/Paperdana-Addon-Catalog/main/catalog-index.json"
+MAX_CATALOG_INDEX_BYTES = 5 * 1024 * 1024
 LEGACY_OFFICIAL_REPOS = ()
 OFFICIAL_REPO_ALIASES = frozenset({REPO.lower(), *(r.lower() for r in LEGACY_OFFICIAL_REPOS)})
+OFFICIAL_AUTHORS = ("페이퍼컴퍼니", "PaperCompany")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 TAG_RE = re.compile(r"^addon-([a-z][a-z0-9_]{1,31})-v(\d+\.\d+\.\d+)$")
@@ -242,7 +245,7 @@ def _safe_github_download(
 
 
 def catalog_path() -> Path:
-    return BUNDLE_DIR / "catalog.json"
+    return Path(__file__).resolve().parent / "catalog.json"
 
 
 def load_catalog_index() -> Dict[str, Dict[str, Any]]:
@@ -272,10 +275,21 @@ def load_catalog_index() -> Dict[str, Dict[str, Any]]:
 
 
 def official_catalog_repos() -> frozenset:
-    """본체 공식 저장소 + catalog.json에 source=='official'로 등록된 공식 조직 저장소(소문자) 집합."""
+    """본체 공식 저장소 + catalog.json 및 중앙 인덱스(source=='official')의 공식 조직 저장소(소문자) 집합."""
+    _ensure_catalog_hydrated()
     repos = set(OFFICIAL_REPO_ALIASES)
     org_prefix = f"{OFFICIAL_GITHUB_ORG.lower()}/"
     for meta in load_catalog_index().values():
+        if not isinstance(meta, dict):
+            continue
+        if str(meta.get("source") or "").strip().lower() != "official":
+            continue
+        repo = str(meta.get("repo") or "").strip().lower()
+        if repo.startswith(org_prefix):
+            repos.add(repo)
+    with _lock:
+        remote_meta = dict(_catalog_index_cache.get("meta") or {})
+    for meta in remote_meta.values():
         if not isinstance(meta, dict):
             continue
         if str(meta.get("source") or "").strip().lower() != "official":
@@ -361,19 +375,29 @@ def cache_addon_icon(addon_id: str, repo: str, tag: str, icon_name: str, token: 
         return
     try:
         import requests
-        raw_url = f"https://raw.githubusercontent.com/{repo}/{clean_tag}/static/{icon_name}"
+        candidate_paths = (
+            [f"addons/{addon_id}/static/{icon_name}", f"static/{icon_name}"]
+            if TAG_RE.match(clean_tag)
+            else (
+                [f"static/{icon_name}", f"addons/{addon_id}/static/{icon_name}"]
+                if repo.lower().endswith("-essentials")
+                else [f"static/{icon_name}"]
+            )
+        )
         # SEC-13: Do not send GitHub PAT to public third-party repositories and never follow redirects with auth headers
         is_official = is_official_repo(repo)
         icon_token = token if is_official else ""
-        r = requests.get(raw_url, headers=_headers(icon_token), timeout=4, stream=True, allow_redirects=False)
-        if r.status_code == 200:
-            icon_bytes = _read_response_bounded(r, 2 * 1024 * 1024)
-            if not _is_safe_cached_icon(icon_name, icon_bytes):
-                logger.warning("[Addons] %s 아이콘(%s) 안전 검증 실패로 캐싱을 거부했습니다.", addon_id, icon_name)
+        for rel_path in candidate_paths:
+            raw_url = f"https://raw.githubusercontent.com/{repo}/{clean_tag}/{rel_path}"
+            r = requests.get(raw_url, headers=_headers(icon_token), timeout=4, stream=True, allow_redirects=False)
+            if r.status_code == 200:
+                icon_bytes = _read_response_bounded(r, 2 * 1024 * 1024)
+                if not _is_safe_cached_icon(icon_name, icon_bytes):
+                    logger.warning("[Addons] %s 아이콘(%s) 안전 검증 실패로 캐싱을 거부했습니다.", addon_id, icon_name)
+                    return
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(icon_bytes)
                 return
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(icon_bytes)
-        else:
             close_fn = getattr(r, "close", None)
             if callable(close_fn):
                 close_fn()
@@ -723,8 +747,19 @@ def inspect_and_extract_uploaded_zip(data: bytes) -> Tuple[str, str, Path]:
 # ── GitHub Releases 목록 (ETag 조건부 요청 + host_config 로컬 캐시) ─────────────
 _catalog: Dict[str, Any] = {"at": 0.0, "items": {}, "error": "", "repo_errors": []}
 _catalog_repo_cache: Dict[str, Dict[str, Any]] = {}
+_catalog_index_cache: Dict[str, Any] = {"etag": "", "generated_at": "", "items": {}, "meta": {}}
 _catalog_disk_loaded_path: Optional[Path] = None
 CATALOG_TTL = 3600  # 1시간 (ETag 304 조건부 요청으로 미변경 시 GitHub API 한도 0 차감)
+
+
+def remote_catalog_meta(addon_id: Optional[str] = None) -> Dict[str, Any]:
+    """중앙 카탈로그 인덱스(catalog-index.json)에서 검증·로드된 메타데이터를 반환한다."""
+    _ensure_catalog_hydrated()
+    with _lock:
+        meta_map = {k: dict(v) for k, v in (_catalog_index_cache.get("meta") or {}).items() if isinstance(v, dict)}
+    if addon_id is not None:
+        return dict(meta_map.get(addon_id) or {})
+    return meta_map
 
 
 def _catalog_cache_path() -> Path:
@@ -743,6 +778,7 @@ def _ensure_catalog_hydrated() -> None:
             return
         _catalog_disk_loaded_path = cache_path
         _catalog_repo_cache.clear()
+        _catalog_index_cache.update(etag="", generated_at="", items={}, meta={})
         if not cache_path.is_file():
             return
         try:
@@ -766,6 +802,17 @@ def _ensure_catalog_hydrated() -> None:
                         "aids": [str(x) for x in r_aids] if isinstance(r_aids, list) else [],
                         "items": dict(r_items),
                     }
+        raw_idx = raw.get("index_cache")
+        if isinstance(raw_idx, dict):
+            idx_items = raw_idx.get("items")
+            idx_meta = raw_idx.get("meta")
+            if isinstance(idx_items, dict) and isinstance(idx_meta, dict):
+                _catalog_index_cache.update(
+                    etag=str(raw_idx.get("etag") or "").strip(),
+                    generated_at=str(raw_idx.get("generated_at") or "").strip(),
+                    items={str(k): dict(v) for k, v in idx_items.items() if isinstance(k, str) and isinstance(v, dict)},
+                    meta={str(k): dict(v) for k, v in idx_meta.items() if isinstance(k, str) and isinstance(v, dict)},
+                )
         if _catalog["at"] == 0.0 and not _catalog["items"]:
             raw_items = raw.get("items")
             raw_at = raw.get("at")
@@ -786,6 +833,12 @@ def _save_catalog_disk_cache() -> None:
                 "at": float(_catalog.get("at") or 0.0),
                 "items": dict(_catalog.get("items") or {}),
                 "repos": {k: dict(v) for k, v in _catalog_repo_cache.items()},
+                "index_cache": {
+                    "etag": str(_catalog_index_cache.get("etag") or ""),
+                    "generated_at": str(_catalog_index_cache.get("generated_at") or ""),
+                    "items": {k: dict(v) for k, v in (_catalog_index_cache.get("items") or {}).items()},
+                    "meta": {k: dict(v) for k, v in (_catalog_index_cache.get("meta") or {}).items()},
+                },
             }
         tmp_path = cache_path.with_suffix(".json.tmp")
         tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -890,9 +943,14 @@ def parse_release(rel: Dict[str, Any], expected_id: Optional[str] = None) -> Opt
     body = str(rel.get("body") or "")
     sha = re.search(r"sha256:\s*([0-9a-f]{64})", body)
     asset = next((a for a in rel.get("assets") or [] if a.get("name") == f"{aid}-{ver}.zip"), None)
+    sha_hex = sha.group(1) if sha else ""
+    if not sha_hex and isinstance(asset, dict):
+        raw_digest = str(asset.get("digest") or "").strip().lower()
+        if raw_digest.startswith("sha256:") and re.match(r"^[0-9a-f]{64}$", raw_digest[7:]):
+            sha_hex = raw_digest[7:]
 
     # 공식 릴리즈 포맷
-    if sha and asset:
+    if sha_hex and asset:
         manifest = None
         mj = re.search(r"```json\s*(\{.*?\})\s*```", body, re.S)
         if mj:
@@ -905,12 +963,12 @@ def parse_release(rel: Dict[str, Any], expected_id: Optional[str] = None) -> Opt
             "id": aid,
             "version": ver,
             "tag": rel.get("tag_name"),
-            "sha256": sha.group(1),
+            "sha256": sha_hex,
             "asset_api_url": asset.get("url"),
             "browser_download_url": asset.get("browser_download_url") or "",
             "size": int(asset.get("size") or 0),
             "manifest": manifest if isinstance(manifest, dict) and manifest.get("id") == aid else None,
-            "notes": notes.group(1) if notes else "",
+            "notes": notes.group(1) if notes else body,
             "published_at": rel.get("published_at") or "",
         }
 
@@ -958,21 +1016,220 @@ def _fetch_github_repo_manifest(repo: str, ref: str, token: str = "") -> Optiona
     clean_ref = str(ref or "HEAD").strip() or "HEAD"
     if ".." in clean_ref or "/" in clean_ref or "?" in clean_ref or "#" in clean_ref:
         return None
-    try:
-        raw_url = f"https://raw.githubusercontent.com/{repo}/{clean_ref}/addon.json"
-        r = _github_get_with_auth_fallback(raw_url, token=token, timeout=4.0)
-        if r.status_code != 200 or len(r.content) > 512 * 1024:
-            return None
-        m = r.json()
-        if isinstance(m, dict) and ID_RE.match(str(m.get("id") or "")):
-            return m
-    except Exception as e:
-        logger.debug("[Addons] %s(%s) addon.json 조회 생략: %s", repo, clean_ref, e)
+    m_tag = TAG_RE.match(clean_ref)
+    rel_paths = [f"addons/{m_tag.group(1)}/addon.json", "addon.json"] if m_tag else ["addon.json"]
+    for rel_path in rel_paths:
+        try:
+            raw_url = f"https://raw.githubusercontent.com/{repo}/{clean_ref}/{rel_path}"
+            r = _github_get_with_auth_fallback(raw_url, token=token, timeout=4.0)
+            if r.status_code != 200 or len(r.content) > 512 * 1024:
+                continue
+            m = r.json()
+            if isinstance(m, dict) and ID_RE.match(str(m.get("id") or "")):
+                return m
+        except Exception as e:
+            logger.debug("[Addons] %s(%s/%s) addon.json 조회 생략: %s", repo, clean_ref, rel_path, e)
     return None
 
 
+def _parse_catalog_index_payload(
+    payload: Any,
+    base_cat_index: Dict[str, Dict[str, Any]],
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """중앙 catalog-index.json 페이로드를 검증하고 코어 이중 검증을 거쳐 항목·메타를 구성한다."""
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        raise ValueError("유효하지 않은 카탈로그 인덱스 스키마")
+    addons_raw = payload.get("addons")
+    if not isinstance(addons_raw, dict):
+        raise ValueError("카탈로그 인덱스 addons 누락")
+
+    org_prefix = f"{OFFICIAL_GITHUB_ORG.lower()}/"
+    items_out: Dict[str, Dict[str, Any]] = {}
+    meta_out: Dict[str, Dict[str, Any]] = {}
+
+    for aid, entry in addons_raw.items():
+        if not isinstance(aid, str) or not ID_RE.match(aid) or not isinstance(entry, dict):
+            continue
+        src = str(entry.get("source") or "community").strip().lower()
+        if src not in ("official", "partner", "community"):
+            src = "community"
+        repo = str(entry.get("repo") or "").strip()
+        ver = str(entry.get("version") or "").strip()
+        tag = str(entry.get("tag") or "").strip()
+        download_url = str(entry.get("download_url") or "").strip()
+        sha256 = str(entry.get("sha256") or "").strip().lower()
+        manifest = entry.get("manifest")
+
+        if not REPO_RE.match(repo) or not ver or not download_url:
+            continue
+        try:
+            _validate_allowed_https_url(download_url)
+        except ValueError:
+            continue
+        if sha256 and not re.match(r"^[0-9a-f]{64}$", sha256):
+            continue
+        if not isinstance(manifest, dict) or manifest.get("id") != aid:
+            continue
+
+        author = str(manifest.get("author") or "").strip()
+        verified_author = str(entry.get("verified_author") or "").strip()
+
+        # 코어 이중 검증: 공식(official)은 the-papercompany/* + 공식 제작자 + 로컬 catalog.json 정합성 필수
+        if src == "official":
+            if not repo.lower().startswith(org_prefix) or author not in OFFICIAL_AUTHORS:
+                continue
+            local_meta = base_cat_index.get(aid)
+            if local_meta and local_meta.get("source") == "official":
+                if repo.lower() != str(local_meta.get("repo") or "").strip().lower():
+                    continue
+        elif src == "partner":
+            if repo.lower().startswith(org_prefix):
+                continue
+            if not verified_author or author != verified_author:
+                src = "community"
+                verified_author = ""
+        else:
+            if repo.lower().startswith(org_prefix):
+                continue
+
+        min_v = str((base_cat_index.get(aid) or {}).get("min_version") or entry.get("min_version") or "").strip()
+        if min_v and _vt(ver) < _vt(min_v):
+            continue
+
+        is_api_asset = download_url.lower().startswith("https://api.github.com/")
+        item: Dict[str, Any] = {
+            "id": aid,
+            "version": ver,
+            "tag": tag,
+            "sha256": sha256,
+            "asset_api_url": download_url if is_api_asset else "",
+            "browser_download_url": download_url,
+            "size": int(entry.get("size") or 0),
+            "manifest": manifest,
+            "notes": str(entry.get("notes") or "")[:20000],
+            "published_at": str(entry.get("published_at") or ""),
+            "source": src,
+            "repo": repo,
+            "catalog_origin": "official_index",
+        }
+        if not sha256:
+            item["download_type"] = "github_zipball"
+        if verified_author and src == "partner":
+            item["verified_author"] = verified_author
+
+        meta: Dict[str, Any] = {
+            "source": src,
+            "repo": repo,
+            "min_version": min_v,
+            "catalog_origin": "official_index",
+        }
+        if verified_author and src == "partner":
+            meta["verified_author"] = verified_author
+
+        items_out[aid] = item
+        meta_out[aid] = meta
+
+    return items_out, meta_out
+
+
+def _fetch_catalog_index(
+    base_cat_index: Dict[str, Dict[str, Any]],
+) -> Tuple[bool, Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """중앙 카탈로그 인덱스(catalog-index.json)를 1회 GET(ETag 304 + 상한 읽기)으로 조회한다."""
+    import requests
+
+    with _lock:
+        cached_etag = str(_catalog_index_cache.get("etag") or "").strip()
+        cached_items = {
+            k: dict(v) for k, v in (_catalog_index_cache.get("items") or {}).items()
+            if isinstance(v, dict)
+        }
+        cached_meta = {
+            k: dict(v) for k, v in (_catalog_index_cache.get("meta") or {}).items()
+            if isinstance(v, dict)
+        }
+
+    extra_hdrs = {"If-None-Match": cached_etag} if (cached_etag and cached_items) else None
+    try:
+        # SEC-13: raw.githubusercontent.com 공개 인덱스 조회 시 토큰·리다이렉트를 허용하지 않는다.
+        r = requests.get(
+            CATALOG_INDEX_URL,
+            headers=_headers("", accept="application/json", extra=extra_hdrs),
+            timeout=8.0,
+            stream=True,
+            allow_redirects=False,
+        )
+    except Exception as exc:
+        logger.info("[Addons] 중앙 카탈로그 인덱스 조회 실패 (개별 저장소 폴백): %s", exc)
+        return False, {}, {}
+
+    resp_headers = getattr(r, "headers", None)
+    resp_etag = str(
+        (resp_headers.get("ETag") or resp_headers.get("etag") or "")
+        if isinstance(resp_headers, Mapping)
+        else ""
+    ).strip()
+
+    if r.status_code == 304 and cached_items:
+        close_fn = getattr(r, "close", None)
+        if callable(close_fn):
+            close_fn()
+        if resp_etag:
+            with _lock:
+                _catalog_index_cache["etag"] = resp_etag
+        return True, cached_items, cached_meta
+
+    if r.status_code != 200:
+        close_fn = getattr(r, "close", None)
+        if callable(close_fn):
+            close_fn()
+        logger.info("[Addons] 중앙 카탈로그 인덱스 HTTP %s (개별 저장소 폴백)", r.status_code)
+        return False, {}, {}
+
+    try:
+        raw_bytes = _read_response_bounded(r, MAX_CATALOG_INDEX_BYTES)
+        if raw_bytes:
+            payload = json.loads(raw_bytes.decode("utf-8"))
+        else:
+            json_fn = getattr(r, "json", None)
+            if not callable(json_fn):
+                raise ValueError("빈 인덱스 응답")
+            payload = json_fn()
+        items_out, meta_out = _parse_catalog_index_payload(payload, base_cat_index)
+        generated_at = str(payload.get("generated_at") or "").strip()
+        with _lock:
+            _catalog_index_cache.update(
+                etag=resp_etag,
+                generated_at=generated_at,
+                items={k: dict(v) for k, v in items_out.items()},
+                meta={k: dict(v) for k, v in meta_out.items()},
+            )
+        return True, items_out, meta_out
+    except Exception as exc:
+        logger.info("[Addons] 중앙 카탈로그 인덱스 파싱 실패 (개별 저장소 폴백): %s", exc)
+        return False, {}, {}
+
+
+def _cache_item_icons(item: Dict[str, Any], token: str = "") -> None:
+    """카탈로그 항목의 아이콘(단일 또는 light/dark)을 안전하게 캐시한다."""
+    repo = str(item.get("repo") or "").strip()
+    aid = str(item.get("id") or "").strip()
+    if not aid or not repo:
+        return
+    m = item.get("manifest") or {}
+    icon_val = m.get("icon")
+    icon_ref = str(item.get("tag") or "HEAD")
+    if isinstance(icon_val, str):
+        cache_addon_icon(aid, repo, icon_ref, icon_val, token)
+    elif isinstance(icon_val, dict):
+        for v_key in ("light", "dark"):
+            v_icon = icon_val.get(v_key)
+            if isinstance(v_icon, str):
+                cache_addon_icon(aid, repo, icon_ref, v_icon, token)
+
+
 def refresh_catalog(force: bool = False) -> Dict[str, Any]:
-    """Releases 에서 추가 기능별 가장 새 버전을 읽어 둔다(1시간 TTL + ETag 304 조건부 요청). 공개 저장소는 토큰 없이 조회한다."""
+    """중앙 카탈로그 인덱스(1회 GET + ETag 304)를 우선 조회하고, 장애 시 개별 GitHub Releases 로 자동 폴백한다."""
     _ensure_catalog_hydrated()
     with _lock:
         if not force and time.time() - _catalog["at"] < CATALOG_TTL:
@@ -987,28 +1244,41 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
         official_repo = REPO
 
     base_cat_index = dict(load_catalog_index())
-    reserved_ids = set(base_cat_index.keys()) | bundled_addon_ids()
-    cat_index = dict(base_cat_index)
-    if not cat_index:
-        cat_index = {aid: {"source": "official", "repo": official_repo, "min_version": ""}
-                     for aid in bundled_addon_ids()}
-    elif official_repo != REPO:
-        cat_index = {
-            aid: ({**meta, "repo": official_repo} if meta.get("source") == "official" and meta.get("repo") == REPO else meta)
-            for aid, meta in cat_index.items()
+    is_custom_update_repo = official_repo.lower() not in OFFICIAL_REPO_ALIASES
+
+    index_ok = False
+    idx_items: Dict[str, Dict[str, Any]] = {}
+    if not is_custom_update_repo:
+        index_ok, idx_items, _idx_meta = _fetch_catalog_index(base_cat_index)
+
+    reserved_ids = set(base_cat_index.keys()) | set(idx_items.keys()) | bundled_addon_ids()
+    if index_ok:
+        cat_index: Dict[str, Dict[str, Any]] = {
+            aid: dict(meta) for aid, meta in base_cat_index.items() if aid not in idx_items
         }
+    else:
+        cat_index = dict(base_cat_index)
+        if not cat_index:
+            cat_index = {aid: {"source": "official", "repo": official_repo, "min_version": ""}
+                         for aid in bundled_addon_ids()}
+        elif official_repo != REPO:
+            cat_index = {
+                aid: ({**meta, "repo": official_repo}
+                      if meta.get("source") == "official" and meta.get("repo") in (REPO, "the-papercompany/PdAddon-essentials")
+                      else meta)
+                for aid, meta in cat_index.items()
+            }
 
     # GitHub에서 직접 설치한 애드온 및 사용자 등록 저장소(custom_addon_repos)도 카탈로그 조회 대상에 포함
     custom_repos_set: Set[str] = set()
     custom_repos_lower: Set[str] = set()
     installed_repo_addons: Dict[str, List[str]] = {}
-    is_custom_update_repo = official_repo.lower() not in OFFICIAL_REPO_ALIASES
     try:
         from backend.server_config import load_server_config
         cfg = load_server_config()
         saved_addons = cfg.get("addons") or {}
         for aid, st in saved_addons.items():
-            if isinstance(st, dict) and st.get("installed") and aid not in cat_index and aid not in reserved_ids:
+            if isinstance(st, dict) and st.get("installed") and aid not in idx_items and aid not in cat_index and aid not in reserved_ids:
                 gh_repo = str(st.get("github_repo") or "").strip()
                 if gh_repo and "/" in gh_repo:
                     cat_index[aid] = {"source": "community", "repo": gh_repo, "min_version": ""}
@@ -1038,6 +1308,12 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
 
     items: Dict[str, Dict[str, Any]] = {}
     all_failed = True
+    if index_ok:
+        for k, v in idx_items.items():
+            it_copy = dict(v)
+            _cache_item_icons(it_copy, token)
+            items[k] = it_copy
+        all_failed = False
     repo_errors: List[Dict[str, Any]] = []
 
     try:
@@ -1100,6 +1376,10 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
                             continue
                         if repo in (REPO, official_repo) or len(aids) > 1:
                             it = parse_release(rel)
+                            if not it:
+                                m_tag = TAG_RE.match(str(rel.get("tag_name") or ""))
+                                if m_tag and m_tag.group(1) in aids:
+                                    it = parse_release(rel, expected_id=m_tag.group(1))
                             if it and it["id"] in aids:
                                 aid = it["id"]
                                 min_v = cat_index.get(aid, {}).get("min_version") or ""
@@ -1197,16 +1477,7 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
                             if fetched_m:
                                 it["manifest"] = fetched_m
                     for it in repo_items.values():
-                        m = it.get("manifest") or {}
-                        icon_val = m.get("icon")
-                        icon_ref = str(it.get("tag") or "HEAD")
-                        if isinstance(icon_val, str):
-                            cache_addon_icon(it["id"], repo, icon_ref, icon_val, token)
-                        elif isinstance(icon_val, dict):
-                            for v_key in ("light", "dark"):
-                                v_icon = icon_val.get(v_key)
-                                if isinstance(v_icon, str):
-                                    cache_addon_icon(it["id"], repo, icon_ref, v_icon, token)
+                        _cache_item_icons(dict(it, repo=repo), token)
 
                 with _lock:
                     _catalog_repo_cache[repo_key] = {
@@ -1253,7 +1524,7 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
             else:
                 err = ""
             _catalog.update(at=time.time(), items=items, error=err, repo_errors=repo_errors)
-        if not all_failed or not by_repo:
+        if not all_failed or not by_repo or index_ok:
             _save_catalog_disk_cache()
     except Exception as e:
         logger.info("[Addons] 릴리즈 목록을 읽지 못했습니다: %s", e)
@@ -1333,7 +1604,7 @@ def download(item: Dict[str, Any], progress_cb: Optional[Any] = None) -> bytes:
     if not asset_api_url and not browser_url:
         raise ValueError("애드온 다운로드 주소를 확인할 수 없습니다.")
 
-    if token and asset_api_url:
+    if token and asset_api_url and asset_api_url.lower().startswith("https://api.github.com/"):
         r = _safe_github_download(
             asset_api_url,
             token=token,

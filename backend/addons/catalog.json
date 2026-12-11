@@ -1,11 +1,11 @@
 {
   "version": 1,
   "addons": {
-    "ocr": { "source": "official", "repo": "the-papercompany/Paperdana" },
-    "citemap": { "source": "official", "repo": "the-papercompany/Paperdana" },
-    "shelfstats": { "source": "official", "repo": "the-papercompany/Paperdana" },
-    "crossread": { "source": "official", "repo": "the-papercompany/Paperdana" },
-    "metaeditplus": { "source": "official", "repo": "the-papercompany/Paperdana" },
+    "ocr": { "source": "official", "repo": "the-papercompany/PdAddon-essentials" },
+    "citemap": { "source": "official", "repo": "the-papercompany/PdAddon-essentials" },
+    "shelfstats": { "source": "official", "repo": "the-papercompany/PdAddon-essentials" },
+    "crossread": { "source": "official", "repo": "the-papercompany/PdAddon-essentials" },
+    "metaeditplus": { "source": "official", "repo": "the-papercompany/PdAddon-essentials" },
     "rhwp_viewer": { "source": "official", "repo": "the-papercompany/PdAddon-rhwp-viewer", "categories": ["reading"] },
     "rhwp_editor": { "source": "official", "repo": "the-papercompany/PdAddon-rhwp-editor", "categories": ["editing", "reading"] },
     "univer_sheets": { "source": "official", "repo": "the-papercompany/PdAddon-univer-sheets", "categories": ["editing", "analysis"] },
