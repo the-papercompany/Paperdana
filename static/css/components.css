@@ -10400,6 +10400,13 @@ html[data-theme="light"] .ms-store-icon-dark {
   grid-column: 1 / -1;
 }
 
+.addons-list.is-view-card > .addon-empty-card {
+  width: 100%;
+  max-width: 600px;
+  justify-self: center;
+  box-sizing: border-box;
+}
+
 .addons-list.is-view-list {
   display: flex;
   flex-direction: column;

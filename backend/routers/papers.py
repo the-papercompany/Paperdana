@@ -808,7 +808,7 @@ async def get_thumbnail(paper_id: int):
                 return FileResponse(
                     str(thumb_file),
                     media_type=media_type,
-                    headers={"Cache-Control": "public, max-age=2592000, immutable"}
+                    headers={"Cache-Control": "private, max-age=2592000, immutable"}
                 )
             
     # Default fallback SVG placeholder if thumbnail doesn't exist

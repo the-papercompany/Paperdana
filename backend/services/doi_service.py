@@ -115,7 +115,8 @@ def query_crossref_api(doi: str, timeout: float = 6.0) -> Optional[Dict[str, Any
             publisher = str(msg.get("publisher", "") or "").strip()
 
             issued = msg.get("issued", {}) or msg.get("published-print", {}) or msg.get("published-online", {})
-            date_parts = issued.get("date-parts", [[]])[0]
+            raw_parts = issued.get("date-parts") if isinstance(issued, dict) else None
+            date_parts = raw_parts[0] if (isinstance(raw_parts, list) and raw_parts and isinstance(raw_parts[0], list)) else []
             year = str(date_parts[0]) if len(date_parts) > 0 and date_parts[0] else ""
             month = clean_month_value(date_parts[1]) if len(date_parts) > 1 and date_parts[1] else ""
 

@@ -336,7 +336,16 @@ class SelectiveGZipMiddleware:
         await self.app(scope, receive, send_wrapper)
 
 
-app = FastAPI(title=__title__, description=__description__, version=__version__, lifespan=lifespan)
+_enable_api_docs = os.environ.get("PAPERDANA_DEBUG_MODE", "").strip() == "1"
+app = FastAPI(
+    title=__title__,
+    description=__description__,
+    version=__version__,
+    lifespan=lifespan,
+    openapi_url="/openapi.json" if _enable_api_docs else None,
+    docs_url="/docs" if _enable_api_docs else None,
+    redoc_url="/redoc" if _enable_api_docs else None,
+)
 
 # Compress HTML/CSS/JS/JSON >= 1KB (excludes binary PDF/WebP/ZIP and 206 Range responses)
 app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
@@ -931,7 +940,17 @@ def _check_remote_auth(request: Request) -> Optional[Response]:
         return None
 
     path = request.url.path
-    require_did_on_cookie = request.method in _MUTATION_METHODS
+    is_browser_resource_get = (
+        request.method in ("GET", "HEAD")
+        and (
+            not path.startswith("/api/")
+            or path == "/api/system/view-mode"
+            or any(pat.match(path) for pat in _LIB_QUERY_ALLOWED_PATTERNS)
+        )
+    )
+    require_did_on_cookie = (request.method in _MUTATION_METHODS) or (
+        path.startswith("/api/") and not is_browser_resource_get
+    )
     device_id = (request.headers.get("x-paperdana-device-id") or "").strip()
 
     if is_remote_no_auth_enabled():

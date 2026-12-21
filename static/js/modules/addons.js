@@ -198,13 +198,31 @@
     });
   }
 
+  function safeCssAddonUrl(rawUrl) {
+    const u = String(rawUrl || '').trim();
+    if (!u || !/^\/static\/addons\/[A-Za-z0-9_./?=&%-]+$/.test(u) || u.includes('..')) {
+      return '';
+    }
+    return u;
+  }
+
+  function safeCssSelectorValue(raw) {
+    const s = String(raw || '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(s);
+    }
+    return s.replace(/["\\]/g, '\\$&');
+  }
+
   /** spec: {type:'lucide', name} | {type:'mask', url} | {type:'image', light, dark} */
   function iconHtml(spec, size) {
-    const s = size || 16;
+    const s = Number.isFinite(Number(size)) ? Math.max(8, Math.min(128, Number(size))) : 16;
     if (!spec || spec.type === 'lucide') return lucide((spec && spec.name) || 'blocks', s);
     if (spec.type === 'mask') {
+      const safeUrl = safeCssAddonUrl(spec.url);
+      if (!safeUrl) return lucide('blocks', s);
       scheduleAddonSvgHydrate();
-      return `<span class="addon-icon-mask" aria-hidden="true" data-addon-svg-url="${esc(spec.url)}" data-addon-svg-size="${s}" style="width:${s}px;height:${s}px;--addon-icon-url:url('${esc(spec.url)}')"></span>`;
+      return `<span class="addon-icon-mask" aria-hidden="true" data-addon-svg-url="${esc(safeUrl)}" data-addon-svg-size="${s}" style="width:${s}px;height:${s}px;--addon-icon-url:url('${safeUrl}')"></span>`;
     }
     return `<img class="addon-icon-img" alt="" width="${s}" height="${s}" data-light="${esc(spec.light)}" data-dark="${esc(spec.dark)}" src="${esc(isDark() ? spec.dark : spec.light)}">`;
   }
@@ -340,8 +358,9 @@
     const uninstallBtn = `<button type="button" class="btn btn-sm btn-danger btn-addon-icon-action" data-addon-act="uninstall" data-tooltip="삭제" aria-label="삭제">${lucide('trash-2')}</button>`;
     let updateBtn = '';
     const pending = pendingActions.get(a.id);
-    if (pending && (pending.action === 'update' || pending.action === 'install')) {
-      const text = pending.label || (pending.action === 'update' ? '업데이트 중...' : '설치 중...');
+    if (pending && (pending.action === 'update' || pending.action === 'install' || pending.action === 'reinstall')) {
+      const fallbackText = pending.action === 'update' ? '업데이트 중...' : (pending.action === 'reinstall' ? '재설치 중...' : '설치 중...');
+      const text = pending.label || fallbackText;
       updateBtn = `<button type="button" class="btn btn-primary btn-sm btn-addon-action btn-addon-update is-pending" disabled>${lucide('loader-circle')}<span>${esc(text)}</span></button>`;
     } else if (a.dev_mode && !(typeof state !== 'undefined' && state.hideDebugUi) && document.documentElement.dataset.hideDebugUi !== '1') {
       updateBtn = `<span class="addon-dev-badge" data-tooltip="개발 모드 — 앱 폴더의 코드를 바로 씁니다">${lucide('check', 13)}<span>개발 모드</span></span>`;
@@ -672,8 +691,9 @@
       return `<button type="button" class="btn btn-secondary btn-sm btn-addon-install" disabled>${esc(a.compat_reason || '쓸 수 없음')}</button>`;
     }
     const pending = pendingActions.get(a.id);
-    if (pending && (pending.action === 'update' || pending.action === 'install')) {
-      const text = pending.label || (pending.action === 'update' ? '업데이트 중...' : '설치 중...');
+    if (pending && (pending.action === 'update' || pending.action === 'install' || pending.action === 'reinstall')) {
+      const fallbackText = pending.action === 'update' ? '업데이트 중...' : (pending.action === 'reinstall' ? '재설치 중...' : '설치 중...');
+      const text = pending.label || fallbackText;
       return `<button type="button" class="btn btn-primary btn-sm btn-addon-install is-pending" disabled>${lucide('loader-circle', 14)}<span>${esc(text)}</span></button>`;
     }
     if (a.installed && a.update_available && !a.dev_mode) {
@@ -1331,8 +1351,9 @@
       const pending = pendingActions.get(cur.id);
 
       let actionFooterBtns = [];
-      if (pending && (pending.action === 'update' || pending.action === 'install')) {
-        const text = pending.label || (pending.action === 'update' ? '업데이트 중...' : '설치 중...');
+      if (pending && (pending.action === 'update' || pending.action === 'install' || pending.action === 'reinstall')) {
+        const fallbackText = pending.action === 'update' ? '업데이트 중...' : (pending.action === 'reinstall' ? '재설치 중...' : '설치 중...');
+        const text = pending.label || fallbackText;
         actionFooterBtns = [{ label: text, kind: 'primary', pending: true, icon: 'loader-circle' }];
       } else {
         if (canInstall) actionFooterBtns.push({ label: '설치', kind: 'primary', onClick: () => confirmAndRun(cur, 'install') });
@@ -2836,7 +2857,7 @@
     addons.filter(a => !a.active || !a.installed || !a.compatible).forEach(a => cleanupAddonRuntime(a.id));
     addons.filter(a => a.installed && a.compatible).forEach(a => {
       // 업데이트·되돌리기로 버전이 바뀌면 주소(?v=)가 바뀐다 — 옛 스타일은 떼고 새것을 붙인다 (스크립트는 새것이 define 을 덮어씀)
-      document.querySelectorAll(`link[data-addon-style="${a.id}"]`).forEach(l => {
+      document.querySelectorAll(`link[data-addon-style="${safeCssSelectorValue(a.id)}"]`).forEach(l => {
         if (!(a.styles || []).includes(l.getAttribute('href'))) { loadedAssets.delete(l.getAttribute('href')); l.remove(); }
       });
       (a.styles || []).forEach(url => {
@@ -4252,9 +4273,7 @@
     }
     try {
       if (action === 'reinstall') {
-        if (pToast) pToast.update(`'${(find(id) && find(id).name) || id}' 기존 버전 정리 중...`, 'indeterminate');
-        await act(id, 'uninstall');
-        await act(id, 'install', { task_id: body.task_id });
+        await act(id, 'install', { task_id: body.task_id, reset_settings: true });
         setPinned(id, true, true);
       } else {
         await act(id, action, body);
@@ -4745,10 +4764,10 @@
       const barRect = nav ? nav.getBoundingClientRect() : btnGh.getBoundingClientRect();
       const popWidth = 320;
       let left = barRect.right - popWidth;
-      if (left < 10) left = 10;
       if (left + popWidth > window.innerWidth - 10) {
         left = window.innerWidth - popWidth - 10;
       }
+      if (left < 10) left = 10;
       popoverGh.style.top = `${barRect.bottom + 12}px`;
       popoverGh.style.left = `${left}px`;
       popoverGh.style.display = 'block';
@@ -4891,7 +4910,7 @@
         if (!item) return;
         const aid = item.dataset.addonTocId;
         const activePanel = document.querySelector('#addonsView .settings-tab-panel.active') || document;
-        const targetCard = activePanel.querySelector(`.addon-card[data-addon-id="${aid}"]`);
+        const targetCard = activePanel.querySelector(`.addon-card[data-addon-id="${safeCssSelectorValue(aid)}"]`);
         if (targetCard) {
           const vp = $('addonsScrollViewport');
           if (vp) {

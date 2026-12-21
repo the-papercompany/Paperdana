@@ -305,6 +305,7 @@
   }
 
   async function loadMoreSearchPassagesIfNeeded(mySeq) {
+    if (mySeq !== undefined && mySeq !== searchSeq) return;
     const trimmed = String(state.searchQuery || '').trim();
     if (!trimmed || !shouldFetchPassages(trimmed) || !searchPassagesHasMore || searchPassagesLoading) return;
     if (searchRenderedCount <= searchPassagesOffset) return;
@@ -334,7 +335,7 @@
       });
 
       // 이미 렌더링된 카드 중 스니펫이 새로 도착한 카드만 부분 갱신
-      if (el.mobileSearchResults && updatedIds.length > 0) {
+      if (mySeq === searchSeq && el.mobileSearchResults && updatedIds.length > 0) {
         const papers = Array.isArray(state.serverSearchPapers) ? state.serverSearchPapers : [];
         const byId = new Map(papers.map(p => [Number(p.id), p]));
         updatedIds.forEach(pid => {

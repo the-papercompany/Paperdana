@@ -29,6 +29,7 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -263,11 +264,20 @@ def load_catalog_index() -> Dict[str, Dict[str, Any]]:
             if isinstance(meta, dict) and re.match(r"^[a-z][a-z0-9_]{0,31}$", aid):
                 repo = str(meta.get("repo") or "").strip()
                 if REPO_RE.match(repo):
-                    out[aid] = {
+                    raw_cats = meta.get("categories")
+                    cats = (
+                        [str(c).strip() for c in raw_cats if isinstance(c, str) and str(c).strip()][:8]
+                        if isinstance(raw_cats, list)
+                        else []
+                    )
+                    entry_out: Dict[str, Any] = {
                         "source": str(meta.get("source") or "community"),
                         "repo": repo,
-                        "min_version": str(meta.get("min_version") or "")
+                        "min_version": str(meta.get("min_version") or ""),
                     }
+                    if cats:
+                        entry_out["categories"] = cats
+                    out[aid] = entry_out
         return out
     except Exception as e:
         logger.warning("[Addons] catalog.json 읽기 실패: %s", e)
@@ -396,7 +406,12 @@ def cache_addon_icon(addon_id: str, repo: str, tag: str, icon_name: str, token: 
                     logger.warning("[Addons] %s 아이콘(%s) 안전 검증 실패로 캐싱을 거부했습니다.", addon_id, icon_name)
                     return
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(icon_bytes)
+                tmp_icon = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.tmp")
+                try:
+                    tmp_icon.write_bytes(icon_bytes)
+                    os.replace(tmp_icon, target)
+                finally:
+                    tmp_icon.unlink(missing_ok=True)
                 return
             close_fn = getattr(r, "close", None)
             if callable(close_fn):
@@ -800,6 +815,8 @@ def _ensure_catalog_hydrated() -> None:
                     _catalog_repo_cache[rk.lower()] = {
                         "etag": etag,
                         "aids": [str(x) for x in r_aids] if isinstance(r_aids, list) else [],
+                        "docs_checked": bool(rv.get("docs_checked", False)),
+                        "has_multiple_pages": bool(rv.get("has_multiple_pages", False)),
                         "items": dict(r_items),
                     }
         raw_idx = raw.get("index_cache")
@@ -912,6 +929,9 @@ def _github_get_with_auth_fallback(
     import requests
     r = requests.get(url, headers=_headers(token, accept=accept, extra=extra_headers), timeout=timeout)
     if token and r.status_code == 401:
+        close_fn = getattr(r, "close", None)
+        if callable(close_fn):
+            close_fn()
         r = requests.get(url, headers=_headers("", accept=accept, extra=extra_headers), timeout=timeout)
     return r
 
@@ -1027,10 +1047,11 @@ def _fetch_github_repo_manifest(repo: str, ref: str, token: str = "") -> Optiona
         return None
     m_tag = TAG_RE.match(clean_ref)
     rel_paths = [f"addons/{m_tag.group(1)}/addon.json", "addon.json"] if m_tag else ["addon.json"]
+    raw_token = token if is_official_repo(repo) else ""
     for rel_path in rel_paths:
         try:
             raw_url = f"https://raw.githubusercontent.com/{repo}/{clean_ref}/{rel_path}"
-            r = _github_get_with_auth_fallback(raw_url, token=token, timeout=4.0)
+            r = _github_get_with_auth_fallback(raw_url, token=raw_token, timeout=4.0)
             if r.status_code != 200 or len(r.content) > 512 * 1024:
                 continue
             m = r.json()
@@ -1055,10 +1076,11 @@ def _fetch_github_repo_doc(repo: str, ref: str, filename: str, aid: str = "", to
         if (target_aid and (m_tag or repo.lower().endswith("-essentials")))
         else [filename]
     )
+    raw_token = token if is_official_repo(repo) else ""
     for rel_path in rel_paths:
         try:
             raw_url = f"https://raw.githubusercontent.com/{repo}/{clean_ref}/{rel_path}"
-            r = _github_get_with_auth_fallback(raw_url, token=token, timeout=4.0)
+            r = _github_get_with_auth_fallback(raw_url, token=raw_token, timeout=4.0)
             if getattr(r, "status_code", 0) != 200:
                 continue
             raw_bytes = getattr(r, "content", None)
@@ -1106,7 +1128,16 @@ def _parse_catalog_index_payload(
             _validate_allowed_https_url(download_url)
         except ValueError:
             continue
-        if sha256 and not re.match(r"^[0-9a-f]{64}$", sha256):
+        if src in ("official", "partner"):
+            if not re.match(r"^[0-9a-f]{64}$", sha256):
+                continue
+            dl_lower = download_url.lower()
+            if "/zipball" in dl_lower or not (
+                dl_lower.startswith("https://api.github.com/repos/")
+                or dl_lower.endswith(".zip")
+            ):
+                continue
+        elif sha256 and not re.match(r"^[0-9a-f]{64}$", sha256):
             continue
         if not isinstance(manifest, dict) or manifest.get("id") != aid:
             continue
@@ -1379,6 +1410,8 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
                 cached_entry
                 and isinstance(cached_entry.get("items"), dict)
                 and cached_entry.get("aids") == sorted_aids
+                and bool(cached_entry.get("docs_checked"))
+                and not bool(cached_entry.get("has_multiple_pages"))
             ):
                 cached_etag = str(cached_entry.get("etag") or "").strip()
 
@@ -1539,6 +1572,8 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
                     _catalog_repo_cache[repo_key] = {
                         "etag": page1_etag,
                         "aids": sorted_aids,
+                        "docs_checked": True,
+                        "has_multiple_pages": (page > 1),
                         "items": {k: dict(v) for k, v in repo_items.items()},
                     }
 
@@ -1577,9 +1612,12 @@ def refresh_catalog(force: bool = False) -> Dict[str, Any]:
                     _catalog_repo_cache.pop(stale_k, None)
             if all_failed and by_repo:
                 err = "http" if any(e.get("status") for e in repo_errors) else "network"
+                prev_items = _catalog.get("items") or {}
+                next_items = items if items else (dict(prev_items) if prev_items else items)
+                retry_at = time.time() - max(0, CATALOG_TTL - 60)
+                _catalog.update(at=retry_at, items=next_items, error=err, repo_errors=repo_errors)
             else:
-                err = ""
-            _catalog.update(at=time.time(), items=items, error=err, repo_errors=repo_errors)
+                _catalog.update(at=time.time(), items=items, error="", repo_errors=repo_errors)
         if not all_failed or not by_repo or index_ok:
             _save_catalog_disk_cache()
     except Exception as e:
@@ -1629,6 +1667,11 @@ def catalog_repo_errors() -> List[Dict[str, Any]]:
 
 def download(item: Dict[str, Any], progress_cb: Optional[Any] = None) -> bytes:
     token = _token()
+    src = str(item.get("source") or "").strip().lower()
+    if src in ("official", "partner") and (
+        item.get("download_type") == "github_zipball" or not re.match(r"^[0-9a-f]{64}$", str(item.get("sha256") or "").strip().lower())
+    ):
+        raise ValueError("공식/파트너 애드온은 SHA-256 무결성 검증 없이 다운로드할 수 없습니다.")
 
     # GitHub zipball 또는 외부 GitHub 릴리즈인 경우
     if item.get("download_type") == "github_zipball" or not item.get("sha256"):
@@ -1746,7 +1789,10 @@ def parse_github_input(target: str) -> Dict[str, Any]:
     if rest:
         m_tag = re.match(r"^releases/tag/([^/]+)$", rest, re.IGNORECASE)
         if m_tag:
-            tag = m_tag.group(1)
+            cand_tag = m_tag.group(1).strip()
+            if not re.match(r"^[A-Za-z0-9._+-]+$", cand_tag) or ".." in cand_tag:
+                raise ValueError(f"릴리즈 태그 형식이 올바르지 않습니다: {cand_tag}")
+            tag = cand_tag
         elif rest.lower() in ("releases", "releases/latest"):
             tag = None
         elif rest.startswith("tree/"):

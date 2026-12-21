@@ -193,7 +193,7 @@
       }
     }
     const tip = document.querySelector('.pd-tooltip');
-    if (tip) tip.classList.remove('visible');
+    if (tip) tip.classList.remove('active', 'visible');
   }
 
   function updateMarkerUI() {

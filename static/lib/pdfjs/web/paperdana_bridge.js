@@ -106,7 +106,7 @@
         attributes: true,
         attributeFilter: ['data-texture', 'data-texture-chrome', 'data-texture-strength', 'data-theme', 'data-theme-style', 'data-can-upload-pdf', 'data-viewer-readonly', 'data-remote-role'],
       });
-      window.addEventListener('unload', () => {
+      window.addEventListener('pagehide', () => {
         try { if (parentTextureObserver) parentTextureObserver.disconnect(); } catch (_) {}
       }, { once: true });
     } catch (_) {}
@@ -799,6 +799,7 @@
 
   window.addEventListener('message', (event) => {
     if (event.origin !== window.location.origin) return;
+    if (event.source !== window.parent) return;
     const data = event.data;
     if (!data || typeof data !== 'object') return;
     if (data.type === 'paperdana:theme_changed') {
@@ -890,12 +891,17 @@
         standaloneDownloadFn = originalDownload;
         app.downloadManager.download = async function (data, url, filename) {
           if (data) {
+            const preSaveSnap = getSerializableAnnotationState(app);
             const savedOk = await saveAnnotatedPdfToServer(data, filename);
             if (savedOk) {
-              isDirty = false;
-              const snap = getSerializableAnnotationState(app);
-              lastSavedSerializableHash = snap.hash;
-              if (app._annotationStorageModified) delete app._annotationStorageModified;
+              lastSavedSerializableHash = preSaveSnap.hash;
+              const postSaveSnap = getSerializableAnnotationState(app);
+              if (postSaveSnap.hash === preSaveSnap.hash) {
+                isDirty = false;
+                if (app._annotationStorageModified) delete app._annotationStorageModified;
+              } else {
+                isDirty = true;
+              }
               syncSaveButtonDirtyUI();
             }
           } else {
@@ -1121,7 +1127,7 @@
                   attributes: true,
                   attributeFilter: ['class'],
                 });
-                window.addEventListener('unload', () => {
+                window.addEventListener('pagehide', () => {
                   try { if (parentBodyClassObserver) parentBodyClassObserver.disconnect(); } catch (_) {}
                 }, { once: true });
               }

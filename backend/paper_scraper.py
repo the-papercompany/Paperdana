@@ -908,6 +908,8 @@ def scrape_paper_metadata(url: str, timeout: int = 12) -> dict:
     else:
         result["url"] = clean_url
 
+    html_text = ""
+    final_url = clean_url
     try:
         current_url = clean_url
         max_redirects = 3
@@ -917,7 +919,8 @@ def scrape_paper_metadata(url: str, timeout: int = 12) -> dict:
                     if response.status_code in (301, 302, 303, 307, 308):
                         loc = response.headers.get("Location")
                         if not loc:
-                            break
+                            result["error"] = "리다이렉트 응답에 대상 주소(Location)가 없습니다."
+                            return result
                         next_url = urljoin(current_url, loc.strip())
                         parsed_next = urlparse(next_url)
                         if parsed_next.scheme.lower() not in ("http", "https"):

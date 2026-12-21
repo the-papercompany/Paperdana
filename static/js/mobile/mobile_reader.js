@@ -66,15 +66,30 @@
     if (!pendingAnnotFocus) return;
     const target = pendingAnnotFocus;
     pendingAnnotFocus = null;
-    try {
-      const win = getReaderFrameWindow();
-      if (!win) return;
-      if (typeof win.paperdanaFocusAnnotRect === 'function' && Array.isArray(target.rect) && target.rect.length === 4) {
-        setTimeout(() => {
-          try { win.paperdanaFocusAnnotRect(target.page, target.rect); } catch (_) {}
-        }, 380);
+    if (!Array.isArray(target.rect) || target.rect.length !== 4) return;
+    let attempts = 0;
+    const maxAttempts = 15;
+    const tryFocus = () => {
+      try {
+        if (!el.pdfViewerModal || el.pdfViewerModal.classList.contains('closed')) return;
+        const win = getReaderFrameWindow();
+        const app = win && win.PDFViewerApplication;
+        const ready = Boolean(
+          win &&
+          typeof win.paperdanaFocusAnnotRect === 'function' &&
+          app && app.pdfViewer && app.pdfViewer.pagesCount > 0
+        );
+        if (ready) {
+          win.paperdanaFocusAnnotRect(target.page, target.rect);
+          return;
+        }
+      } catch (_) {}
+      attempts += 1;
+      if (attempts < maxAttempts) {
+        setTimeout(tryFocus, 140);
       }
-    } catch (_) {}
+    };
+    setTimeout(tryFocus, 140);
   }
 
   function ensureReaderIframeLoadListener() {

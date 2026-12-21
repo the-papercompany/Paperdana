@@ -170,8 +170,11 @@ def _sync_requirements(base: Path, py: str, force: bool = False, runtime_dir: Pa
         venv = base.parent / ".venv"
     if not venv.is_dir():
         return True
-    if not str(Path(py)).lower().startswith(str(venv).lower()):
-        return True  # 이 앱의 .venv 가 아닌 파이썬은 건드리지 않는다
+    try:
+        if not Path(py).resolve().is_relative_to(venv.resolve()):
+            return True  # 이 앱의 .venv 가 아닌 파이썬은 건드리지 않는다
+    except OSError:
+        return True
     log_dir = runtime_dir if runtime_dir is not None else base
     mark = venv / ".requirements.sha256"
     cur = hashlib.sha256(req.read_bytes()).hexdigest().upper()

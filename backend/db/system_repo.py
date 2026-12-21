@@ -77,8 +77,9 @@ def create_backup(tag: str = "manual") -> Dict[str, Any]:
 
 def _read_db_change_seq(db_file: Path) -> Optional[int]:
     """SQLite 파일의 settings.library_change_seq 값을 경량 읽기 전용으로 조회한다 (DAT-P2-01)."""
+    from backend.db.connection import to_sqlite_uri
     try:
-        with closing(sqlite3.connect(f"file:{db_file}?mode=ro", uri=True, timeout=5.0)) as conn:
+        with closing(sqlite3.connect(to_sqlite_uri(db_file, mode="ro"), uri=True, timeout=5.0)) as conn:
             row = conn.execute("SELECT value FROM settings WHERE key = 'library_change_seq'").fetchone()
             if row and row[0] is not None:
                 return int(row[0])
@@ -234,9 +235,15 @@ def restore_backup(backup_file_or_path: Path) -> Dict[str, Any]:
     if not target.exists():
         raise FileNotFoundError(f"백업 파일을 찾을 수 없습니다: {target.name}")
 
-    # Verify backup is a valid SQLite DB and passes integrity_check
+    # Verify backup is a valid SQLite DB and passes integrity_check (BE-16: read-only inspect)
+    from backend.db.connection import to_sqlite_uri
     try:
-        with closing(sqlite3.connect(str(target), timeout=30.0)) as check_conn:
+        try:
+            check_ctx = sqlite3.connect(to_sqlite_uri(target, mode="ro"), uri=True, timeout=30.0)
+        except sqlite3.OperationalError:
+            check_ctx = sqlite3.connect(str(target), timeout=30.0)
+            check_ctx.execute("PRAGMA query_only = ON;")
+        with closing(check_ctx) as check_conn:
             c = check_conn.cursor()
             c.execute("PRAGMA integrity_check")
             integrity_row = c.fetchone()
@@ -268,13 +275,17 @@ def restore_backup(backup_file_or_path: Path) -> Dict[str, Any]:
                 safety_backup_name = raw_bak.name
 
         # 2. WAL 체크포인트·DELETE 전환 후 임시 DB로 복원, 잔여 WAL/SHM 제거 및 원자적 교체
-        from backend.db.connection import checkpoint_and_close_wal
+        from backend.db.connection import checkpoint_and_close_wal, should_use_wal_mode
         checkpoint_and_close_wal(DB_PATH)
         tmp_restore = DB_PATH.with_name(f"paperdana_restore_{uuid.uuid4().hex[:8]}.db.tmp")
         try:
             with closing(sqlite3.connect(str(target), timeout=30.0)) as src_conn, closing(sqlite3.connect(str(tmp_restore), timeout=30.0)) as tmp_conn:
                 with tmp_conn:
                     src_conn.backup(tmp_conn)
+                use_wal, _wal_reason = should_use_wal_mode(DB_PATH)
+                if not use_wal:
+                    tmp_conn.execute("PRAGMA journal_mode = DELETE;")
+                    tmp_conn.commit()
             for suffix in ("-wal", "-shm", "-journal"):
                 sidecar = Path(str(DB_PATH) + suffix)
                 if sidecar.exists():

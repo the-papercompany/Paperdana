@@ -505,6 +505,18 @@
     hydrateInspectorSheetAsync(paper, seq);
   }
 
+  function reloadWithoutStaleLibQuery() {
+    try {
+      const nextUrl = new URL(global.location.href);
+      if (nextUrl.searchParams.has('lib')) {
+        nextUrl.searchParams.delete('lib');
+        global.location.replace(nextUrl.toString());
+        return;
+      }
+    } catch (_) {}
+    global.location.reload();
+  }
+
   async function switchVault(path, explicitLibId = '') {
     try {
       const targetStr = String(path || '').trim();
@@ -524,7 +536,7 @@
           try { localStorage.setItem('paperdana_active_lib_id', resolvedId); } catch (_) {}
         }
         closeBottomSheet();
-        global.location.reload();
+        reloadWithoutStaleLibQuery();
         return;
       }
 
@@ -563,12 +575,13 @@
         if (Core && typeof Core.setStoredActiveLibraryId === 'function') {
           Core.setStoredActiveLibraryId(state.activeLibraryId, state.activeLibraryPath);
         } else {
+          try { sessionStorage.setItem('paperdana_tab_lib_id', state.activeLibraryId); } catch (_) {}
           try { localStorage.setItem('paperdana_active_lib_id', state.activeLibraryId); } catch (_) {}
           try { localStorage.setItem('paperdana_active_lib_path', state.activeLibraryPath); } catch (_) {}
         }
       }
       closeBottomSheet();
-      global.location.reload();
+      reloadWithoutStaleLibQuery();
     } catch (_) {
       M.showMobileToast('서재 전환 중 오류가 발생했습니다.', 'error');
     }

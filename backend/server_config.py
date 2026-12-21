@@ -19,7 +19,7 @@ import sqlite3
 import tempfile
 import threading
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple, Callable
 
 from backend.config import APP_DIR, SERVER_CONFIG_PATH, get_test_isolation_dir
 
@@ -563,6 +563,23 @@ def save_server_config(updates: Dict[str, Any], *, force_recover: bool = False) 
             pass
 
     return copy.deepcopy(current)
+
+
+def update_server_config(
+    mutator: Callable[[Dict[str, Any]], Optional[Dict[str, Any]]],
+    *,
+    force_recover: bool = False,
+) -> Dict[str, Any]:
+    """Atomically load, mutate, and persist server_config.json under _server_config_lock (BE-08)."""
+    with _server_config_lock:
+        current = load_server_config()
+        if current.get(IO_ERROR_FLAG_KEY) and not force_recover:
+            raise OSError("server_config.json 읽기/파싱 오류로 인해 기존 설정 보호를 위해 저장을 중단했습니다.")
+        updates = mutator(copy.deepcopy(current))
+        if not updates:
+            return copy.deepcopy(current)
+        return save_server_config(updates, force_recover=force_recover)
+
 
 def _sanitize_addons(value: Any) -> Dict[str, Dict[str, Any]]:
     """추가 기능 설치 상태 정리: id → {installed, enabled, installed_version, updated_from, installed_at, install_source, github_repo} 만 남긴다."""

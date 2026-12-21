@@ -288,9 +288,11 @@
           const retryAuthBtn = document.getElementById('btnRetryMobileAuth');
           if (retryAuthBtn) retryAuthBtn.remove();
           try { await M.loadSettings(); } catch (_) {}
-          await M.loadLibraries();
-          await M.loadCollections();
-          M.loadPapers();
+          const libReady = await M.loadLibraries();
+          if (libReady !== false) {
+            await M.loadCollections();
+            M.loadPapers();
+          }
           _mobileBooted = true;
         }
       } else {
@@ -776,50 +778,51 @@
 
     _mobileBootInProgress = true;
     try {
-      await M.loadSettings();
-    } catch (err) {
-      _mobileBootInProgress = false;
-      const isAuthErr = Boolean(err && err.status === 401);
-      if (el.feedStatusCount) {
-        el.feedStatusCount.textContent = isAuthErr ? '인증 필요' : '연결 대기';
-      }
-      if (isAuthErr) {
-        try { await refreshMobileRoleStatus(); } catch (_) {}
-        if (el.emptyFeedView) {
-          el.emptyFeedView.classList.remove('hidden');
-          if (el.emptyFeedText) {
-            el.emptyFeedText.textContent = '원격 접속 인증이 필요합니다';
-          }
-          if (!document.getElementById('btnRetryMobileAuth')) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.id = 'btnRetryMobileAuth';
-            btn.className = 'btn btn-primary';
-            btn.textContent = '원격 접속 인증';
-            btn.addEventListener('click', () => {
-              promptAdminAuthModal({ title: '원격 접속 인증', desc: '접속 키를 입력해 주세요.' }).catch(() => {});
-            });
-            el.emptyFeedView.appendChild(btn);
+      try {
+        await M.loadSettings();
+      } catch (err) {
+        const isAuthErr = Boolean(err && err.status === 401);
+        if (el.feedStatusCount) {
+          el.feedStatusCount.textContent = isAuthErr ? '인증 필요' : '연결 대기';
+        }
+        if (isAuthErr) {
+          try { await refreshMobileRoleStatus(); } catch (_) {}
+          if (el.emptyFeedView) {
+            el.emptyFeedView.classList.remove('hidden');
+            if (el.emptyFeedText) {
+              el.emptyFeedText.textContent = '원격 접속 인증이 필요합니다';
+            }
+            if (!document.getElementById('btnRetryMobileAuth')) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.id = 'btnRetryMobileAuth';
+              btn.className = 'btn btn-primary';
+              btn.textContent = '원격 접속 인증';
+              btn.addEventListener('click', () => {
+                promptAdminAuthModal({ title: '원격 접속 인증', desc: '접속 키를 입력해 주세요.' }).catch(() => {});
+              });
+              el.emptyFeedView.appendChild(btn);
+            }
           }
         }
+        return;
       }
-      return;
+
+      const retryAuthBtn = document.getElementById('btnRetryMobileAuth');
+      if (retryAuthBtn) retryAuthBtn.remove();
+
+      await refreshMobileRoleStatus();
+
+      const libReady = await M.loadLibraries();
+      if (libReady !== false) {
+        M.loadCollections();
+        M.loadPapers();
+      }
+      _mobileBooted = true;
+      startMobileBackgroundTasks();
+    } finally {
+      _mobileBootInProgress = false;
     }
-
-    const retryAuthBtn = document.getElementById('btnRetryMobileAuth');
-    if (retryAuthBtn) retryAuthBtn.remove();
-
-    await refreshMobileRoleStatus();
-
-    const libReady = await M.loadLibraries();
-    if (libReady !== false) {
-      M.loadCollections();
-      M.loadPapers();
-    }
-    _mobileBooted = true;
-    _mobileBootInProgress = false;
-
-    startMobileBackgroundTasks();
   }
 
   M.updateBottomNavTabs = updateBottomNavTabs;

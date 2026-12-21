@@ -185,21 +185,12 @@
       });
       if (!res.ok) throw new Error('Collection notes save failed');
 
-      if (typeof global.readerColNotesCache === 'object' && global.readerColNotesCache) {
-        global.readerColNotesCache[cid] = newNotes;
-      }
       const col = findCollectionById(cid);
       if (col) col.notes = newNotes;
 
-      // Sync with PDF reader collection notes pane if viewing the same collection
-      if (typeof global.readerNotesActiveTab !== 'undefined'
-        && global.readerNotesActiveTab === 'collection'
-        && Number(global.readerActiveColId) === cid
-        && global.dom && global.dom.readerNotesTextarea) {
-        global.dom.readerNotesTextarea.value = newNotes;
-        if (typeof global.renderReaderNotesPreview === 'function') {
-          global.renderReaderNotesPreview();
-        }
+      // Sync with PDF reader collection notes cache & pane if viewing the same collection
+      if (typeof global.syncReaderCollectionNotesFromExternal === 'function') {
+        global.syncReaderCollectionNotesFromExternal(cid, newNotes);
       }
 
       updateColDetailExportButtons(newNotes);
@@ -959,8 +950,8 @@
           if (activeColId !== cid || reqSeq !== detailReqSeq) return;
           const notes = data.notes || '';
           if (ta) ta.value = notes;
-          if (typeof global.readerColNotesCache === 'object' && global.readerColNotesCache) {
-            global.readerColNotesCache[cid] = notes;
+          if (typeof global.syncReaderCollectionNotesFromExternal === 'function') {
+            global.syncReaderCollectionNotesFromExternal(cid, notes, { cacheOnly: true });
           }
           const col = findCollectionById(cid);
           if (col) col.notes = notes;

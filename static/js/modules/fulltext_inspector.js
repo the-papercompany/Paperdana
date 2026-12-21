@@ -135,12 +135,20 @@
     if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
+  function safeCssColor(raw, fallback) {
+    const s = String(raw || '').trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+    if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/.test(s)) return s;
+    if (/^var\(--[a-zA-Z0-9_-]+\)$/.test(s)) return s;
+    return fallback;
+  }
+
   function hitRowHtml(paperId, hit) {
     const isMemo = hit.source === 'memo';
     const dot = isMemo
       ? `${icon('notepad-text', 'width="12" height="12" class="ft-hit-dot memo"')}`
       : (hit.source === 'annot'
-        ? `<span class="ft-annot-dot" style="background:${esc(hit.color || 'var(--highlight-amber)')}"></span>`
+        ? `<span class="ft-annot-dot" style="background:${safeCssColor(hit.color, 'var(--highlight-amber)')}"></span>`
         : '');
     const pageLabel = isMemo ? `${dot}메모` : `${dot}${esc(hit.logical_page)}쪽`;
     return `

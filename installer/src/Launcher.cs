@@ -110,6 +110,29 @@ namespace PaperdanaLauncher
             public int dwFlags;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WINDOWPOS
+        {
+            public IntPtr hwnd;
+            public IntPtr hwndInsertAfter;
+            public int x;
+            public int y;
+            public int cx;
+            public int cy;
+            public int flags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WINDOWPLACEMENT
+        {
+            public int length;
+            public int flags;
+            public int showCmd;
+            public Point ptMinPosition;
+            public Point ptMaxPosition;
+            public RECT rcNormalPosition;
+        }
+
         [DllImport("user32.dll")]
         public static extern bool IsZoomed(IntPtr hWnd);
 
@@ -118,6 +141,15 @@ namespace PaperdanaLauncher
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
         [DllImport("user32.dll")]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
@@ -458,19 +490,21 @@ namespace PaperdanaLauncher
             Directory.CreateDirectory(hostConfigDir);
             string path = Path.Combine(hostConfigDir, "client_target.json");
 
-            if (cfg.Mode == "remote" && !string.IsNullOrWhiteSpace(cfg.RemoteUrl))
+            string cleanRemoteUrl = (cfg.RemoteUrl ?? "").Trim().TrimEnd('/');
+            if (cfg.Mode == "remote" && !string.IsNullOrWhiteSpace(cleanRemoteUrl))
             {
                 var nextRecent = new List<ClientRemoteEntry>();
                 nextRecent.Add(new ClientRemoteEntry
                 {
-                    Url = cfg.RemoteUrl.Trim(),
+                    Url = cleanRemoteUrl,
                     Label = (cfg.RemoteLabel ?? "").Trim()
                 });
                 foreach (var item in cfg.RecentRemotes)
                 {
                     if (item == null || string.IsNullOrWhiteSpace(item.Url)) continue;
-                    if (string.Equals(item.Url.Trim(), cfg.RemoteUrl.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
-                    nextRecent.Add(item);
+                    string itemClean = item.Url.Trim().TrimEnd('/');
+                    if (string.Equals(itemClean, cleanRemoteUrl, StringComparison.OrdinalIgnoreCase)) continue;
+                    nextRecent.Add(new ClientRemoteEntry { Url = itemClean, Label = (item.Label ?? "").Trim() });
                     if (nextRecent.Count >= 8) break;
                 }
                 cfg.RecentRemotes = nextRecent;
@@ -480,14 +514,14 @@ namespace PaperdanaLauncher
             foreach (var r in cfg.RecentRemotes)
             {
                 var d = new Dictionary<string, object>();
-                d["url"] = r.Url;
+                d["url"] = (r.Url ?? "").Trim().TrimEnd('/');
                 d["label"] = r.Label ?? "";
                 recentPayload.Add(d);
             }
 
             var root = new Dictionary<string, object>();
             root["mode"] = (cfg.Mode == "remote") ? "remote" : "local";
-            root["remote_url"] = (cfg.RemoteUrl ?? "").Trim();
+            root["remote_url"] = cleanRemoteUrl;
             root["remote_label"] = (cfg.RemoteLabel ?? "").Trim();
             root["recent_remotes"] = recentPayload;
 
@@ -2874,6 +2908,11 @@ namespace PaperdanaLauncher
         private bool _isDarkTheme = true;
         private string _themeStyle = "latte";
         private readonly bool _isDebugMode = Program.ShouldShowDebugUi(AppDomain.CurrentDomain.BaseDirectory ?? "");
+        private bool _dragStartedFromMaximized = false;
+        private bool _inSizeMove = false;
+        private bool _restoringNormal = false;
+        private FormWindowState _prevWindowState = FormWindowState.Normal;
+        private Rectangle _lastGoodNormalBounds = Rectangle.Empty;
         private bool _isWindowActive = true;
         private bool _useBorderlessChrome = false;
         private bool _wasMinimized = false;
@@ -2951,17 +2990,32 @@ namespace PaperdanaLauncher
             };
             if (_isMainWindow)
             {
+                _prevWindowState = WindowState;
                 SizeChanged += delegate
                 {
-                    if (WindowState == FormWindowState.Minimized)
+                    FormWindowState curState = WindowState;
+                    if (curState == FormWindowState.Minimized)
                     {
                         _wasMinimized = true;
                     }
                     else if (_wasMinimized)
                     {
                         _wasMinimized = false;
+                        if (curState == FormWindowState.Normal)
+                            _restoringNormal = true;
                         BeginInvoke(new Action(RefreshBorderlessFrameAfterRestore));
                     }
+                    else if (curState == FormWindowState.Normal && _prevWindowState == FormWindowState.Maximized)
+                    {
+                        _restoringNormal = true;
+                        BeginInvoke(new Action(RefreshBorderlessFrameAfterRestore));
+                    }
+                    else if (!_restoringNormal && curState == FormWindowState.Normal &&
+                             IsHandleCreated && !NativeWin32.IsIconic(Handle) && !NativeWin32.IsZoomed(Handle))
+                    {
+                        CaptureGoodNormalBounds();
+                    }
+                    _prevWindowState = curState;
                     NotifyWindowStateToWeb();
                 };
                 Activated += delegate { _isWindowActive = true; NotifyWindowStateToWeb(); };
@@ -3055,17 +3109,67 @@ namespace PaperdanaLauncher
             catch { }
         }
 
+        private void CaptureGoodNormalBounds()
+        {
+            if (IsDisposed || !IsHandleCreated || _restoringNormal || _wasMinimized)
+                return;
+            if (WindowState != FormWindowState.Normal || NativeWin32.IsIconic(Handle) || NativeWin32.IsZoomed(Handle))
+                return;
+            Rectangle cur = Bounds;
+            if (cur.Width >= 200 && cur.Height >= 200)
+                _lastGoodNormalBounds = cur;
+        }
+
         private void RefreshBorderlessFrameAfterRestore()
         {
             if (IsDisposed || !IsHandleCreated || WindowState == FormWindowState.Minimized)
+            {
+                _restoringNormal = false;
                 return;
+            }
             try
             {
+                // WinForms는 borderless WM_NCCALCSIZE 창을 최소화/최대화에서 복원할 때
+                // 기본 제목표시줄 높이(SM_CYCAPTION + frame)를 더해 RestoreBounds를 부풀리는 버그가 있다.
+                // 복원 직후 저장해 둔 실제 Normal Bounds로 되돌리고 rcNormalPosition도 동기화한다.
+                if (WindowState == FormWindowState.Normal && !_inSizeMove && !_lastGoodNormalBounds.IsEmpty && Bounds != _lastGoodNormalBounds)
+                {
+                    NativeWin32.SetWindowPos(
+                        Handle,
+                        IntPtr.Zero,
+                        _lastGoodNormalBounds.Left,
+                        _lastGoodNormalBounds.Top,
+                        _lastGoodNormalBounds.Width,
+                        _lastGoodNormalBounds.Height,
+                        0x0014 /* SWP_NOZORDER | SWP_NOACTIVATE */
+                    );
+                }
                 if (_useBorderlessChrome)
                 {
                     NativeWin32.ApplyRoundedDialogFrame(Handle, Color.Empty);
                     // SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
                     NativeWin32.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0037);
+                }
+                EnsureTitleBarOnScreen();
+                if (WindowState == FormWindowState.Normal && !_inSizeMove && !_lastGoodNormalBounds.IsEmpty)
+                {
+                    Rectangle cur = Bounds;
+                    if (cur.Width >= 200 && cur.Height >= 200)
+                    {
+                        _lastGoodNormalBounds = cur;
+                        var wp = new NativeWin32.WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(NativeWin32.WINDOWPLACEMENT)) };
+                        if (NativeWin32.GetWindowPlacement(Handle, ref wp))
+                        {
+                            wp.rcNormalPosition = new NativeWin32.RECT
+                            {
+                                left = cur.Left,
+                                top = cur.Top,
+                                right = cur.Right,
+                                bottom = cur.Bottom
+                            };
+                            NativeWin32.SetWindowPlacement(Handle, ref wp);
+                        }
+                    }
                 }
                 PerformLayout();
                 if (_webView != null && !_webView.IsDisposed)
@@ -3089,12 +3193,42 @@ namespace PaperdanaLauncher
                 NotifyWindowStateToWeb();
             }
             catch { }
+            finally
+            {
+                _restoringNormal = false;
+            }
         }
 
         private void OnDisplaySettingsChanged(object sender, EventArgs e)
         {
             if (IsDisposed || !IsHandleCreated) return;
             try { BeginInvoke(new Action(EnsureTitleBarOnScreen)); } catch { }
+        }
+
+        private void SyncWebViewBoundsAfterMoveSize(bool forceKick)
+        {
+            if (IsDisposed || !IsHandleCreated || WindowState == FormWindowState.Minimized)
+                return;
+            try
+            {
+                PerformLayout();
+                if (_webView != null && !_webView.IsDisposed)
+                {
+                    Rectangle cr = ClientRectangle;
+                    if (cr.Width > 2 && cr.Height > 2 && (forceKick || _webView.Bounds != cr))
+                    {
+                        _webView.Dock = DockStyle.None;
+                        _webView.Bounds = new Rectangle(cr.X, cr.Y, cr.Width - 1, cr.Height);
+                        _webView.Bounds = cr;
+                        _webView.Dock = DockStyle.Fill;
+                        _webView.PerformLayout();
+                        _webView.Invalidate();
+                        _webView.Update();
+                    }
+                }
+                NotifyWindowStateToWeb();
+            }
+            catch { }
         }
 
         private void EnsureTitleBarOnScreen()
@@ -3130,6 +3264,28 @@ namespace PaperdanaLauncher
                     x = area.Right - minVisibleX;
                 if (x + w - minVisibleX < area.Left)
                     x = area.Left - w + minVisibleX;
+
+                // 제목표시줄이 모니터 상단에 붙어 있는 스냅/전체 높이 상태에서 실제 DWM 가시 하단이
+                // 작업표시줄(area.Bottom) 아래로 넘어간 경우, 넘친 높이만큼 보정한다.
+                // (사용자가 작은 일반 창을 작업표시줄 아래로 일부러 내린 경우는 건드리지 않는다.)
+                if (IsHandleCreated)
+                {
+                    try
+                    {
+                        NativeWin32.RECT extRect;
+                        if (NativeWin32.DwmGetWindowAttribute(Handle, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out extRect, Marshal.SizeOf(typeof(NativeWin32.RECT))) == 0)
+                        {
+                            int curOverflow = extRect.bottom - area.Bottom;
+                            if (extRect.top <= area.Top + 4 && curOverflow > 1)
+                            {
+                                int clampedH = Math.Max(MinimumSize.Height, cur.Height - curOverflow);
+                                if (clampedH < h)
+                                    h = clampedH;
+                            }
+                        }
+                    }
+                    catch { }
+                }
 
                 if (x != cur.Left || y != cur.Top || w != cur.Width || h != cur.Height)
                 {
@@ -3235,8 +3391,40 @@ namespace PaperdanaLauncher
                 }
                 if (m.Msg == NativeWin32.WM_NCLBUTTONDOWN || m.Msg == NativeWin32.WM_ENTERSIZEMOVE)
                 {
+                    if (m.Msg == NativeWin32.WM_ENTERSIZEMOVE)
+                    {
+                        _inSizeMove = true;
+                        if (WindowState == FormWindowState.Maximized)
+                            _dragStartedFromMaximized = true;
+                    }
                     NotifyCloseContextMenus();
                 }
+            }
+            if (_isMainWindow && _useBorderlessChrome && m.Msg == 0x0046 /* WM_WINDOWPOSCHANGING */ &&
+                _restoringNormal && !_lastGoodNormalBounds.IsEmpty && IsHandleCreated &&
+                !NativeWin32.IsIconic(Handle) && !NativeWin32.IsZoomed(Handle))
+            {
+                try
+                {
+                    var wp = (NativeWin32.WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(NativeWin32.WINDOWPOS));
+                    if ((wp.flags & 0x0001 /* SWP_NOSIZE */) == 0 && (wp.flags & 0x0002 /* SWP_NOMOVE */) == 0)
+                    {
+                        if (!_inSizeMove)
+                        {
+                            wp.x = _lastGoodNormalBounds.Left;
+                            wp.y = _lastGoodNormalBounds.Top;
+                            wp.cx = _lastGoodNormalBounds.Width;
+                            wp.cy = _lastGoodNormalBounds.Height;
+                            Marshal.StructureToPtr(wp, m.LParam, false);
+                        }
+                        else if (wp.cx == _lastGoodNormalBounds.Width && wp.cy > _lastGoodNormalBounds.Height)
+                        {
+                            wp.cy = _lastGoodNormalBounds.Height;
+                            Marshal.StructureToPtr(wp, m.LParam, false);
+                        }
+                    }
+                }
+                catch { }
             }
             if (m.Msg == NativeWin32.WM_SYSCOMMAND &&
                 (m.WParam.ToInt32() & 0xFFF0) == NativeWin32.IDM_CONNECTION_SETTINGS)
@@ -3245,9 +3433,29 @@ namespace PaperdanaLauncher
                 return;
             }
             base.WndProc(ref m);
+            if (_isMainWindow && m.Msg == 0x0047 /* WM_WINDOWPOSCHANGED */ &&
+                !_restoringNormal && !_wasMinimized && IsHandleCreated &&
+                !NativeWin32.IsIconic(Handle) && !NativeWin32.IsZoomed(Handle) &&
+                WindowState == FormWindowState.Normal)
+            {
+                CaptureGoodNormalBounds();
+            }
             if (_isMainWindow && m.Msg == 0x0232 /* WM_EXITSIZEMOVE */)
             {
+                bool forceKick = _dragStartedFromMaximized && WindowState == FormWindowState.Normal;
+                _dragStartedFromMaximized = false;
+                _inSizeMove = false;
                 EnsureTitleBarOnScreen();
+                CaptureGoodNormalBounds();
+                if (IsHandleCreated && !IsDisposed)
+                {
+                    try
+                    {
+                        bool kick = forceKick;
+                        BeginInvoke(new Action(delegate { SyncWebViewBoundsAfterMoveSize(kick); }));
+                    }
+                    catch { }
+                }
             }
         }
 
@@ -3542,9 +3750,21 @@ namespace PaperdanaLauncher
                      string.Equals(msgType, "paperdana:win_toggle_maximize", StringComparison.Ordinal) ||
                      string.Equals(msgType, "paperdana:win_close", StringComparison.Ordinal));
 
+                bool isRemoteOriginVerified = !_isRemoteMode;
+                if (_isRemoteMode && !string.IsNullOrEmpty(_verifiedRemoteOrigin) && !string.IsNullOrEmpty(msgSource))
+                {
+                    Uri srcUri;
+                    if (Uri.TryCreate(msgSource, UriKind.Absolute, out srcUri))
+                    {
+                        string srcOrigin = srcUri.GetLeftPart(UriPartial.Authority);
+                        isRemoteOriginVerified = string.Equals(_verifiedRemoteOrigin, srcOrigin, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+
                 bool isTrustedAppSource = !string.IsNullOrEmpty(msgSource) &&
                     IsActiveTargetOrigin(msgSource, _baseUri) &&
-                    !IsCloudflareAccessUrl(msgSource, _baseUri);
+                    !IsCloudflareAccessUrl(msgSource, _baseUri) &&
+                    isRemoteOriginVerified;
 
                 if (!isTrustedAppSource && !isErrorWindowCmd)
                 {
@@ -3599,12 +3819,15 @@ namespace PaperdanaLauncher
 
                 if (string.Equals(msgType, "paperdana:win_drag", StringComparison.Ordinal))
                 {
-                    if (_isMainWindow)
+                    if (_isMainWindow && (Control.MouseButtons & MouseButtons.Left) != 0)
                     {
                         try
                         {
+                            _dragStartedFromMaximized = (WindowState == FormWindowState.Maximized);
+                            Point pt = Control.MousePosition;
+                            IntPtr lParam = new IntPtr(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
                             NativeWin32.ReleaseCapture();
-                            NativeWin32.SendMessage(Handle, (uint)NativeWin32.WM_NCLBUTTONDOWN, (IntPtr)NativeWin32.HTCAPTION, IntPtr.Zero);
+                            NativeWin32.SendMessage(Handle, (uint)NativeWin32.WM_NCLBUTTONDOWN, (IntPtr)NativeWin32.HTCAPTION, lParam);
                         }
                         catch { }
                     }
@@ -3613,12 +3836,14 @@ namespace PaperdanaLauncher
 
                 if (string.Equals(msgType, "paperdana:win_resize_top", StringComparison.Ordinal))
                 {
-                    if (_isMainWindow && WindowState != FormWindowState.Maximized)
+                    if (_isMainWindow && WindowState != FormWindowState.Maximized && (Control.MouseButtons & MouseButtons.Left) != 0)
                     {
                         try
                         {
+                            Point pt = Control.MousePosition;
+                            IntPtr lParam = new IntPtr(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
                             NativeWin32.ReleaseCapture();
-                            NativeWin32.SendMessage(Handle, (uint)NativeWin32.WM_NCLBUTTONDOWN, (IntPtr)NativeWin32.HTTOP, IntPtr.Zero);
+                            NativeWin32.SendMessage(Handle, (uint)NativeWin32.WM_NCLBUTTONDOWN, (IntPtr)NativeWin32.HTTOP, lParam);
                         }
                         catch { }
                     }
@@ -4319,6 +4544,8 @@ namespace PaperdanaLauncher
                 if (probe != null && probe.Kind == RemoteServerProbeKind.VerifiedPaperdana)
                 {
                     _verifiedRemoteOrigin = curOrigin;
+                    NotifyWindowStateToWeb();
+                    NotifyZoomChangedToWeb();
                     TryDispatchAutoLoginToWeb();
                     return;
                 }
@@ -5074,7 +5301,9 @@ namespace PaperdanaLauncher
 
             try
             {
-                Rectangle r = (WindowState == FormWindowState.Normal) ? Bounds : RestoreBounds;
+                Rectangle r = (WindowState == FormWindowState.Normal)
+                    ? Bounds
+                    : (!_lastGoodNormalBounds.IsEmpty ? _lastGoodNormalBounds : RestoreBounds);
                 var payload = new Dictionary<string, object>();
                 payload["left"] = r.Left;
                 payload["top"] = r.Top;
@@ -5083,7 +5312,7 @@ namespace PaperdanaLauncher
                 payload["maximized"] = (WindowState == FormWindowState.Maximized);
                 Directory.CreateDirectory(Path.GetDirectoryName(_boundsPath));
                 string json = new JavaScriptSerializer().Serialize(payload);
-                File.WriteAllText(_boundsPath, json, Encoding.UTF8);
+                ClientTargetStore.AtomicWriteAllText(_boundsPath, json);
             }
             catch { }
 
@@ -6034,6 +6263,32 @@ namespace PaperdanaLauncher
 
             int defaultPort = IsDevSandboxRuntime(appDir) ? 8283 : 8282;
             string singleMutexName = ResolveScopedMutexName("Local\\Paperdana_SingleInstance_Mutex");
+            string startupMutexName = ResolveScopedMutexName("Local\\Paperdana_LauncherStartup_Mutex");
+            Mutex startupMutex = null;
+            bool startupMutexOwned = false;
+            Action releaseStartupMutex = () =>
+            {
+                if (startupMutexOwned && startupMutex != null)
+                {
+                    try { startupMutex.ReleaseMutex(); } catch { }
+                    startupMutexOwned = false;
+                }
+                if (startupMutex != null)
+                {
+                    try { startupMutex.Dispose(); } catch { }
+                    startupMutex = null;
+                }
+            };
+            try
+            {
+                startupMutex = new Mutex(false, startupMutexName);
+                try { startupMutexOwned = startupMutex.WaitOne(8000); }
+                catch (AbandonedMutexException) { startupMutexOwned = true; }
+            }
+            catch { }
+
+            try
+            {
             int existingActivePort = defaultPort;
             bool existingServerHealthy = false;
             try
@@ -6062,6 +6317,7 @@ namespace PaperdanaLauncher
 
                 if (existingServerHealthy)
                 {
+                    releaseStartupMutex();
                     if (!noBrowser) OpenPaperdana("http://localhost:" + existingActivePort, appDir, hostConfigDir, forceApp, forceBrowser, false, "", bypassFocusCheck);
                     return 0;
                 }
@@ -6174,7 +6430,35 @@ namespace PaperdanaLauncher
             int preLaunchPort = ReadPortFile(portFile, defaultPort);
             if (File.Exists(portFile) && IsPortListening(preLaunchPort))
             {
+                releaseStartupMutex();
                 if (!noBrowser) OpenPaperdana("http://localhost:" + preLaunchPort, appDir, hostConfigDir, forceApp, forceBrowser, false, "", bypassFocusCheck);
+                return 0;
+            }
+            bool trayMutexHeld = false;
+            try
+            {
+                bool createdNew = false;
+                using (var checkMutex = new Mutex(false, singleMutexName, out createdNew))
+                {
+                    trayMutexHeld = !createdNew;
+                }
+            }
+            catch { }
+            if (trayMutexHeld)
+            {
+                // 다른 인스턴스의 tray_app.py가 이미 기동 중이면 port/err 파일을 지우지 않고 대기 후 연결한다.
+                int waitPort = defaultPort;
+                for (int i = 0; i < 60; i++)
+                {
+                    waitPort = ReadPortFile(portFile, defaultPort);
+                    if (File.Exists(portFile) && IsPortListening(waitPort))
+                    {
+                        releaseStartupMutex();
+                        if (!noBrowser) OpenPaperdana("http://localhost:" + waitPort, appDir, hostConfigDir, forceApp, forceBrowser, false, "", bypassFocusCheck);
+                        return 0;
+                    }
+                    Thread.Sleep(250);
+                }
                 return 0;
             }
             try { if (File.Exists(portFile)) File.Delete(portFile); } catch { }
@@ -6254,6 +6538,7 @@ namespace PaperdanaLauncher
 
             if (ready)
             {
+                releaseStartupMutex();
                 if (!noBrowser) OpenPaperdana("http://localhost:" + port, appDir, hostConfigDir, forceApp, forceBrowser, false, "", bypassFocusCheck);
                 return 0;
             }
@@ -6266,6 +6551,7 @@ namespace PaperdanaLauncher
             }
             catch { }
 
+            releaseStartupMutex();
             MessageBox.Show(
                 "Paperdana가 응답하지 않아 시작하지 못했습니다." + errDetail,
                 "Paperdana 시작 오류",
@@ -6273,6 +6559,11 @@ namespace PaperdanaLauncher
                 MessageBoxIcon.Error
             );
             return 1;
+            }
+            finally
+            {
+                releaseStartupMutex();
+            }
         }
     }
 }

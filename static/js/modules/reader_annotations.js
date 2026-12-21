@@ -175,8 +175,16 @@
     return parts;
   }
 
+  function safeCssColor(raw, fallback) {
+    const s = String(raw || '').trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+    if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/.test(s)) return s;
+    if (/^var\(--[a-zA-Z0-9_-]+\)$/.test(s)) return s;
+    return fallback;
+  }
+
   function rowHtml(a) {
-    const dot = `<span class="ra-dot" style="background:${esc(a.color || 'var(--text-dim)')}"></span>`;
+    const dot = `<span class="ra-dot" style="background:${safeCssColor(a.color, 'var(--text-dim)')}"></span>`;
     const quote = a.quote && a.quote.trim()
       ? `<span class="ra-quote">${esc(a.quote.trim())}</span>` : '';
     const comment = a.comment && a.comment.trim()

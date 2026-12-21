@@ -446,7 +446,12 @@ def generate_notes_hwpx(paper: Dict[str, Any], notes: str, template_bytes: Optio
                     if "<opf:title/>" in text:
                         text = text.replace("<opf:title/>", f"<opf:title>{escaped_title}</opf:title>")
                     elif "<opf:title>" in text:
-                        text = re.sub(r"<opf:title>.*?</opf:title>", f"<opf:title>{escaped_title}</opf:title>", text)
+                        text = re.sub(
+                            r"<opf:title>.*?</opf:title>",
+                            lambda _m: f"<opf:title>{escaped_title}</opf:title>",
+                            text,
+                            flags=re.DOTALL,
+                        )
                     elif "<opf:metadata>" in text:
                         text = text.replace("<opf:metadata>", f"<opf:metadata><opf:title>{escaped_title}</opf:title>")
                     data = text.encode("utf-8")

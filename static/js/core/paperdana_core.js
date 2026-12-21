@@ -938,6 +938,7 @@
         try {
           const verifiedToken = await activeAuthPromise;
           if (verifiedToken) {
+            delete headers['authorization'];
             headers['Authorization'] = `Bearer ${verifiedToken}`;
             response = await dispatchNativeFetch(retryInput, opts, headers);
           }
@@ -1875,10 +1876,14 @@
     // 1. Basic HTML Escaping for Security
     let text = escapeHtml(String(md || ''));
 
-    // Placeholder token bank to protect code blocks and links from regexes
+    // Placeholder token bank to protect code blocks and links from regexes (FE-15: per-call nonce)
     const tokens = [];
+    const mdNonce = Math.random().toString(36).slice(2, 10);
+    const mdTokenExactRe = new RegExp(`^\\x00MDTOKEN_${mdNonce}_\\d+\\x00$`);
+    const mdTokenCaptureRe = new RegExp(`^(\\x00MDTOKEN_${mdNonce}_\\d+\\x00)$`);
+    const mdTokenRestoreRe = new RegExp(`\\x00MDTOKEN_${mdNonce}_(\\d+)\\x00`, 'g');
     const stashToken = (htmlSnippet) => {
-      const key = `\x00MDTOKEN${tokens.length}\x00`;
+      const key = `\x00MDTOKEN_${mdNonce}_${tokens.length}\x00`;
       tokens.push(htmlSnippet);
       return key;
     };
@@ -2084,7 +2089,7 @@
     const isTableBreakLine = (rawLine) => {
       const t = rawLine.trim();
       if (!t || !t.includes('|')) return true;
-      if (/^\x00MDTOKEN\d+\x00$/.test(t)) return true;
+      if (mdTokenExactRe.test(t)) return true;
       if (/^\s*([-*_])\s*(?:\1\s*){2,}$/.test(t)) return true;
       if (/^#{1,6}\s+/.test(rawLine)) return true;
       if (/^&gt;\s?/.test(rawLine)) return true;
@@ -2132,7 +2137,7 @@
       }
 
       // Fenced Code Block token (standalone block element)
-      const codeBlockMatch = trimmed.match(/^(\x00MDTOKEN\d+\x00)$/);
+      const codeBlockMatch = trimmed.match(mdTokenCaptureRe);
       if (codeBlockMatch) {
         flushCurrentBlock();
         blocks.push(codeBlockMatch[1]);
@@ -2255,7 +2260,7 @@
     let html = blocks.join('\n');
 
     // Restore stashed tokens (code blocks, inline codes, links)
-    html = html.replace(/\x00MDTOKEN(\d+)\x00/g, (_, idx) => tokens[Number(idx)] || '');
+    html = html.replace(mdTokenRestoreRe, (_, idx) => tokens[Number(idx)] || '');
 
     return opts.wrapperClass ? `<div class="${opts.wrapperClass}">${html}</div>` : html;
   }

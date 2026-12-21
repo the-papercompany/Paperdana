@@ -123,10 +123,19 @@ def cleanup_expired_staged_packages() -> int:
 
 def discard_staged_package(token: str) -> bool:
     """Explicitly discards a staged ZIP file when the user cancels the modal."""
+    cur_lib_id = str(get_or_create_library_id() or get_active_library_id() or "").strip()
+    cur_lib_root = str(LIBRARY_ROOT.resolve())
     with _STAGE_LOCK:
-        entry = _STAGED_PACKAGES.pop(token, None)
-    if not entry:
-        return False
+        entry = _STAGED_PACKAGES.get(token)
+        if not entry:
+            return False
+        staged_lib_id = str(entry.get("library_id") or "").strip()
+        staged_lib_root = str(entry.get("library_root") or "").strip()
+        if (staged_lib_id and cur_lib_id and staged_lib_id != cur_lib_id) or (
+            staged_lib_root and staged_lib_root != cur_lib_root
+        ):
+            return False
+        _STAGED_PACKAGES.pop(token, None)
     Path(entry["zip_path"]).unlink(missing_ok=True)
     return True
 

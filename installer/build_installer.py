@@ -154,7 +154,10 @@ def read_app_version() -> str:
     m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', ver_txt)
     if not m:
         raise RuntimeError("app/backend/version.py 에서 __version__ 을 찾을 수 없습니다.")
-    return m.group(1)
+    ver = m.group(1).strip()
+    if not re.match(r"^\d+\.\d+\.\d+$", ver):
+        raise RuntimeError(f"app/backend/version.py 의 __version__ 이 SemVer 형식이 아닙니다: {ver!r}")
+    return ver
 
 
 def read_app_brand() -> dict[str, str]:
@@ -197,18 +200,37 @@ def find_csc_exe() -> Path:
     raise RuntimeError(".NET Framework 4.x csc.exe 컴파일러를 찾을 수 없습니다.")
 
 
+UV_EXE_SHA256 = "7e6349bc24cfc7249f892c41298e4371826a19008c3cbcfe13eacd08ac398470"
+WEBVIEW2_DLL_SHA256S = {
+    "Microsoft.Web.WebView2.Core.dll": "43319abb99f77a74cc7e05c987e8e3dc9029bfd95bb2bbb9eef61c4976998313",
+    "Microsoft.Web.WebView2.WinForms.dll": "ad7fa76950f997368c17e8cc83cbaa2e75f8f9b4e66ad793ced7db82cb66caec",
+    "WebView2Loader.dll": "37996d81f0f3a13e93549f74f722fce25d70b00e93e4a470c34b75d7231bfd1d",
+}
+PBS_ROOT_FILE_SHA256S = {
+    "python.exe": "ef26fdfcf1bb24c3e353cf9232da1b906be1159fbe41430929e98e304a842fb0",
+    "python312.dll": "ab3636ecb7b78d32aa80afc5f848515ac7a7a283925db5d195bc0602680cd205",
+}
+
+
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest().lower()
+
+
 def ensure_uv_binary() -> Path:
-    """고정 버전(`UV_VERSION`)의 uv.exe 를 캐시·반환한다. (공개 빌드 입력 고정)"""
+    """고정 버전(`UV_VERSION`)의 uv.exe 를 캐시·반환한다. (공개 빌드 입력 고정 + 캐시 히트 SHA-256 재검증)"""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cached_uv = CACHE_DIR / f"uv-{UV_VERSION}.exe"
     if cached_uv.is_file():
-        return cached_uv
+        if _file_sha256(cached_uv) == UV_EXE_SHA256:
+            return cached_uv
+        print(f"[!] Cached {cached_uv.name} SHA-256 mismatch — discarding and re-downloading...")
+        cached_uv.unlink(missing_ok=True)
 
-    # 로컬 우회(개발 PC의 기존 캐시 재사용): 버전이 고정값과 정확히 일치해야 함
+    # 로컬 우회(개발 PC의 기존 캐시 재사용): 버전과 SHA-256이 고정값과 정확히 일치해야 함
     local_uv = os.environ.get("PAPERDANA_UV_LOCAL", "").strip()
     if local_uv:
         lp = Path(local_uv)
-        if lp.is_file():
+        if lp.is_file() and _file_sha256(lp) == UV_EXE_SHA256:
             r = subprocess.run([str(lp), "--version"], capture_output=True, text=True, check=False)
             if r.returncode == 0 and r.stdout.strip().startswith(f"uv {UV_VERSION}"):
                 shutil.copy2(lp, cached_uv)
@@ -242,7 +264,10 @@ def ensure_webview2_sdk() -> Path:
     marker = sdk_dir / ".complete"
     expected_names = tuple(WEBVIEW2_SDK_ENTRIES.values())
     if marker.is_file() and all((sdk_dir / name).is_file() for name in expected_names):
-        return sdk_dir
+        if all(_file_sha256(sdk_dir / name) == WEBVIEW2_DLL_SHA256S[name] for name in expected_names):
+            return sdk_dir
+        print(f"[!] Cached WebView2 SDK ({WEBVIEW2_NUGET_VERSION}) SHA-256 mismatch — re-downloading...")
+        shutil.rmtree(sdk_dir, ignore_errors=True)
 
     sdk_dir.mkdir(parents=True, exist_ok=True)
     nupkg_path = sdk_dir / f"microsoft.web.webview2.{WEBVIEW2_NUGET_VERSION}.nupkg"
@@ -325,7 +350,13 @@ def ensure_pbs_runtime() -> Path:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cached = CACHE_DIR / f"python-pbs-{PBS_TAG}"
     if (cached / "python.exe").is_file():
-        return cached
+        if all(
+            (cached / fname).is_file() and _file_sha256(cached / fname) == exp_sha
+            for fname, exp_sha in PBS_ROOT_FILE_SHA256S.items()
+        ):
+            return cached
+        print(f"[!] Cached python-pbs-{PBS_TAG} SHA-256 mismatch — discarding and re-downloading...")
+        shutil.rmtree(cached, ignore_errors=True)
 
     staging = CACHE_DIR / f"python-pbs-{PBS_TAG}.staging"
     tar_path = CACHE_DIR / f"python-pbs-{PBS_TAG}.tar.gz"
@@ -579,16 +610,27 @@ TEXT_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("github_fine_token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
     ("api_secret_key", re.compile(r"\b(?:AIza[0-9A-Za-z\-_]{30,}|sk-[A-Za-z0-9\-_]{20,})\b")),
     ("cloudflare_try_tunnel", re.compile(r"\b[A-Za-z0-9-]+\.trycloudflare\.com\b", re.IGNORECASE)),
+    (
+        "tailscale_magicdns",
+        re.compile(
+            r"(?<![A-Za-z0-9.-])(?!my-pc\.tailnet\.ts\.net\b)(?!tailnet\.ts\.net\b)"
+            r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.ts\.net\b",
+            re.IGNORECASE,
+        ),
+    ),
 )
 
 
 def _scan_text_for_pii(data: bytes) -> tuple[str, int] | None:
-    text = data.decode("utf-8", errors="ignore")
-    for label, pat in TEXT_LEAK_PATTERNS:
-        m = pat.search(text)
-        if m:
-            line_no = text.count("\n", 0, m.start()) + 1
-            return (label, line_no)
+    candidates = [data.decode("utf-8", errors="ignore")]
+    if b"\x00" in data:
+        candidates.append(data.decode("utf-16le", errors="ignore"))
+    for text in candidates:
+        for label, pat in TEXT_LEAK_PATTERNS:
+            m = pat.search(text)
+            if m:
+                line_no = text.count("\n", 0, m.start()) + 1
+                return (label, line_no)
     return None
 
 
@@ -609,9 +651,10 @@ def _build_forbidden_byte_tokens(blocklist_path: Path | None = None) -> list[tup
         tokens.append(("hostname_utf8", hostname.encode("utf-8"), True))
         tokens.append(("hostname_utf16le", hostname.encode("utf-16le"), False))
 
-    workspace_str = str(WORKSPACE_ROOT)
-    tokens.append(("workspace_path_utf8", workspace_str.encode("utf-8"), True))
-    tokens.append(("workspace_path_utf16le", workspace_str.encode("utf-16le"), False))
+    ws_resolved = WORKSPACE_ROOT.resolve()
+    for variant in sorted({str(ws_resolved), ws_resolved.as_posix()}):
+        tokens.append(("workspace_path_utf8", variant.encode("utf-8"), True))
+        tokens.append(("workspace_path_utf16le", variant.encode("utf-16le"), False))
 
     for idx, entry in enumerate(load_private_blocklist(blocklist_path), start=1):
         label = f"private_blocklist_entry_{idx}"
@@ -667,8 +710,8 @@ def verify_payload_zero_pii(zip_path: Path, *, blocklist_path: Path | None = Non
                 leaks.append(f"{info.filename} [{hit}]")
                 continue
             p_info = Path(info.filename)
-            if p_info.suffix.lower() in TEXT_SCAN_SUFFIXES or p_info.name in {"LICENSE", ".gitignore", "Dockerfile"}:
-                if info.filename.startswith("app/") and not info.filename.startswith("app/static/lib/"):
+            if p_info.suffix.lower() in TEXT_SCAN_SUFFIXES or p_info.name in {"LICENSE", ".gitignore", ".dockerignore", "Dockerfile"}:
+                if info.filename.startswith("app/") and not is_vendor_minified:
                     text_hit = _scan_text_for_pii(data)
                     if text_hit:
                         leaks.append(f"{info.filename}:{text_hit[1]} [{text_hit[0]}]")

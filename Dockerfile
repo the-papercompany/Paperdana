@@ -16,16 +16,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# 헬스체크용 curl 설치
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
 # 런타임 필수 의존성 설치 (win32 전용 pystray는 환경 마커로 자동 제외)
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 런타임 본체 복사 (내장 애드온 README.md / CHANGELOG.md 포함)
+# 런타임 본체 복사 (내장 애드온 README.md / CHANGELOG.md 포함, /app은 root 소유 읽기 전용 유지)
 COPY backend/ ./backend/
 COPY static/ ./static/
 COPY LICENSE ./LICENSE
@@ -33,14 +28,14 @@ COPY LICENSE ./LICENSE
 # 비루트 실행 계정 및 앱 폴더(/app)와 분리된 영속 볼륨(/data) 생성
 RUN useradd -m -u 1000 appuser \
     && mkdir -p /data/libraries /data/host_config \
-    && chown -R appuser:appuser /app /data
+    && chown -R appuser:appuser /data
 
 USER appuser
 
 EXPOSE 8282
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://127.0.0.1:8282/api/system/ping || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8282/api/system/ping', timeout=3)" || exit 1
 
 # SEC-05 / D-7: 컨테이너 내부에서는 포트 포워딩 수신을 위해 0.0.0.0으로 바인딩하되,
 # 호스트 노출 범위는 docker-compose.yml의 "127.0.0.1:8282:8282"가 통제합니다.

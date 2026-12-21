@@ -165,22 +165,50 @@ function Stop-PaperdanaServer {
 
     $normalizedRoot = $repoRoot.TrimEnd('\')
     $escapedRoot = [WildcardPattern]::Escape($normalizedRoot)
+    $parentDir = (Split-Path -Parent $repoRoot).TrimEnd('\')
+    $escapedParent = [WildcardPattern]::Escape($parentDir)
+    $escapedBundledPy = [WildcardPattern]::Escape((Join-Path $parentDir "runtime\python"))
+    $isAppSubdir = ((Split-Path -Leaf $repoRoot) -ieq "app")
 
-    # 1. Stop PID recorded in host_config paperdana.pid first
+    # 1. Stop PID recorded in host_config paperdana.pid first (verify process ownership to prevent PID reuse kills)
     $pidFile = Join-Path $hostConfigDir "paperdana.pid"
     if (Test-Path $pidFile) {
         $savedPid = (Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
         if ($savedPid -match "^\d+$") {
-            try { Stop-Process -Id ([int]$savedPid) -Force -ErrorAction SilentlyContinue } catch {}
+            try {
+                $pidInt = [int]$savedPid
+                $procInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $pidInt" -ErrorAction SilentlyContinue
+                $isOwnedPaperdana = $false
+                if ($procInfo) {
+                    $pName = [string]$procInfo.Name
+                    $pExe = [string]$procInfo.ExecutablePath
+                    $pCmd = [string]$procInfo.CommandLine
+                    if (
+                        ($pName -in @("python.exe", "pythonw.exe")) -and
+                        (
+                            $pExe -like "$escapedRoot*" -or
+                            $pCmd -like "*$escapedRoot*" -or
+                            ($isAppSubdir -and $pExe -like "$escapedBundledPy*")
+                        ) -and
+                        (
+                            $pCmd -like "*tray_app.py*" -or
+                            $pCmd -like "*uvicorn*" -or
+                            $pCmd -like "*backend.main*" -or
+                            $pCmd -like "*$escapedRoot*"
+                        )
+                    ) {
+                        $isOwnedPaperdana = $true
+                    }
+                }
+                if ($isOwnedPaperdana) {
+                    Stop-Process -Id $pidInt -Force -ErrorAction SilentlyContinue
+                }
+            } catch {}
         }
         Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
     }
 
     # 2. Terminate tray app, uvicorn, and Paperdana.exe launcher belonging ONLY to this workspace/install
-    $parentDir = (Split-Path -Parent $repoRoot).TrimEnd('\')
-    $escapedParent = [WildcardPattern]::Escape($parentDir)
-    $escapedBundledPy = [WildcardPattern]::Escape((Join-Path $parentDir "runtime\python"))
-    $isAppSubdir = ((Split-Path -Leaf $repoRoot) -ieq "app")
     $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         (
             ($_.Name -in @("python.exe", "pythonw.exe")) -and
@@ -392,21 +420,31 @@ if ($hasGit -and $gitExe) {
     Stop-PaperdanaServer
 
     Write-Host "[*] Pulling latest code via Git..." -ForegroundColor Yellow
+    $gitSucceeded = $false
     if ($Force) {
         if ($gitAuthArgs.Count -gt 0) {
             & $gitExe $gitAuthArgs fetch origin main --prune 2>$null
-            & $gitExe reset --hard FETCH_HEAD 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                & $gitExe reset --hard FETCH_HEAD 2>$null
+                $gitSucceeded = ($LASTEXITCODE -eq 0)
+            }
         } else {
-            & $gitExe reset --hard origin/main 2>$null
+            & $gitExe fetch origin main --prune 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                & $gitExe reset --hard origin/main 2>$null
+                $gitSucceeded = ($LASTEXITCODE -eq 0)
+            }
         }
     } else {
         if ($gitAuthArgs.Count -gt 0) {
             & $gitExe $gitAuthArgs pull origin main
+            $gitSucceeded = ($LASTEXITCODE -eq 0)
         } else {
             & $gitExe pull origin main
+            $gitSucceeded = ($LASTEXITCODE -eq 0)
         }
     }
-    if ($LASTEXITCODE -eq 0) {
+    if ($gitSucceeded) {
         Write-Host "[+] Git update completed successfully!" -ForegroundColor Green
         Start-PaperdanaServer
         exit 0
@@ -460,7 +498,8 @@ $rawVersionUrl = "https://raw.githubusercontent.com/$updateRepo/main/backend/ver
 $remotePyText = $null
 try {
     if ($token) {
-        $remotePyText = & curl.exe -s -L -H "Authorization: Bearer $token" -H "Cache-Control: no-cache, no-store, must-revalidate" -H "Pragma: no-cache" $rawVersionUrl
+        $curlVerCfg = "header = `"Authorization: Bearer $token`"`nheader = `"Cache-Control: no-cache, no-store, must-revalidate`"`nheader = `"Pragma: no-cache`""
+        $remotePyText = $curlVerCfg | & curl.exe -s -L -K - $rawVersionUrl
     } else {
         $remotePyText = & curl.exe -s -L -H "Cache-Control: no-cache, no-store, must-revalidate" -H "Pragma: no-cache" $rawVersionUrl
     }
@@ -518,11 +557,11 @@ if ($isOfficialSetupInstall) {
                 $r2Diff = Compare-VersionTuple $localInfo $r2Info
                 if ($r2Diff -lt 0) {
                     Write-Host "[✓] Official Setup version (v$r2Ver) is not newer than local (v$($localInfo.Version)). Skipping." -ForegroundColor Green
-                    Start-PaperdanaServer
+                    if ($Force -or ($WaitPid -gt 0)) { Start-PaperdanaServer }
                     exit 0
                 } elseif ($r2Diff -eq 0 -and -not $Force) {
                     Write-Host "[✓] You are already on the latest official version (v$r2Ver)." -ForegroundColor Green
-                    Start-PaperdanaServer
+                    if ($WaitPid -gt 0) { Start-PaperdanaServer }
                     exit 0
                 }
                 $r2Proceed = $true
@@ -617,11 +656,11 @@ if (-not $downloadSuccess -and ($updateRepo -ieq "the-papercompany/Paperdana")) 
                     $r2Diff = Compare-VersionTuple $localInfo $r2Info
                     if ($r2Diff -lt 0) {
                         Write-Host "[✓] R2 version (v$r2Ver) is not newer than local (v$($localInfo.Version)). Skipping downgrade." -ForegroundColor Green
-                        Start-PaperdanaServer
+                        if ($Force -or ($WaitPid -gt 0)) { Start-PaperdanaServer }
                         exit 0
                     } elseif ($r2Diff -eq 0 -and -not $Force) {
                         Write-Host "[✓] You are already on the latest R2 version (v$r2Ver)." -ForegroundColor Green
-                        Start-PaperdanaServer
+                        if ($WaitPid -gt 0) { Start-PaperdanaServer }
                         exit 0
                     }
                     $r2Proceed = $true
@@ -692,7 +731,8 @@ if (-not $downloadSuccess) {
         Save-GithubToken $token | Out-Null
 
         $apiZipUrl = "https://api.github.com/repos/$updateRepo/zipball/main"
-        $code = & curl.exe -s -L -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" -o $tempZip -w "%{http_code}" $apiZipUrl
+        $curlRetryCfg = "header = `"Authorization: Bearer $token`"`nheader = `"Accept: application/vnd.github+json`""
+        $code = $curlRetryCfg | & curl.exe -s -L -K - -o $tempZip -w "%{http_code}" $apiZipUrl
         if ($code -eq "200" -and (Test-Path $tempZip) -and ((Get-Item $tempZip).Length -gt 1000)) {
             $downloadSuccess = $true
         }
@@ -720,12 +760,48 @@ Stop-PaperdanaServer
 Write-Host "[*] Extracting and verifying update package..." -ForegroundColor Yellow
 New-Item -ItemType Directory -Path $tempExtract | Out-Null
 
-# M-14: zip 유효성 사전 검증 및 압축 해제
+# M-14 + BE-10: zip 유효성·Zip Slip 사전 검증 및 압축 해제
+$zipSlipViolation = $false
 try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [System.IO.Compression.ZipFile]::ExtractToDirectory($tempZip, $tempExtract)
+    $extractRootFull = [System.IO.Path]::GetFullPath($tempExtract)
+    if (-not $extractRootFull.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
+        $extractRootFull = $extractRootFull + [System.IO.Path]::DirectorySeparatorChar
+    }
+    $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($tempZip)
+    try {
+        foreach ($entry in $zipArchive.Entries) {
+            $relEntry = $entry.FullName -replace '/', '\'
+            $destPath = [System.IO.Path]::GetFullPath((Join-Path $extractRootFull $relEntry))
+            if (-not $destPath.StartsWith($extractRootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $zipSlipViolation = $true
+                throw "Zip Slip 경로 탈출 엔트리 감지: $($entry.FullName)"
+            }
+            if ($entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('\')) {
+                if (-not (Test-Path $destPath)) { New-Item -ItemType Directory -Force -Path $destPath | Out-Null }
+            } else {
+                $destParent = Split-Path -Parent $destPath
+                if ($destParent -and -not (Test-Path $destParent)) {
+                    New-Item -ItemType Directory -Force -Path $destParent | Out-Null
+                }
+                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destPath, $true)
+            }
+        }
+    } finally {
+        $zipArchive.Dispose()
+    }
 } catch {
-    # .NET 해제 실패 시 tar.exe 폴백 시도
+    if ($zipSlipViolation) {
+        Write-Host "[!] 보안 오류: $($_.Exception.Message)" -ForegroundColor Red
+        if (Test-Path $tempExtract) { Remove-Item -Recurse -Force $tempExtract -ErrorAction SilentlyContinue }
+        if (Test-Path $tempZip) { Remove-Item -Force $tempZip -ErrorAction SilentlyContinue }
+        Start-PaperdanaServer
+        if (-not $Force) { Read-Host "창을 닫으려면 Enter를 누르세요..." }
+        exit 1
+    }
+    # .NET 해제 실패 시 잔여물을 초기화한 뒤 tar.exe 폴백 시도
+    if (Test-Path $tempExtract) { Remove-Item -Recurse -Force $tempExtract -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Force -Path $tempExtract | Out-Null
     tar.exe -xf $tempZip -C $tempExtract 2>$null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "[!] 업데이트 파일이 손상되었거나 올바른 ZIP 형식이 아닙니다: $($_.Exception.Message)" -ForegroundColor Red
@@ -799,21 +875,76 @@ Write-Host "[*] 프로그램 파일을 업데이트하는 중입니다 (서재 �
 $runtimeWhitelistDirs = @("backend", "static", "scripts")
 $runtimeWhitelistFiles = @("requirements.txt", "LICENSE", "README.md")
 
-foreach ($dirName in $runtimeWhitelistDirs) {
-    $srcDir = Join-Path $extractedRoot.FullName $dirName
-    $dstDir = Join-Path $repoRoot $dirName
-    if (Test-Path $srcDir) {
-        if (Test-Path $dstDir) {
-            Remove-Item -Path $dstDir -Recurse -Force -ErrorAction SilentlyContinue
+$swappedDirs = @()
+$swappedFiles = @()
+try {
+    foreach ($dirName in $runtimeWhitelistDirs) {
+        $srcDir = Join-Path $extractedRoot.FullName $dirName
+        $dstDir = Join-Path $repoRoot $dirName
+        $bakDir = "$dstDir.update_bak"
+        if (Test-Path $srcDir) {
+            if (Test-Path $bakDir) {
+                Remove-Item -Path $bakDir -Recurse -Force -ErrorAction Stop
+            }
+            $hadDst = Test-Path $dstDir
+            if ($hadDst) {
+                Move-Item -Path $dstDir -Destination $bakDir -Force -ErrorAction Stop
+            }
+            $swappedDirs += @{ Dst = $dstDir; Bak = $bakDir; HadDst = $hadDst }
+            Copy-Item -Path $srcDir -Destination $dstDir -Recurse -Force -ErrorAction Stop
         }
-        Copy-Item -Path $srcDir -Destination $dstDir -Recurse -Force
     }
+    foreach ($fileName in $runtimeWhitelistFiles) {
+        $srcFile = Join-Path $extractedRoot.FullName $fileName
+        $dstFile = Join-Path $repoRoot $fileName
+        $bakFile = "$dstFile.update_bak"
+        if (Test-Path $srcFile) {
+            if (Test-Path $bakFile) {
+                Remove-Item -Path $bakFile -Force -ErrorAction Stop
+            }
+            $hadDst = Test-Path $dstFile
+            if ($hadDst) {
+                Copy-Item -Path $dstFile -Destination $bakFile -Force -ErrorAction Stop
+            }
+            $swappedFiles += @{ Dst = $dstFile; Bak = $bakFile; HadDst = $hadDst }
+            Copy-Item -Path $srcFile -Destination $dstFile -Force -ErrorAction Stop
+        }
+    }
+} catch {
+    Write-Host "[!] 업데이트 파일 적용 중 오류가 발생하여 이전 상태로 자동 롤백합니다: $($_.Exception.Message)" -ForegroundColor Red
+    for ($i = $swappedFiles.Count - 1; $i -ge 0; $i--) {
+        $item = $swappedFiles[$i]
+        try {
+            if ($item.HadDst -and (Test-Path $item.Bak)) {
+                Move-Item -Path $item.Bak -Destination $item.Dst -Force -ErrorAction SilentlyContinue
+            } elseif (-not $item.HadDst -and (Test-Path $item.Dst)) {
+                Remove-Item -Path $item.Dst -Force -ErrorAction SilentlyContinue
+            }
+        } catch {}
+    }
+    for ($i = $swappedDirs.Count - 1; $i -ge 0; $i--) {
+        $item = $swappedDirs[$i]
+        try {
+            if (Test-Path $item.Dst) {
+                Remove-Item -Path $item.Dst -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            if ($item.HadDst -and (Test-Path $item.Bak)) {
+                Move-Item -Path $item.Bak -Destination $item.Dst -Force -ErrorAction SilentlyContinue
+            }
+        } catch {}
+    }
+    Remove-Item -Recurse -Force $tempExtract -ErrorAction SilentlyContinue
+    Remove-Item -Force $tempZip -ErrorAction SilentlyContinue
+    Start-PaperdanaServer
+    if (-not $Force) { Read-Host "창을 닫으려면 Enter를 누르세요..." }
+    exit 1
 }
-foreach ($fileName in $runtimeWhitelistFiles) {
-    $srcFile = Join-Path $extractedRoot.FullName $fileName
-    if (Test-Path $srcFile) {
-        Copy-Item -Path $srcFile -Destination (Join-Path $repoRoot $fileName) -Force
-    }
+# 성공 확정 후 임시 .update_bak 정리
+foreach ($item in $swappedDirs) {
+    if (Test-Path $item.Bak) { Remove-Item -Path $item.Bak -Recurse -Force -ErrorAction SilentlyContinue }
+}
+foreach ($item in $swappedFiles) {
+    if (Test-Path $item.Bak) { Remove-Item -Path $item.Bak -Force -ErrorAction SilentlyContinue }
 }
 # 이전 ZIP 업데이트로 app/ 내부에 오염되었을 수 있는 비런타임 폴더 정리
 foreach ($staleDir in @("installer", ".github")) {

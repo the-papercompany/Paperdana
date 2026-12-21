@@ -179,20 +179,34 @@ class _Settings:
 
     def set(self, key: str, value: str) -> None:
         """이름이 secret_ 으로 시작하면 비밀 값(화면에 가린 값만)."""
-        from backend.addons.registry import _all_settings, _save_all_settings
-        all_settings = dict(_all_settings())
-        cur = dict(all_settings.get(self._id) or {})
-        cur[str(key)] = str(value)
-        all_settings[self._id] = cur
-        _save_all_settings(all_settings)
+        from backend.server_config import update_server_config
+        aid = self._id
+        k = str(key)
+        v = str(value)
+
+        def _mutate(cfg: Dict[str, Any]) -> Dict[str, Any]:
+            all_settings = dict(cfg.get("addon_settings") or {})
+            cur = dict(all_settings.get(aid) or {})
+            cur[k] = v
+            all_settings[aid] = cur
+            return {"addon_settings": all_settings}
+
+        update_server_config(_mutate)
 
     def delete(self, key: str) -> None:
-        from backend.addons.registry import _all_settings, _save_all_settings
-        all_settings = dict(_all_settings())
-        cur = dict(all_settings.get(self._id) or {})
-        if cur.pop(str(key), None) is not None:
-            all_settings[self._id] = cur
-            _save_all_settings(all_settings)
+        from backend.server_config import update_server_config
+        aid = self._id
+        k = str(key)
+
+        def _mutate(cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            all_settings = dict(cfg.get("addon_settings") or {})
+            cur = dict(all_settings.get(aid) or {})
+            if cur.pop(k, None) is None:
+                return None
+            all_settings[aid] = cur
+            return {"addon_settings": all_settings}
+
+        update_server_config(_mutate)
 
 
 # ── 논문 · 파일 · 색인 ────────────────────────────────────────────────────────
@@ -427,7 +441,10 @@ class _Jobs:
         job_meta = dict(meta or {})
         if not job_meta.get("library_id"):
             try:
-                job_meta["library_id"] = captured_rt.library_id or snap.library_id or get_or_create_library_id(snap.root)
+                resolved_lid = captured_rt.library_id or snap.library_id or get_or_create_library_id(snap.root)
+                job_meta["library_id"] = resolved_lid
+                if resolved_lid and not captured_rt.library_id:
+                    captured_rt.library_id = resolved_lid
             except Exception as e:
                 self._sdk.logger.debug("[Sdk.jobs] library_id meta resolution skipped: %s", e)
         target_lib_id = str(job_meta.get("library_id") or "").strip()
@@ -520,5 +537,5 @@ class Sdk:
         d = self.library_dir(create=False)
         if d.exists():
             shutil.rmtree(d, ignore_errors=True)
-            return True
+            return not d.exists()
         return False

@@ -1448,7 +1448,7 @@ def is_library_setup_completed() -> bool:
 def ensure_library_structure(root: Optional[Path] = None) -> None:
     _context.ensure_structure(root)
 
-def switch_active_library(new_path: Path) -> Path:
+def switch_active_library(new_path: Path, *, exclude_client_id: str = "") -> Path:
     prev = live_snapshot()
     res = _context.switch(new_path)
     bind_request_snapshot()
@@ -1458,18 +1458,7 @@ def switch_active_library(new_path: Path) -> Path:
         rt = runtime_manager.get_or_create_for_snapshot(curr, library_id=curr.library_id)
         bind_request_runtime(rt)
         if curr.root.resolve() != prev.root.resolve():
-            prev_rt = runtime_manager.get_by_root(prev.root)
-            has_peers = bool(prev_rt and prev_rt.has_active_other_clients())
-            if not has_peers:
-                try:
-                    from backend.addons.sdk import cancel_running_jobs_for_library
-                    cancel_running_jobs_for_library(
-                        (prev_rt.library_id if prev_rt else prev.library_id) or None,
-                        reason="활성 서재가 전환되어 작업이 중지되었습니다.",
-                    )
-                except Exception as cancel_err:
-                    logger.debug("[Config] Addon job cancellation on library switch skipped: %s", cancel_err)
-                runtime_manager.unmount_by_root(prev.root, force=True)
+            runtime_manager.unmount_if_no_active_peers(prev.root, exclude_client_id=exclude_client_id)
     except Exception as e:
         logger.debug("[Config] Runtime bind on library switch skipped: %s", e)
     return res

@@ -302,13 +302,20 @@ class LibraryRuntimeManager:
                 finally:
                     rt.mount_initialized = True
 
-    def _has_running_addon_jobs(self, library_id: str) -> bool:
-        if not library_id:
+    def _has_running_addon_jobs(self, library_id: str, root: Optional[Path] = None) -> bool:
+        lid = str(library_id or "").strip()
+        if not lid and root is not None:
+            try:
+                from backend.config import get_library_id
+                lid = str(get_library_id(root) or "").strip()
+            except Exception:
+                lid = ""
+        if not lid:
             return False
         try:
             from backend.addons.sdk import has_running_jobs_for_library
 
-            return has_running_jobs_for_library(library_id)
+            return has_running_jobs_for_library(lid)
         except Exception:
             return False
 
@@ -326,7 +333,7 @@ class LibraryRuntimeManager:
         for k, rt in self._runtimes.items():
             if k in (exclude_key, default_key):
                 continue
-            if self._has_running_addon_jobs(rt.library_id):
+            if self._has_running_addon_jobs(rt.library_id, rt.root):
                 continue
             candidates.append((rt.last_accessed_mono, k, rt))
         if not candidates:
@@ -386,7 +393,7 @@ class LibraryRuntimeManager:
             if not force:
                 if key == self._default_root_key():
                     return False
-                if self._has_running_addon_jobs(rt.library_id):
+                if self._has_running_addon_jobs(rt.library_id, rt.root):
                     return False
             self._cleanup_and_remove_runtime_locked(key, rt, skip_io=skip_io)
             return True
@@ -406,7 +413,7 @@ class LibraryRuntimeManager:
                 return False
             if key == self._default_root_key():
                 return False
-            if self._has_running_addon_jobs(rt.library_id):
+            if self._has_running_addon_jobs(rt.library_id, rt.root):
                 return False
             if rt.has_active_other_clients(exclude_client_id=exclude_client_id, window_sec=window_sec):
                 return False

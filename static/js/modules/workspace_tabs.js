@@ -945,7 +945,14 @@
       }
       const prevActiveTabId = activeTabId;
       activeTabId = target.id;
-      const applied = await applyTabToWorkspace(target);
+      let applied;
+      try {
+        applied = await applyTabToWorkspace(target);
+      } catch (applyErr) {
+        activeTabId = prevActiveTabId;
+        renderTabBar();
+        throw applyErr;
+      }
       if (applied === false) {
         activeTabId = prevActiveTabId;
         renderTabBar();
@@ -1060,11 +1067,12 @@
           const flushed = await flushBeforeLeavingActiveTab();
           if (!flushed) return false;
         }
+        const wentBack = await goBack();
         if (typeof global.evictReaderFrame === 'function') global.evictReaderFrame(pid);
         try {
           global.dispatchEvent(new CustomEvent('paperdana:reader_close', { detail: { paper: { id: pid } } }));
         } catch (_) { }
-        return goBack();
+        return wentBack;
       }
       if (canGoBack()) {
         return goBack();
@@ -1217,10 +1225,20 @@
     const pid = Number(paperId);
     if (!Number.isFinite(pid) || pid <= 0) return;
 
+    const hadReaderTab = tabs.some(t => t.view === 'reader' && t.reader && Number(t.reader.paperId) === pid);
     const matchingIds = tabs
       .filter(t => (t.view === 'reader' && t.reader && Number(t.reader.paperId) === pid)
         || (t.view === 'detail' && t.detail && Number(t.detail.paperId) === pid))
       .map(t => t.id);
+
+    if (typeof global.evictReaderFrame === 'function') {
+      global.evictReaderFrame(pid);
+    }
+    if (hadReaderTab) {
+      try {
+        global.dispatchEvent(new CustomEvent('paperdana:reader_close', { detail: { paper: { id: pid } } }));
+      } catch (_) { }
+    }
 
     if (!matchingIds.length) return;
 
@@ -1509,7 +1527,12 @@
     }
     if (h === '#addons') return { view: 'addons' };
     if (h.startsWith('#addon-')) {
-      const aid = decodeURIComponent(h.replace('#addon-', '').trim());
+      let aid = '';
+      try {
+        aid = decodeURIComponent(h.replace('#addon-', '').trim());
+      } catch (_) {
+        aid = '';
+      }
       if (aid) return { view: 'addon_page', addonPage: { addonId: aid } };
     }
     if (h.startsWith('#help')) {
@@ -2011,6 +2034,12 @@
     const targets = tabs.filter(t => t.id !== keepTabId).map(t => t.id);
     if (!targets.length) return;
 
+    // FE-17: 대상 탭을 먼저 활성화해 루프 중 불필요한 중간 탭 연쇄 활성화를 방지
+    if (activeTabId !== keepTabId) {
+      const switched = await activateTab(keepTabId);
+      if (!switched) return;
+    }
+
     let skippedDirty = 0;
     for (const tid of targets) {
       const t = tabs.find(x => x.id === tid);
@@ -2356,6 +2385,7 @@
       window.removeEventListener('pointermove', onDragMove);
       window.removeEventListener('pointerup', onDragEnd);
       window.removeEventListener('pointercancel', onDragEnd);
+      window.removeEventListener('blur', onDragEnd);
       clearDropMarkers();
       if (ds.started) {
         suppressNextTabClick = true;
@@ -2378,6 +2408,7 @@
         window.addEventListener('pointermove', onDragMove);
         window.addEventListener('pointerup', onDragEnd);
         window.addEventListener('pointercancel', onDragEnd);
+        window.addEventListener('blur', onDragEnd);
       });
 
       strip.addEventListener('click', (e) => {

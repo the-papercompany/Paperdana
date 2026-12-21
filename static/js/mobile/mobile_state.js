@@ -821,7 +821,7 @@
       return;
     }
     const a = document.createElement('a');
-    a.href = dlUrl;
+    a.href = (typeof Core.withLibParam === 'function') ? Core.withLibParam(dlUrl) : dlUrl;
     a.download = fallbackFilename;
     a.rel = 'noopener noreferrer';
     document.body.appendChild(a);

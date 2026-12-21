@@ -323,6 +323,29 @@ let readerNotesActiveTab = 'paper'; // 'paper' | 'collection'
 let readerActiveColId = null;
 let readerColNotesCache = {};
 
+function isBlockingNotesSaveResult(res) {
+  return res === 'conflict' || res === 'cancelled' || res === 'error' || res === 'library_mismatch';
+}
+
+function syncReaderCollectionNotesFromExternal(colId, newNotes, options = null) {
+  const cid = Number(colId);
+  if (!Number.isFinite(cid) || cid <= 0) return;
+  const text = typeof newNotes === 'string' ? newNotes : '';
+  readerColNotesCache[cid] = text;
+  const cacheOnly = !!(options && options.cacheOnly);
+  if (cacheOnly) return;
+  if (readerNotesActiveTab === 'collection'
+    && Number(readerActiveColId) === cid
+    && typeof dom !== 'undefined' && dom && dom.readerNotesTextarea) {
+    dom.readerNotesTextarea.value = text;
+    readerNotesDirty = false;
+    if (typeof renderReaderNotesPreview === 'function') {
+      renderReaderNotesPreview();
+    }
+  }
+}
+window.syncReaderCollectionNotesFromExternal = syncReaderCollectionNotesFromExternal;
+
 async function ensureFullPaperLoaded(paperOrId) {
   if (!paperOrId) return null;
   const paperId = (typeof paperOrId === 'object' && paperOrId !== null) ? paperOrId.id : paperOrId;
@@ -693,7 +716,11 @@ function setupReaderNotesTabStrip(paper, preferredTab = null, preferredColId = n
 
         if (readerNotesActiveTab === 'collection' && readerActiveColId && readerNotesDirty
           && (!window.PaperdanaCore || typeof window.PaperdanaCore.hasCapability !== 'function' || window.PaperdanaCore.hasCapability('edit_notes'))) {
-          await saveReaderCollectionNotesImmediate(readerActiveColId);
+          const saveRes = await saveReaderCollectionNotesImmediate(readerActiveColId);
+          if (isBlockingNotesSaveResult(saveRes)) {
+            if (colSelect) colSelect.value = String(readerActiveColId);
+            return;
+          }
         }
 
         readerActiveColId = newColId;
@@ -727,13 +754,14 @@ async function switchReaderNotesTab(targetTab) {
   const canEditNotes = (!window.PaperdanaCore || typeof window.PaperdanaCore.hasCapability !== 'function' || window.PaperdanaCore.hasCapability('edit_notes'));
 
   if (targetTab === 'collection') {
-    if (!readerActiveColId) return;
+    if (!readerActiveColId) return false;
     if (readerNotesDebounceTimer) {
       clearTimeout(readerNotesDebounceTimer);
       readerNotesDebounceTimer = null;
     }
     if (readerNotesDirty && canEditNotes) {
-      await saveReaderNotesImmediate();
+      const saveRes = await saveReaderNotesImmediate();
+      if (isBlockingNotesSaveResult(saveRes)) return false;
     }
 
     readerNotesActiveTab = 'collection';
@@ -748,7 +776,8 @@ async function switchReaderNotesTab(targetTab) {
       readerNotesDebounceTimer = null;
     }
     if (readerNotesDirty && canEditNotes) {
-      await saveReaderCollectionNotesImmediate();
+      const saveRes = await saveReaderCollectionNotesImmediate();
+      if (isBlockingNotesSaveResult(saveRes)) return false;
     }
 
     readerNotesActiveTab = 'paper';
@@ -790,8 +819,16 @@ async function saveReaderCollectionNotesImmediate(targetColId = null, force = fa
     });
     if (!res.ok) throw new Error('Collection notes save failed');
 
+    let stillDirtyAfterSave = false;
     if (!targetColId || Number(targetColId) === Number(readerActiveColId)) {
-      readerNotesDirty = false;
+      const currentVal = (readerNotesActiveTab === 'collection' && dom.readerNotesTextarea)
+        ? dom.readerNotesTextarea.value
+        : newNotes;
+      if (currentVal === newNotes) {
+        readerNotesDirty = false;
+      } else {
+        stillDirtyAfterSave = true;
+      }
     }
     readerColNotesCache[colId] = newNotes;
     const col = (state.collections || []).find(c => c.id === colId);
@@ -803,7 +840,7 @@ async function saveReaderCollectionNotesImmediate(targetColId = null, force = fa
       window.syncCollectionDetailNotesFromExternal(colId, newNotes);
     }
 
-    if (typeof window.setNotesSavedStatus === 'function') {
+    if (!stillDirtyAfterSave && typeof window.setNotesSavedStatus === 'function') {
       window.setNotesSavedStatus(dom.readerNotesSavedStatus, 'saved', '저장됨');
     }
     // RFC-2026-ADDON-003: Notify add-on listeners on save
@@ -1046,7 +1083,9 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
       clearTimeout(readerNotesDebounceTimer);
       readerNotesDebounceTimer = null;
     }
-    try { await saveCurrentReaderActiveNotesImmediate(); } catch (_) { }
+    let saveRes = 'error';
+    try { saveRes = await saveCurrentReaderActiveNotesImmediate(); } catch (_) { }
+    if (isBlockingNotesSaveResult(saveRes)) return false;
   }
 
   const openSeq = ++readerOpenSeq;
@@ -1393,22 +1432,24 @@ function _discardReaderUnsavedAndResolve(ctx) {
   }
 }
 
-function _saveReaderUnsavedAndClose(ctx) {
+async function _saveReaderUnsavedAndClose(ctx) {
   unsavedModalTargetContext = null;
   if (ctx && ctx.paperId) {
     const targetEntry = readerFramePool.get(Number(ctx.paperId));
     if (targetEntry) {
+      if (isEntryActive(targetEntry)) {
+        const saveRes = await saveCurrentReaderActiveNotesImmediate();
+        if (isBlockingNotesSaveResult(saveRes)) return;
+      }
       targetEntry.pendingCloseTabId = ctx.tabId || null;
       targetEntry.isSavingAnnotations = true;
-      if (isEntryActive(targetEntry)) {
-        saveCurrentReaderActiveNotesImmediate();
-      }
       triggerPdfSaveFromViewer(targetEntry.iframe);
       return;
     }
   }
+  const saveRes = await saveCurrentReaderActiveNotesImmediate();
+  if (isBlockingNotesSaveResult(saveRes)) return;
   pendingCloseReaderAfterSave = true;
-  saveCurrentReaderActiveNotesImmediate();
   triggerPdfSaveFromViewer();
 }
 
@@ -1484,6 +1525,9 @@ async function closeReaderModal() {
     readerNotesDebounceTimer = null;
   }
   const saveResult = await saveCurrentReaderActiveNotesImmediate();
+  if (isBlockingNotesSaveResult(saveResult)) {
+    return false;
+  }
 
   // Ensure detail view notes and state are refreshed immediately
   if (currentReaderPaper && state.selectedPaper && state.selectedPaper.id === currentReaderPaper.id) {
@@ -1733,8 +1777,14 @@ async function saveReaderNotesImmediate(force = false, snapshotOverride = null) 
 
   // Guard 3: Content equality check
   if (targetPaper.notes === newNotes && !force) {
-    if (currentReaderPaper && currentReaderPaper.id === paperId) {
-      readerNotesDirty = false;
+    let stillDirtyAfterSave = false;
+    if (currentReaderPaper && currentReaderPaper.id === paperId && readerNotesActiveTab === 'paper') {
+      const currentVal = dom.readerNotesTextarea ? dom.readerNotesTextarea.value : newNotes;
+      if (currentVal === newNotes) {
+        readerNotesDirty = false;
+      } else {
+        stillDirtyAfterSave = true;
+      }
     }
     return 'clean';
   }
@@ -1840,8 +1890,14 @@ async function saveReaderNotesImmediate(force = false, snapshotOverride = null) 
       has_notes: !!newNotes.trim(),
     });
 
-    if (currentReaderPaper && currentReaderPaper.id === paperId) {
-      readerNotesDirty = false;
+    let stillDirtyAfterSave = false;
+    if (currentReaderPaper && currentReaderPaper.id === paperId && readerNotesActiveTab === 'paper') {
+      const currentVal = dom.readerNotesTextarea ? dom.readerNotesTextarea.value : newNotes;
+      if (currentVal === newNotes) {
+        readerNotesDirty = false;
+      } else {
+        stillDirtyAfterSave = true;
+      }
     }
     if (state.selectedPaper && state.selectedPaper.id === paperId) {
       state.selectedPaper.notes = newNotes;
@@ -1879,7 +1935,7 @@ async function saveReaderNotesImmediate(force = false, snapshotOverride = null) 
       }));
     } catch (e) { }
 
-    if (currentReaderPaper && currentReaderPaper.id === paperId) {
+    if (!stillDirtyAfterSave && currentReaderPaper && currentReaderPaper.id === paperId) {
       if (typeof window.setNotesSavedStatus === 'function') {
         if (isMassDeletion) {
           window.setNotesSavedStatus(dom.readerNotesSavedStatus, 'saved', {
@@ -3282,11 +3338,9 @@ function initReaderListenersOnce() {
   window.addEventListener('message', (event) => {
     if (event.origin !== window.location.origin) return;
     if (!event.data || typeof event.data !== 'object') return;
-    const sourceEntry = findFrameEntryByWindow(event.source)
-      || (event.data.paperId ? readerFramePool.get(Number(event.data.paperId)) : null);
-    const isActiveSource = sourceEntry
-      ? isEntryActive(sourceEntry)
-      : (isPdfReaderActive() && currentReaderPaper && Number(currentReaderPaper.id) === Number(event.data.paperId));
+    const sourceEntry = findFrameEntryByWindow(event.source);
+    if (!sourceEntry) return;
+    const isActiveSource = isEntryActive(sourceEntry);
 
     if (event.data.type === 'paperdana:pdf_saving') {
       const savingPaperId = Number(event.data.paperId || (sourceEntry && sourceEntry.paperId));

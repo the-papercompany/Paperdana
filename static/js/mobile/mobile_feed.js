@@ -836,19 +836,42 @@
         const data = await res.json();
         lastMobileCheckTime = Date.now();
 
-        const curLibId = state.activeLibraryId || localStorage.getItem('paperdana_active_lib_id') || '';
-        const isEditing = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA');
+        const curLibId = state.activeLibraryId
+          || (Core && typeof Core.getStoredActiveLibraryId === 'function' ? Core.getStoredActiveLibraryId() : '')
+          || localStorage.getItem('paperdana_active_lib_id')
+          || '';
+        const mobNotesInput = document.getElementById('mobileDetailNotesInput');
+        const isEditingMobNotes = Boolean(mobNotesInput && !mobNotesInput.classList.contains('hidden'));
+        const isEditing = isEditingMobNotes || Boolean(document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA'));
         const isPdfOpen = el.pdfViewerModal && !el.pdfViewerModal.classList.contains('closed');
         const editMetaView = document.getElementById('mobileEditMetaView');
         const isEditMetaOpen = editMetaView && !editMetaView.classList.contains('closed');
 
         if (!curLibId && data.library_id) {
           state.activeLibraryId = data.library_id;
-          try { localStorage.setItem('paperdana_active_lib_id', data.library_id); } catch (_) {}
+          if (Core && typeof Core.setStoredActiveLibraryId === 'function') {
+            Core.setStoredActiveLibraryId(data.library_id);
+          } else {
+            try { sessionStorage.setItem('paperdana_tab_lib_id', data.library_id); } catch (_) {}
+            try { localStorage.setItem('paperdana_active_lib_id', data.library_id); } catch (_) {}
+          }
         } else if (data.library_id && curLibId && data.library_id !== curLibId) {
           if (!isEditing && !isPdfOpen && !isEditMetaOpen) {
             state.activeLibraryId = data.library_id;
-            try { localStorage.setItem('paperdana_active_lib_id', data.library_id); } catch (_) {}
+            if (Core && typeof Core.setStoredActiveLibraryId === 'function') {
+              Core.setStoredActiveLibraryId(data.library_id);
+            } else {
+              try { sessionStorage.setItem('paperdana_tab_lib_id', data.library_id); } catch (_) {}
+              try { localStorage.setItem('paperdana_active_lib_id', data.library_id); } catch (_) {}
+            }
+            try {
+              const nextUrl = new URL(global.location.href);
+              if (nextUrl.searchParams.has('lib')) {
+                nextUrl.searchParams.delete('lib');
+                global.location.replace(nextUrl.toString());
+                return;
+              }
+            } catch (_) {}
             global.location.reload();
             return;
           }

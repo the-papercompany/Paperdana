@@ -93,8 +93,14 @@ def detect_vault_conflicts(vault_root: Optional[Path] = None) -> Dict[str, Any]:
         if db_file.exists():
             import sqlite3
             from contextlib import closing
+            from backend.db.connection import to_sqlite_uri
             try:
-                with closing(sqlite3.connect(str(db_file))) as conn:
+                try:
+                    ro_conn = sqlite3.connect(to_sqlite_uri(db_file, mode="ro"), uri=True, timeout=5.0)
+                except sqlite3.OperationalError:
+                    ro_conn = sqlite3.connect(str(db_file), timeout=5.0)
+                    ro_conn.execute("PRAGMA query_only = ON;")
+                with closing(ro_conn) as conn:
                     cur = conn.cursor()
                     cur.execute("SELECT filename FROM papers WHERE is_deleted = 1")
                     deleted_filenames = {row[0] for row in cur.fetchall() if row[0]}

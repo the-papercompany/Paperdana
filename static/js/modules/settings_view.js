@@ -110,7 +110,11 @@ function renderSystemUpdateResult(data) {
           descParts.push('• <span style="color:var(--accent-green)">입력하신 GitHub 토큰이 유효하여 자동 저장되었습니다.</span>');
         }
         if (!canAutoUpdate) {
-          const dlUrl = escapeHtml(data.download_url || 'https://paperdana.com');
+          const rawDlUrl = data.download_url || 'https://paperdana.com';
+          const safeDlUrl = (window.PaperdanaCore && typeof window.PaperdanaCore.safeExternalHref === 'function')
+            ? (window.PaperdanaCore.safeExternalHref(rawDlUrl) || 'https://paperdana.com')
+            : (/^https?:\/\//i.test(String(rawDlUrl).trim()) ? String(rawDlUrl).trim() : 'https://paperdana.com');
+          const dlUrl = escapeHtml(safeDlUrl);
           descParts.push(`• 수동 설치 환경에서는 자동 설치를 지원하지 않습니다. <a href="${dlUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-blue);font-weight:600;">공식 다운로드 페이지</a>에서 최신 버전을 받아 적용해 주세요.`);
         }
         dom.sysUpdateDesc.innerHTML = descParts.join('<br>');
@@ -315,6 +319,41 @@ function _drainSystemConfirmQueue() {
   }, 0);
 }
 
+function _sanitizeConfirmModalHtml(rawHtml) {
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(`<div>${rawHtml}</div>`, 'text/html');
+    const root = doc.body && doc.body.firstElementChild;
+    if (!root) return '';
+    const forbiddenTags = new Set(['script', 'iframe', 'object', 'embed', 'style', 'link', 'meta', 'form', 'base', 'svg', 'math']);
+    const walk = (node) => {
+      for (const child of Array.from(node.childNodes)) {
+        if (child.nodeType === Node.ELEMENT_NODE) {
+          const tag = child.tagName.toLowerCase();
+          if (forbiddenTags.has(tag)) {
+            child.remove();
+            continue;
+          }
+          for (const attr of Array.from(child.attributes)) {
+            const name = attr.name.toLowerCase();
+            const val = String(attr.value || '').trim();
+            if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') {
+              child.removeAttribute(attr.name);
+            } else if ((name === 'href' || name === 'src') && !/^(?:https?:\/\/|\/|#)/i.test(val)) {
+              child.removeAttribute(attr.name);
+            }
+          }
+          walk(child);
+        }
+      }
+    };
+    walk(root);
+    return root.innerHTML;
+  } catch (_) {
+    return escapeHtml(String(rawHtml || ''));
+  }
+}
+
 function openSystemConfirmModal(opts) {
   const { title, subtitle, body, confirmText = '확인', altText = null, cancelText = '취소', showCancel = true, confirmClass = 'btn-primary', altClass = 'btn-secondary', altPosition = 'right', allowHtml = true, onConfirm, onAlt, onCancel } = opts || {};
   if (!dom.systemConfirmModal) {
@@ -337,9 +376,9 @@ function openSystemConfirmModal(opts) {
     }
   }
   if (dom.systemConfirmBody) {
-    // SEC-09: Trust only structured HTML when allowHtml is enabled; fallback to textContent
+    // SEC-09 + FE-13: Trust only sanitized structured HTML when allowHtml is enabled; fallback to textContent
     if (allowHtml && typeof body === 'string' && /<[a-z][\s\S]*>/i.test(body)) {
-      dom.systemConfirmBody.innerHTML = body;
+      dom.systemConfirmBody.innerHTML = _sanitizeConfirmModalHtml(body);
     } else {
       dom.systemConfirmBody.textContent = body || '';
     }
@@ -1332,7 +1371,7 @@ async function loadConnectedDevices() {
       } else if (canDisconnect) {
         rightContent = `
           <div class="device-item-actions">
-            <button type="button" class="btn-action-sm btn-action-delete" data-action="disconnect-device" data-device-id="${d.device_id}" data-device-name="${escapeHtml(baseName)}" title="이 기기 연결 끊기" aria-label="이 기기 연결 끊기">
+            <button type="button" class="btn-action-sm btn-action-delete" data-action="disconnect-device" data-device-id="${escapeHtml(d.device_id)}" data-device-name="${escapeHtml(baseName)}" title="이 기기 연결 끊기" aria-label="이 기기 연결 끊기">
               ${lucideIcon('unplug', 'width="13" height="13"')}
             </button>
           </div>

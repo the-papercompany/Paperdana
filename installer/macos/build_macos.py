@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import re
@@ -118,9 +119,24 @@ def ensure_pbs_macos_runtime(cache_dir: Path, arch: str = "arm64") -> Path:
     cache_dir.mkdir(parents=True, exist_ok=True)
     cached = cache_dir / f"python-pbs-macos-{arch}-{PBS_TAG}"
     py_bin = cached / "bin" / "python3"
-    if py_bin.is_file():
-        print(f"[*] Reusing cached macOS ({arch}) Python runtime: {cached}")
-        return cached
+    marker = cached / ".verified.json"
+    if py_bin.is_file() and marker.is_file():
+        try:
+            meta = json.loads(marker.read_text(encoding="utf-8"))
+            if (
+                isinstance(meta, dict)
+                and str(meta.get("archive_sha256") or "").lower() == spec["sha256"].lower()
+                and str(meta.get("python3_sha256") or "").lower() == hashlib.sha256(py_bin.read_bytes()).hexdigest().lower()
+            ):
+                print(f"[*] Reusing cached macOS ({arch}) Python runtime: {cached}")
+                return cached
+        except (OSError, ValueError):
+            pass
+        print(f"[!] Cached macOS ({arch}) Python runtime verification failed — re-downloading...")
+        shutil.rmtree(cached, ignore_errors=True)
+    elif py_bin.is_file():
+        print(f"[!] Cached macOS ({arch}) Python runtime missing SHA-256 marker — re-downloading...")
+        shutil.rmtree(cached, ignore_errors=True)
 
     tar_path = cache_dir / spec["archive_name"]
     staging = cache_dir / f"python-pbs-macos-{arch}-{PBS_TAG}.staging"
@@ -150,6 +166,14 @@ def ensure_pbs_macos_runtime(cache_dir: Path, arch: str = "arm64") -> Path:
         shutil.rmtree(cached)
     shutil.move(str(extracted), str(cached))
     shutil.rmtree(staging, ignore_errors=True)
+    py3_path = cached / "bin" / "python3"
+    (cached / ".verified.json").write_text(
+        json.dumps({
+            "archive_sha256": expected.lower(),
+            "python3_sha256": hashlib.sha256(py3_path.read_bytes()).hexdigest().lower(),
+        }, indent=2),
+        encoding="utf-8",
+    )
     return cached
 
 

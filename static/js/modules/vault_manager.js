@@ -3347,7 +3347,7 @@ async function executeVaultMerge(sourcePath) {
     // Show detailed result modal
     openSystemConfirmModal({
       title: '서재 흡수(병합) 완료',
-      subtitle: `'${escapeHtml(data.source_library_name || '원본 서재')}' 흡수 성공`,
+      subtitle: `'${data.source_library_name || '원본 서재'}' 흡수 성공`,
       body: `
         <div style="display: flex; flex-direction: column; gap: 0.75rem; line-height: 1.55;">
           <div style="color: var(--accent-green); font-weight: 600; display: flex; align-items: center; gap: 0.4rem;">
@@ -3565,7 +3565,7 @@ async function checkForCloudConflicts() {
       if (conflictDb && typeof openSystemConfirmModal === 'function') {
         openSystemConfirmModal({
           title: '동기화 충돌 DB 감지',
-          subtitle: `충돌 사본: ${escapeHtml(conflictDb)}`,
+          subtitle: `충돌 사본: ${conflictDb}`,
           body: `동시 저장 또는 동기화 경합으로 분기된 DB 사본(<code>${escapeHtml(conflictDb)}</code>)의 논문·메모·태그를 현재 서재로 병합할까요?<br><small style="color: var(--text-dim);">병합 전 자동 DB 백업이 생성되며, 병합 후 사본은 .merged로 보관됩니다.</small>`,
           confirmText: '데이터 병합',
           confirmClass: 'btn-primary',

@@ -114,6 +114,7 @@ class InstallFromGithubRequest(BaseModel):
 
 class InstallTaskRequest(BaseModel):
     task_id: Optional[str] = None
+    reset_settings: bool = False
 
 
 class AddCustomRepoRequest(BaseModel):
@@ -185,7 +186,13 @@ def install_addon_route(addon_id: str, request: Request, body: Optional[InstallT
     verify_system_admin(request)
     _known(addon_id)
     try:
-        return {"addon": registry.install(addon_id, task_id=body.task_id if body else None)}
+        return {
+            "addon": registry.install(
+                addon_id,
+                task_id=body.task_id if body else None,
+                reset_settings=bool(body and body.reset_settings),
+            )
+        }
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -349,9 +356,10 @@ def addon_static_route(addon_id: str, file_path: str, request: Request):
         raise HTTPException(status_code=404, detail="Not Found")
     ext = file_path.rsplit(".", 1)[-1].lower()
     h_param = request.query_params.get("h", "") if request else ""
+    actual_hash = registry._addon_static_hash(addon_id, file_path) if _ADDON_HASH_RE.match(h_param) else ""
     cache_ctrl = (
         "public, max-age=31536000, immutable"
-        if _ADDON_HASH_RE.match(h_param)
+        if (actual_hash and h_param == actual_hash)
         else "no-cache, must-revalidate"
     )
     resp_headers = {

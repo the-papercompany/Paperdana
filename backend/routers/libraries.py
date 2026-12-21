@@ -568,7 +568,7 @@ def switch_library_route(req: LibrarySwitchRequest, request: Request):
         if req.telemetry_enabled is not None:
             from backend.server_config import save_server_config
             save_server_config({"telemetry_enabled": bool(req.telemetry_enabled)})
-        switch_active_library(target_path)
+        switch_active_library(target_path, exclude_client_id=caller_cid)
         ensure_library_structure()
 
         # 2. 이전 기본 서재는 최근 60초 내 타 클라이언트/탭 접근과 활성 잡이 없을 때만 즉시 언마운트 · 락 해제

@@ -159,12 +159,27 @@ def get_version():
 
 
 @router.get("/api/system/active-tasks")
-def get_active_background_tasks():
+def get_active_background_tasks(request: Request):
     """데스크톱 앱 창 닫기 시 확인에 사용하는 현재 실행 중인 백그라운드 작업 요약."""
     tasks: List[Dict[str, Any]] = []
+    if getattr(getattr(request, "state", None), "no_shared_library", False):
+        return {"has_active_tasks": False, "tasks": []}
+    is_local_or_admin = is_local_same_pc(request) or get_request_auth_role(request) in ("local", "admin")
+    accessible_set: Optional[set] = None
+    if not is_local_or_admin:
+        try:
+            from backend.library_runtime import get_accessible_library_ids
+            accessible_ids, _ = get_accessible_library_ids(request)
+            accessible_set = set(accessible_ids)
+        except Exception:
+            accessible_set = set()
     try:
         from backend.addons.sdk import list_all_running_jobs
         for job in list_all_running_jobs():
+            if accessible_set is not None:
+                job_lib_id = str(((job.get("meta") or {}) if isinstance(job.get("meta"), dict) else {}).get("library_id") or "").strip()
+                if not job_lib_id or job_lib_id not in accessible_set:
+                    continue
             addon_id = str(job.get("addon_id") or "")
             label = "OCR 텍스트 인식" if addon_id == "ocr" else (str(job.get("message") or addon_id or "백그라운드 작업"))
             tasks.append({
@@ -311,6 +326,19 @@ def _resolve_current_port(request: Optional[Request], fallback_port: int = 8282)
 @router.get("/api/settings")
 def get_settings_route(request: Request):
     try:
+        if getattr(getattr(request, "state", None), "no_shared_library", False):
+            from backend.db.system_repo import DEFAULT_SETTINGS, ADDON_SERVER_KEYS
+            from backend.server_config import load_server_config, SERVER_CONFIG_KEYS
+            server_cfg = load_server_config()
+            host_only = json.loads(json.dumps(DEFAULT_SETTINGS))
+            for sk in SERVER_CONFIG_KEYS - ADDON_SERVER_KEYS:
+                if sk in server_cfg:
+                    host_only[sk] = server_cfg[sk]
+            current_port = _resolve_current_port(request, host_only.get("server_port", 8282))
+            masked = _apply_settings_response_mask(host_only, current_port, is_admin=False)
+            masked["wal_active"] = False
+            masked["wal_reason"] = "no_shared_library"
+            return masked
         settings = get_all_settings()
         current_port = _resolve_current_port(request, settings.get("server_port", 8282))
         caller_role = get_request_auth_role(request)
@@ -668,26 +696,33 @@ async def get_sync_status_route():
 
 # ==============================================================================
 @router.get("/api/system/version")
-def get_system_version_route():
+def get_system_version_route(request: Request = None):
     from backend import version as _ver_mod
     from backend.server_config import get_update_repo
     settings = get_all_settings()
+    is_admin_caller = (
+        True
+        if request is None
+        else (is_local_same_pc(request) or get_request_auth_role(request) in ("local", "admin"))
+    )
     token = settings.get("github_token", "").strip()
     masked_token = _mask_github_token(token)
     repo = get_update_repo()
     local_notes = list(getattr(_ver_mod, "__release_notes__", ()) or ())
-    return {
+    resp = {
         "version": _ver_mod.__version__,
         "build": _ver_mod.__build__,
         "status": __status__,
         "title": __title__,
         "description": __description__,
         "release_notes": local_notes,
-        "releases_url": _build_releases_url(repo),
-        "has_token": bool(token),
-        "token_masked": masked_token,
-        "repo": repo,
+        "releases_url": _build_releases_url(repo) if is_admin_caller else _build_releases_url("the-papercompany/Paperdana"),
     }
+    if is_admin_caller:
+        resp["has_token"] = bool(token)
+        resp["token_masked"] = masked_token
+        resp["repo"] = repo
+    return resp
 
 _cached_wan_ip = None
 _cached_wan_ip_time = 0.0
@@ -757,9 +792,10 @@ def get_system_network_info(request: Request):
     has_proxy_headers = any(request.headers.get(h) for h in _PROXY_FORWARDING_HEADERS)
     is_trusted_host = _is_trusted_local_host(request.headers.get("host"))
 
-    # 소켓 연결 주체가 루프백 또는 사설 브리지(예: 본체 cloudflared / Docker 브리지 172.17.x.x)일 때 포워딩 헤더에서 실제 클라이언트 IP 추출
+    # 소켓 연결 주체가 신뢰된 프록시(루프백·Docker 브리지·PAPERDANA_TRUSTED_PROXIES)일 때만 포워딩 헤더 신뢰 (SEC-09)
+    from backend.routers.common import is_trusted_proxy_peer
     forwarded_ip = None
-    if is_loopback_peer or is_private_peer:
+    if is_trusted_proxy_peer(peer_ip):
         cf_ip = request.headers.get("cf-connecting-ip")
         xff = request.headers.get("x-forwarded-for")
         x_real = request.headers.get("x-real-ip")
@@ -1362,12 +1398,22 @@ def find_git_executable() -> Optional[str]:
     return None
 
 def _backup_and_unlock_vault_before_exit() -> None:
-    """프로세스 종료 직전 DB 자동 백업 및 서재 잠금을 안전하게 정리한다."""
+    """프로세스 종료 직전 마운트된 모든 서재의 DB 자동 백업·WAL 체크포인트·서재 잠금을 안전하게 정리한다."""
+    try:
+        from backend.library_runtime import runtime_manager
+        if runtime_manager.list_mounted():
+            runtime_manager.shutdown_all()
+            return
+    except Exception as e:
+        logger.debug("[Shutdown] runtime_manager.shutdown_all skipped: %s", e)
     try:
         from backend.database import maybe_create_auto_backup
+        from backend.db.connection import checkpoint_and_close_wal
+        from backend.config import DB_PATH
         from backend.vault_lock import get_library_lock_path, read_library_lock
         if not is_library_read_only():
             maybe_create_auto_backup(min_interval_sec=0, force_if_modified=True)
+            checkpoint_and_close_wal(DB_PATH)
             lock_path = get_library_lock_path()
             existing = read_library_lock()
             if existing and existing.get("instance_id") == SERVER_INSTANCE_ID:
@@ -1472,10 +1518,23 @@ def spawn_fresh_tray_app():
     time.sleep(0.5)
     os._exit(0)
 
+def _is_default_host_library_read_only() -> bool:
+    """호스트 전역 재시작/업데이트 차단 여부를 기본 서재 기준으로 판별한다 (SEC-12)."""
+    try:
+        from backend.config import live_snapshot
+        from backend.library_runtime import runtime_manager
+        default_rt = runtime_manager.get_by_root(live_snapshot().root)
+        if default_rt is not None:
+            return bool(default_rt.read_only)
+    except Exception:
+        pass
+    return is_library_read_only()
+
+
 @router.post("/api/system/restart")
 def restart_system_route(request: Request):
     verify_system_admin(request)
-    if is_library_read_only():
+    if _is_default_host_library_read_only():
         raise HTTPException(status_code=423, detail="다른 기기에서 서재를 점유 중이므로 읽기 전용 상태에서는 서버를 재시작할 수 없습니다.")
 
     if os.environ.get("PAPERDANA_TESTING") == "1":
@@ -1700,7 +1759,7 @@ def trigger_remote_update_route(
             status_code=400,
             detail="macOS 앱(.app) 환경에서는 앱 내부 자동 업데이트를 지원하지 않습니다. 공식 다운로드 페이지에서 최신 .dmg를 내려받아 적용해 주세요.",
         )
-    if is_library_read_only():
+    if _is_default_host_library_read_only():
         raise HTTPException(status_code=423, detail="다른 기기에서 서재를 점유 중이므로 읽기 전용 상태에서는 업데이트를 실행할 수 없습니다.")
 
     settings = get_all_settings()
@@ -2683,14 +2742,14 @@ def get_auth_status_route(request: Request):
         from backend.services.device_registry import get_session_info
         role = "viewer" if archive_mode else "personal_no_auth"
         key_label = ""
-        if cookie_token and cookie_token != "****":
-            sess = get_session_info(cookie_token, device_id)
+        if has_valid_system_admin_auth(request):
+            role = "admin"
+            key_label = "관리자"
+        elif cookie_token and cookie_token != "****":
+            sess = get_session_info(cookie_token, device_id, require_device_binding=True)
             if sess is not None:
                 role = str(sess.get("role") or role)
                 key_label = str(sess.get("key_label") or "")
-        elif has_valid_system_admin_auth(request):
-            role = "admin"
-            key_label = "관리자"
         caps = get_effective_capabilities(role, role_overrides)
         return {
             "auth_required": False,
@@ -2756,25 +2815,36 @@ def get_auth_status_route(request: Request):
     resolved_role = "viewer"
     resolved_label = ""
 
-    if cookie_token and cookie_token != "****":
-        sess = get_session_info(cookie_token, device_id)
+    # 1) 직접 전달된 관리자 Bearer/세션 우선 확인 (main.py _resolve_elevated_identity 와 일치, SEC-11)
+    for t in direct_candidates:
+        sess = get_session_info(t, device_id, require_device_binding=True)
+        if sess is not None and sess.get("role") == "admin":
+            is_authenticated = True
+            resolved_role = "admin"
+            resolved_label = str(sess.get("key_label") or "관리자")
+            break
+        if hmac.compare_digest(t.encode("utf-8"), cfg_token.encode("utf-8")):
+            is_authenticated = True
+            resolved_role = "admin"
+            resolved_label = "관리자"
+            break
+
+    # 2) pd_session 쿠키 확인 (SEC-03: /api/auth/status fetch 요청은 기기 바인딩 필수)
+    if not is_authenticated and cookie_token and cookie_token != "****":
+        sess = get_session_info(cookie_token, device_id, require_device_binding=True)
         if sess is not None:
             is_authenticated = True
             resolved_role = str(sess.get("role") or "admin")
             resolved_label = str(sess.get("key_label") or "")
 
+    # 3) 직접 전달된 비관리자 세션 또는 모델 3 접속 키 확인
     if not is_authenticated and direct_candidates:
         for t in direct_candidates:
-            sess = get_session_info(t, device_id)
+            sess = get_session_info(t, device_id, require_device_binding=True)
             if sess is not None:
                 is_authenticated = True
                 resolved_role = str(sess.get("role") or "admin")
                 resolved_label = str(sess.get("key_label") or "")
-                break
-            if hmac.compare_digest(t.encode("utf-8"), cfg_token.encode("utf-8")):
-                is_authenticated = True
-                resolved_role = "admin"
-                resolved_label = "관리자"
                 break
             mk = match_access_key(t)
             if mk is not None:

@@ -60,6 +60,7 @@
 
   async function savePaperNotes(paperId, newNotes, statusElem, saveOpts = {}) {
     const forceOverwrite = Boolean(saveOpts && saveOpts.force);
+    const useKeepalive = Boolean(saveOpts && saveOpts.keepalive);
     if (state.isReadOnly || (typeof Core.hasCapability === 'function' && !Core.hasCapability('edit_notes'))) {
       if (statusElem) {
         statusElem.className = 'notes-save-status is-warning';
@@ -73,6 +74,7 @@
       const res = await fetch(`/api/papers/${paperId}/notes`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
+        ...(useKeepalive ? { keepalive: true } : {}),
         body: JSON.stringify({
           notes: newNotes,
           base_rev: (paper && Number.isInteger(paper.rev)) ? paper.rev : null,
@@ -119,16 +121,18 @@
                   has_notes: Boolean(serverNotes.trim()),
                   ...(serverRev !== null ? { rev: serverRev } : {})
                 });
-                const inputEl = document.getElementById('mobileDetailNotesInput');
-                const previewEl = document.getElementById('mobileDetailNotesPreview');
-                if (inputEl) inputEl.value = serverNotes;
-                if (previewEl) {
-                  previewEl.innerHTML = renderDetailMarkdownPreview(serverNotes);
-                  refreshIcons(previewEl);
-                }
-                if (statusElem) {
-                  statusElem.className = 'notes-save-status is-saved';
-                  statusElem.textContent = '최신본 반영됨';
+                if (state.activeFullDetailPaper && Number(state.activeFullDetailPaper.id) === Number(paperId)) {
+                  const inputEl = document.getElementById('mobileDetailNotesInput');
+                  const previewEl = document.getElementById('mobileDetailNotesPreview');
+                  if (inputEl) inputEl.value = serverNotes;
+                  if (previewEl) {
+                    previewEl.innerHTML = renderDetailMarkdownPreview(serverNotes);
+                    refreshIcons(previewEl);
+                  }
+                  if (statusElem) {
+                    statusElem.className = 'notes-save-status is-saved';
+                    statusElem.textContent = '최신본 반영됨';
+                  }
                 }
               }
             });
@@ -167,7 +171,7 @@
     }
   }
 
-  function flushPendingDetailNotes(statusElemOverride = null) {
+  function flushPendingDetailNotes(statusElemOverride = null, flushOpts = {}) {
     if (state.notesSaveTimer) {
       clearTimeout(state.notesSaveTimer);
       state.notesSaveTimer = null;
@@ -175,7 +179,7 @@
       const notesInput = document.getElementById('mobileDetailNotesInput');
       const statusEl = statusElemOverride || document.getElementById('mobileDetailNotesStatus');
       if (closingPaper && notesInput && notesInput.value !== (closingPaper.notes || '')) {
-        savePaperNotes(closingPaper.id, notesInput.value, statusEl);
+        savePaperNotes(closingPaper.id, notesInput.value, statusEl, { keepalive: Boolean(flushOpts && flushOpts.keepalive) });
       } else if (statusEl && statusEl.textContent === '저장 중...') {
         statusEl.className = 'notes-save-status is-saved';
         statusEl.textContent = '저장됨';
@@ -185,11 +189,11 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      flushPendingDetailNotes();
+      flushPendingDetailNotes(null, { keepalive: true });
     }
   });
   global.addEventListener('pagehide', () => {
-    flushPendingDetailNotes();
+    flushPendingDetailNotes(null, { keepalive: true });
   });
 
   function renderDetailMarkdownPreview(notesText) {
@@ -1076,6 +1080,9 @@
   function refreshMobileDetailViewIfOpen(paperId, opts = {}) {
     if (!el.paperDetailViewMobile || el.paperDetailViewMobile.classList.contains('closed')) return;
     if (!state.activeFullDetailPaper || Number(state.activeFullDetailPaper.id) !== Number(paperId)) return;
+    const notesInput = document.getElementById('mobileDetailNotesInput');
+    const isEditingNotes = Boolean(notesInput && !notesInput.classList.contains('hidden'));
+    if (isEditingNotes) return;
     if (opts.forceAnnotations) {
       detailAnnotsCache = { key: '', data: null };
     }

@@ -30,6 +30,15 @@ router = APIRouter(tags=["Recovery & Cloud Conflicts"])
 @router.get("/api/system/recovery/status")
 def get_recovery_status_route(request: Request):
     """Returns database recovery mode status, error details, and list of available backups."""
+    if getattr(getattr(request, "state", None), "no_shared_library", False):
+        return {
+            "recovery_mode": False,
+            "error": "",
+            "detail": "",
+            "db_path": "",
+            "detected_at": 0.0,
+            "backups": [],
+        }
     is_local = is_local_same_pc(request)
     state = get_system_recovery_state()
     err_msg = state.get("error", "")

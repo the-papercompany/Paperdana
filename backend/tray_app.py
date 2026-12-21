@@ -913,8 +913,11 @@ if __name__ == "__main__":
     try:
         main()
     except Exception:
+        import datetime
         import traceback
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-        with open(RUNTIME_DIR / "paperdana_error.log", "w", encoding="utf-8") as f:
+        err_log = RUNTIME_DIR / "paperdana_error.log"
+        with open(err_log, "a", encoding="utf-8") as f:
+            f.write(f"\n--- {datetime.datetime.now().isoformat(timespec='seconds')} ---\n")
             traceback.print_exc(file=f)
         release_single_instance_mutex()

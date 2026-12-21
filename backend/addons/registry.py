@@ -288,12 +288,17 @@ def _now() -> str:
 
 
 def _set_state(aid: str, **kw: Any) -> None:
-    states = dict(_all_states())
-    cur = dict(states.get(aid) or {})
-    cur.update(kw)
-    cur.pop("updated_from", None)   # v0.10.34 자동 업데이트 알림용 — 더 쓰지 않는다
-    states[aid] = cur
-    _save_states(states)
+    from backend.server_config import update_server_config
+
+    def _mutate(cfg: Dict[str, Any]) -> Dict[str, Any]:
+        states = dict(cfg.get("addons") or {})
+        cur = dict(states.get(aid) or {})
+        cur.update(kw)
+        cur.pop("updated_from", None)   # v0.10.34 자동 업데이트 알림용 — 더 쓰지 않는다
+        states[aid] = cur
+        return {"addons": states}
+
+    update_server_config(_mutate)
 
 
 def compat(m: Dict[str, Any]) -> Tuple[bool, str]:
@@ -966,7 +971,7 @@ def _after_code_change(aid: str) -> None:
         _mount_one(aid)
 
 
-def install(addon_id: str, task_id: Optional[str] = None) -> Dict[str, Any]:
+def install(addon_id: str, task_id: Optional[str] = None, *, reset_settings: bool = False) -> Dict[str, Any]:
     set_install_progress(task_id, "checking")
     try:
         if store.dev_mode() and addon_id in bundled_manifests():
@@ -986,6 +991,14 @@ def install(addon_id: str, task_id: Optional[str] = None) -> Dict[str, Any]:
                 install_source="bundle",
                 github_repo=store.REPO,
             )
+            if reset_settings:
+                from backend.server_config import update_server_config
+                def _clear_dev_settings(cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                    all_s = dict(cfg.get("addon_settings") or {})
+                    if all_s.pop(addon_id, None) is None:
+                        return None
+                    return {"addon_settings": all_s}
+                update_server_config(_clear_dev_settings)
             _after_code_change(addon_id)
             _call_hook(addon_id, "on_install")
             set_install_progress(task_id, "done")
@@ -998,7 +1011,8 @@ def install(addon_id: str, task_id: Optional[str] = None) -> Dict[str, Any]:
         m = _put_code(addon_id, best, keep_previous=False, task_id=task_id)
         cat_meta = store.load_catalog_index().get(addon_id) or store.remote_catalog_meta(addon_id) or {}
         src_type = "bundle" if best.get("source") == "bundle" else "catalog"
-        gh_repo = str(cat_meta.get("repo") or best.get("repo") or (store.REPO if addon_id in bundled_manifests() else "")).strip()
+        best_item = best.get("item") if isinstance(best.get("item"), dict) else {}
+        gh_repo = str(cat_meta.get("repo") or best.get("repo") or best_item.get("repo") or (store.REPO if addon_id in bundled_manifests() else "")).strip()
         state_kw: Dict[str, Any] = {
             "installed": True,
             "enabled": True,
@@ -1009,6 +1023,14 @@ def install(addon_id: str, task_id: Optional[str] = None) -> Dict[str, Any]:
         if gh_repo:
             state_kw["github_repo"] = gh_repo
         _set_state(addon_id, **state_kw)
+        if reset_settings:
+            from backend.server_config import update_server_config
+            def _clear_settings(cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                all_s = dict(cfg.get("addon_settings") or {})
+                if all_s.pop(addon_id, None) is None:
+                    return None
+                return {"addon_settings": all_s}
+            update_server_config(_clear_settings)
         _after_code_change(addon_id)
         _call_hook(addon_id, "on_install")
         set_install_progress(task_id, "done")
@@ -1196,12 +1218,22 @@ def uninstall(addon_id: str, delete_library_data: bool = False, remove_custom_re
     _call_hook(addon_id, "on_uninstall", bool(delete_library_data))
     if delete_library_data:
         Sdk(addon_id).delete_library_data()
-    states = dict(_all_states())
-    states.pop(addon_id, None)
-    _save_states(states)
-    all_settings = dict(_all_settings())
-    if all_settings.pop(addon_id, None) is not None:
-        _save_all_settings(all_settings)
+    from backend.server_config import update_server_config
+    remaining_states: Dict[str, Any] = {}
+
+    def _mutate_uninstall(cfg: Dict[str, Any]) -> Dict[str, Any]:
+        nonlocal remaining_states
+        states = dict(cfg.get("addons") or {})
+        states.pop(addon_id, None)
+        remaining_states = states
+        updates: Dict[str, Any] = {"addons": states}
+        all_settings = dict(cfg.get("addon_settings") or {})
+        if all_settings.pop(addon_id, None) is not None:
+            updates["addon_settings"] = all_settings
+        return updates
+
+    update_server_config(_mutate_uninstall)
+    states = remaining_states
     if not store.dev_mode() or addon_id not in bundled_manifests():
         store.remove(addon_id)
         _purge(addon_id)
@@ -1255,17 +1287,22 @@ def settings_view(addon_id: str) -> Dict[str, Any]:
 def save_settings(addon_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
     """화면에서 저장(api.settings.set). 비밀 칸에 빈 값·가린 값이 오면 기존 값을 둔다(바꿀 때만 입력)."""
     get_manifest(addon_id)
-    all_settings = dict(_all_settings())
-    cur = dict(all_settings.get(addon_id) or {})
-    for k, v in list((updates or {}).items())[:32]:
-        if not isinstance(k, str) or not _KEY_RE.match(k) or not isinstance(v, (str, int, float)):
-            continue
-        s = str(v).strip()[:2000]
-        if k.startswith(SECRET_PREFIX) and (not s or "****" in s):
-            continue
-        cur[k] = s
-    all_settings[addon_id] = cur
-    _save_all_settings(all_settings)
+    from backend.server_config import update_server_config
+
+    def _mutate(cfg: Dict[str, Any]) -> Dict[str, Any]:
+        all_settings = dict(cfg.get("addon_settings") or {})
+        cur = dict(all_settings.get(addon_id) or {})
+        for k, v in list((updates or {}).items())[:32]:
+            if not isinstance(k, str) or not _KEY_RE.match(k) or not isinstance(v, (str, int, float)):
+                continue
+            s = str(v).strip()[:2000]
+            if k.startswith(SECRET_PREFIX) and (not s or "****" in s):
+                continue
+            cur[k] = s
+        all_settings[addon_id] = cur
+        return {"addon_settings": all_settings}
+
+    update_server_config(_mutate)
     return settings_view(addon_id)
 
 
@@ -1327,24 +1364,35 @@ def add_custom_repo(repo_str: str, name: str = "", auto_registered: bool = False
     clean_repo = f"{parsed['owner']}/{parsed['repo']}"
     if clean_repo.lower() in _reserved_catalog_repos():
         raise ValueError("공식 또는 기본 카탈로그에 이미 등록된 예약 저장소는 사용자 저장소로 중복 등록할 수 없습니다.")
-    from backend.server_config import load_server_config, save_server_config
-    cfg = load_server_config()
-    repos = list(cfg.get("custom_addon_repos") or [])
-    for r in repos:
-        if isinstance(r, dict) and r.get("repo", "").lower() == clean_repo.lower():
-            return repos
-    repos.append({
-        "repo": clean_repo,
-        "name": name or clean_repo,
-        "added_at": _now()[:19],
-        "auto_registered": auto_registered,
-    })
-    save_server_config({"custom_addon_repos": repos})
+    from backend.server_config import update_server_config
+    added = False
+    result_repos: List[Dict[str, Any]] = []
+
+    def _mutate_add(cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        nonlocal added, result_repos
+        repos = list(cfg.get("custom_addon_repos") or [])
+        for r in repos:
+            if isinstance(r, dict) and r.get("repo", "").lower() == clean_repo.lower():
+                result_repos = repos
+                return None
+        repos.append({
+            "repo": clean_repo,
+            "name": name or clean_repo,
+            "added_at": _now()[:19],
+            "auto_registered": auto_registered,
+        })
+        added = True
+        result_repos = repos
+        return {"custom_addon_repos": repos}
+
+    update_server_config(_mutate_add)
+    if not added:
+        return result_repos
     try:
         store.refresh_catalog(force=True)
     except Exception as ex:
         logger.debug("카탈로그 갱신 실패(저장소 추가 후): %s", ex)
-    return repos
+    return result_repos
 
 
 def _detach_custom_repo(repo_str: str, clear_addon_links: bool = True) -> List[Dict[str, Any]]:
@@ -1352,38 +1400,46 @@ def _detach_custom_repo(repo_str: str, clear_addon_links: bool = True) -> List[D
     clean_repo = str(repo_str or "").strip().lower()
     if not clean_repo:
         return list_custom_repos()
-    from backend.server_config import load_server_config, save_server_config
-    cfg = load_server_config()
-    repos = list(cfg.get("custom_addon_repos") or [])
-    new_repos = [
-        r for r in repos
-        if isinstance(r, dict) and str(r.get("repo") or "").strip().lower() != clean_repo
-    ]
-    updates: Dict[str, Any] = {}
-    changed = len(new_repos) != len(repos)
-    if changed:
-        updates["custom_addon_repos"] = new_repos
+    from backend.server_config import update_server_config
+    reserved_ids = (
+        set(bundled_manifests().keys()) | set(store.load_catalog_index().keys()) | set(store.remote_catalog_meta().keys())
+        if clear_addon_links else set()
+    )
+    changed = False
+    new_repos: List[Dict[str, Any]] = []
 
-    if clear_addon_links:
-        reserved_ids = set(bundled_manifests().keys()) | set(store.load_catalog_index().keys()) | set(store.remote_catalog_meta().keys())
-        saved_addons = cfg.get("addons") or {}
-        if isinstance(saved_addons, dict):
-            new_addons = dict(saved_addons)
-            addons_changed = False
-            for aid, st in saved_addons.items():
-                if aid in reserved_ids or not isinstance(st, dict):
-                    continue
-                if str(st.get("github_repo") or "").strip().lower() == clean_repo:
-                    st_copy = dict(st)
-                    st_copy["github_repo"] = ""
-                    new_addons[aid] = st_copy
-                    addons_changed = True
-            if addons_changed:
-                updates["addons"] = new_addons
-                changed = True
+    def _mutate_detach(cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        nonlocal changed, new_repos
+        repos = list(cfg.get("custom_addon_repos") or [])
+        filtered = [
+            r for r in repos
+            if isinstance(r, dict) and str(r.get("repo") or "").strip().lower() != clean_repo
+        ]
+        new_repos = filtered
+        updates: Dict[str, Any] = {}
+        local_changed = len(filtered) != len(repos)
+        if local_changed:
+            updates["custom_addon_repos"] = filtered
+        if clear_addon_links:
+            saved_addons = cfg.get("addons") or {}
+            if isinstance(saved_addons, dict):
+                new_addons = dict(saved_addons)
+                addons_changed = False
+                for aid, st in saved_addons.items():
+                    if aid in reserved_ids or not isinstance(st, dict):
+                        continue
+                    if str(st.get("github_repo") or "").strip().lower() == clean_repo:
+                        st_copy = dict(st)
+                        st_copy["github_repo"] = ""
+                        new_addons[aid] = st_copy
+                        addons_changed = True
+                if addons_changed:
+                    updates["addons"] = new_addons
+                    local_changed = True
+        changed = local_changed
+        return updates or None
 
-    if updates:
-        save_server_config(updates)
+    update_server_config(_mutate_detach)
 
     if changed:
         # 캐시 내 잔여 에러/항목 즉시 정리 후 최신 카탈로그 재조회

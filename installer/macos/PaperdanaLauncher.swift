@@ -2630,6 +2630,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 inAuthGateFlow = true
                 return
             }
+            verifiedRemoteOrigin = ""
+            showNotPaperdanaErrorPage(curStr)
+            return
         } else {
             inAuthGateFlow = false
         }
@@ -2649,6 +2652,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             guard let self = self, self.isRemoteMode, self.remoteVerifyNonce == nonce else { return }
             let targetHost = (curUrl.host ?? "").lowercased()
             let isHttps = (curUrl.scheme?.lowercased() == "https")
+            let reqPath = "/api/version"
             let cookiePairs: [String] = cookies.compactMap { c in
                 let domain = c.domain.lowercased()
                 let domainMatch: Bool
@@ -2659,6 +2663,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                     domainMatch = (targetHost == domain)
                 }
                 guard domainMatch else { return nil }
+                let cPath = c.path.isEmpty ? "/" : c.path
+                let pathMatch = (cPath == "/") || (reqPath == cPath) || reqPath.hasPrefix(cPath.hasSuffix("/") ? cPath : cPath + "/")
+                guard pathMatch else { return nil }
                 if c.isSecure && !isHttps { return nil }
                 if let exp = c.expiresDate, exp < Date() { return nil }
                 return "\(c.name)=\(c.value)"
@@ -2671,6 +2678,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                     switch probe.kind {
                     case .verifiedPaperdana:
                         self.verifiedRemoteOrigin = curOrigin
+                        self.notifyWindowStateToWeb()
                         self.tryDispatchAutoLoginToWeb()
                     case .authGate:
                         self.inAuthGateFlow = true
@@ -2818,6 +2826,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         env["PYTHONPATH"] = paths.appDir.path
         proc.environment = env
 
+        try? logFileHandle?.close()
+        logFileHandle = nil
         FileManager.default.createFile(atPath: launcherLogURL.path, contents: nil)
         if let fh = try? FileHandle(forWritingTo: launcherLogURL) {
             try? fh.truncate(atOffset: 0)
@@ -2837,6 +2847,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             backendGeneration += 1
             backendProcess = proc
         } catch {
+            try? logFileHandle?.close()
+            logFileHandle = nil
             loadErrorHTML(
                 title: "백엔드 서버를 시작하지 못했습니다",
                 detail: error.localizedDescription
@@ -3231,7 +3243,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             let basePort = base.port ?? (baseProto == "https" ? 443 : 80)
             let msgPort = origin.port == 0 ? (originProto == "https" ? 443 : 80) : origin.port
             let curPath = (message.frameInfo.request.url?.path ?? "").lowercased()
-            isTrustedOrigin = (originProto == baseProto) && (originHost == baseHost) && (msgPort == basePort) && !curPath.hasPrefix("/cdn-cgi/access")
+            var remoteVerified = false
+            if !verifiedRemoteOrigin.isEmpty, let verifiedUrl = URL(string: verifiedRemoteOrigin) {
+                let vProto = (verifiedUrl.scheme ?? "https").lowercased()
+                let vHost = (verifiedUrl.host ?? "").lowercased()
+                let vPort = verifiedUrl.port ?? (vProto == "https" ? 443 : 80)
+                remoteVerified = (originProto == vProto) && (originHost == vHost) && (msgPort == vPort)
+            }
+            isTrustedOrigin = (originProto == baseProto) && (originHost == baseHost) && (msgPort == basePort) && !curPath.hasPrefix("/cdn-cgi/access") && remoteVerified
         } else {
             isTrustedOrigin = (originProto == "http" || originProto == "https") &&
                 (originHost == "127.0.0.1" || originHost == "localhost" || originHost == "::1")
@@ -3347,9 +3366,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = navigationAction.request.url, isExternalWebURL(url) {
-            NSWorkspace.shared.open(url)
-            return nil
+        if let url = navigationAction.request.url {
+            let scheme = (url.scheme ?? "").lowercased()
+            if !scheme.isEmpty && scheme != "http" && scheme != "https" && scheme != "about" {
+                return nil
+            }
+            if isExternalWebURL(url) {
+                NSWorkspace.shared.open(url)
+                return nil
+            }
         }
 
         let baseFrame = mainWindow?.frame ?? (NSScreen.main?.visibleFrame ?? NSRect(x: 100, y: 100, width: 1100, height: 780))
