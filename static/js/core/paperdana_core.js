@@ -606,6 +606,11 @@
     'paperdana_mini_rail_btn',
     'paperdana_sheet_columns',
     'paperdana_right_sidebar_full_w',
+    'pd_rail_button_settings',
+    'pd_rail_lower_buttons',
+    'paperdana_topbar_mode',
+    'paperdana_tabbar_hidden',
+    'paperdana_tabbar_label_mode',
     'paperdana_brand_wordmark',
     'paperdana_library_radius',
     'paperdana_reader_auto_notes',
@@ -1879,11 +1884,11 @@
     // Placeholder token bank to protect code blocks and links from regexes (FE-15: per-call nonce)
     const tokens = [];
     const mdNonce = Math.random().toString(36).slice(2, 10);
-    const mdTokenExactRe = new RegExp(`^\\x00MDTOKEN_${mdNonce}_\\d+\\x00$`);
-    const mdTokenCaptureRe = new RegExp(`^(\\x00MDTOKEN_${mdNonce}_\\d+\\x00)$`);
-    const mdTokenRestoreRe = new RegExp(`\\x00MDTOKEN_${mdNonce}_(\\d+)\\x00`, 'g');
+    const mdTokenExactRe = new RegExp(`^\\x00MDTOKEN-${mdNonce}-\\d+\\x00$`);
+    const mdTokenCaptureRe = new RegExp(`^(\\x00MDTOKEN-${mdNonce}-\\d+\\x00)$`);
+    const mdTokenRestoreRe = new RegExp(`\\x00MDTOKEN-${mdNonce}-(\\d+)\\x00`, 'g');
     const stashToken = (htmlSnippet) => {
-      const key = `\x00MDTOKEN_${mdNonce}_${tokens.length}\x00`;
+      const key = `\x00MDTOKEN-${mdNonce}-${tokens.length}\x00`;
       tokens.push(htmlSnippet);
       return key;
     };

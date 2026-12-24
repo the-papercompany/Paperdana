@@ -482,6 +482,34 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], str] = {
     ("POST", "/api/addons/{addon_id}/data/open-folder"): "system_admin",
     ("GET", "/api/addons/{addon_id}/data/backup"): "system_admin",
     ("GET", "/static/addons/{addon_id}/{file_path:path}"): "public",
+
+    # --- account.py (페이퍼다나 계정 OAuth & 공식 애드온 소유권) ---
+    ("GET", "/api/account/status"): "read_library",
+    ("GET", "/api/account/avatar"): "read_library",
+    ("POST", "/api/account/login/start"): "system_admin",
+    ("POST", "/api/account/login/poll"): "system_admin",
+    ("POST", "/api/account/logout"): "system_admin",
+    ("PATCH", "/api/account/profile"): "system_admin",
+    ("GET", "/api/account/settings-backup/meta"): "read_library",
+    ("POST", "/api/account/settings-backup/upload"): "system_admin",
+    ("POST", "/api/account/settings-backup/preview"): "system_admin",
+    ("DELETE", "/api/account/settings-backup"): "system_admin",
+    ("GET", "/api/entitlements/{addon_id}"): "read_library",
+    ("POST", "/api/entitlements/{addon_id}/refresh"): "system_admin",
+    ("POST", "/api/entitlements/{addon_id}/redeem"): "system_admin",
+    ("POST", "/api/entitlements/{addon_id}/checkout"): "system_admin",
+    ("GET", "/api/currency/{addon_id}/wallet"): "read_library",
+    ("POST", "/api/currency/{addon_id}/checkin"): "system_admin",
+    ("POST", "/api/currency/{addon_id}/claim"): "system_admin",
+    ("POST", "/api/currency/{addon_id}/exchange"): "system_admin",
+
+    # --- volleyball.py (도서관 배구 온라인 대전 로컬 중계) ---
+    ("GET", "/api/volleyball/stats"): "read_library",
+    ("GET", "/api/volleyball/avatar/{user_id}"): "read_library",
+    ("POST", "/api/volleyball/queue/join"): "system_admin",
+    ("POST", "/api/volleyball/queue/cancel"): "system_admin",
+    ("POST", "/api/volleyball/rooms"): "system_admin",
+    ("POST", "/api/volleyball/rooms/join"): "system_admin",
 }
 
 _PARAM_SEG_RE = re.compile(r"\{[^}]+\}")

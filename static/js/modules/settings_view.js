@@ -191,6 +191,7 @@ function switchSettingsTab(targetPanelId, replaceHistory = true) {
   }
   if (targetPanelId === 'panelServer' || targetPanelId === 'panelSystem') {
     loadNetworkInfo();
+    if (window.PaperdanaAccount) window.PaperdanaAccount.refreshAccountSettingsUI();
     if (state.updateInfo && state.updateInfo.success) {
       renderSystemUpdateResult(state.updateInfo);
     }
@@ -4233,6 +4234,11 @@ const CLIENT_BUNDLE_LOCAL_KEYS = [
   'paperdana_mini_rail',
   'paperdana_mini_rail_btn',
   'paperdana_right_sidebar_full_w',
+  'pd_rail_button_settings',
+  'pd_rail_lower_buttons',
+  'paperdana_topbar_mode',
+  'paperdana_tabbar_hidden',
+  'paperdana_tabbar_label_mode',
   'paperdana_reader_auto_notes',
   'paperdana_shelf_dblclick_action',
   'paperdana_reader_dock_collapsed',
@@ -4243,6 +4249,12 @@ const CLIENT_BUNDLE_LOCAL_KEYS = [
   'paperdana_library_radius',
 ];
 
+const CLIENT_BUNDLE_DEFAULT_FALLBACKS = {
+  paperdana_topbar_mode: 'on',
+  paperdana_tabbar_hidden: 'false',
+  paperdana_tabbar_label_mode: 'full',
+};
+
 let pendingSettingsBundle = null;
 
 function collectClientBundleValues() {
@@ -4250,7 +4262,11 @@ function collectClientBundleValues() {
   CLIENT_BUNDLE_LOCAL_KEYS.forEach(key => {
     try {
       const val = localStorage.getItem(key);
-      if (val !== null) out[key] = val;
+      if (val !== null) {
+        out[key] = val;
+      } else if (Object.prototype.hasOwnProperty.call(CLIENT_BUNDLE_DEFAULT_FALLBACKS, key)) {
+        out[key] = CLIENT_BUNDLE_DEFAULT_FALLBACKS[key];
+      }
     } catch (_) { }
   });
   return out;
@@ -4364,6 +4380,11 @@ function populateSettingsBundleExportSummary() {
   const rightStage = Number(ls('paperdana_right_sidebar_stage', ls('paperdana_right_sidebar_hidden') === 'true' ? '3' : '2')) || 2;
   const autoNotes = ls('paperdana_reader_auto_notes', 'false') === 'true';
   const scopeVal = ls('paperdana_search_scope', 'all');
+  const topbarMode = ls('paperdana_topbar_mode', 'on');
+  const topbarLabelMap = { off: '끄기', auto: '자동', on: '켜기' };
+  const tabbarHidden = ls('paperdana_tabbar_hidden', 'false') === 'true';
+  const tabbarLabel = ls('paperdana_tabbar_label_mode', 'full');
+  const tabbarLabelMap = { full: '전체', compact: '간략', icon: '아이콘만' };
 
   renderBundleSubRows(document.getElementById('bundleExportDisplayList'), [
     { label: '테마', value: `${isDark ? '다크' : '라이트'} · ${formatThemeStyleLabel(themeStyle)}` },
@@ -4371,6 +4392,7 @@ function populateSettingsBundleExportSummary() {
     { label: '보기 방식', value: `${layoutLabelMap[layout] || '카드형'} (${sizeMap[ls(sizeKey, 'medium')] || 'M'})` },
     { label: '서가 정렬 순서', value: formatBundleSortLabel(sortVal) },
     { label: '사이드바', value: `왼 ${formatStageLabel(leftStage, false)} · 오 ${formatStageLabel(rightStage, true)}` },
+    { label: '상단 · 하단 바', value: `상단 ${topbarLabelMap[topbarMode] || '켜기'} · 탭 ${tabbarHidden ? '숨김' : (tabbarLabelMap[tabbarLabel] || '전체')}` },
     { label: '최근 추가 강조', value: formatRecentThresholdLabel(s.highlight_recent_papers !== false, s.recent_papers_threshold) },
     { label: '검색 범위', value: scopeVal === 'meta' ? '서지만 검색' : '본문도 검색' },
     { label: 'PDF 메모창', value: autoNotes ? '자동 열림' : '닫힘' },
@@ -4378,6 +4400,8 @@ function populateSettingsBundleExportSummary() {
 
   // 2. 서재 규칙
   const hiddenMap = { off: '제외', show: '포함', only: '숨긴 글만' };
+  const recentDaysMap = { 0: '전체', 1: '1일', 7: '1주', 30: '1개월' };
+  const recentDaysVal = (s.recent_read_days !== undefined && s.recent_read_days !== null) ? Number(s.recent_read_days) : 7;
   const defaultMarkers = { star: '중요', heart: '즐겨찾기', circle: '완료', cross: '보류', check: '체크', memo: '간단 메모', attachment: '연결 문서', missing: '파일 오류' };
   const ml = s.marker_labels || {};
   const customMarkerCount = Object.keys(defaultMarkers).filter(k => ml[k] && ml[k] !== defaultMarkers[k]).length;
@@ -4395,6 +4419,7 @@ function populateSettingsBundleExportSummary() {
   renderBundleSubRows(document.getElementById('bundleExportLibraryList'), [
     { label: '하위 컬렉션', value: s.include_subcollections !== false ? '포함' : '직속만' },
     { label: '숨긴 글', value: hiddenMap[s.hidden_papers_mode || 'off'] || '제외' },
+    { label: '최근 읽음 기준', value: recentDaysMap[recentDaysVal] || '1주' },
     { label: '마커 라벨', value: customMarkerCount > 0 ? `수정 ${customMarkerCount}개` : '기본값' },
     { label: '인용 형식', value: customCites.length > 0 ? `${activeCiteName} (커스텀 ${customCites.length})` : activeCiteName },
     { label: '파일 이름 형식', value: customFns.length > 0 ? `${activeFnName} (커스텀 ${customFns.length})` : activeFnName },
@@ -4447,9 +4472,13 @@ function hideAdoptedSettingsModal(modalEl) {
   modalEl.style.pointerEvents = 'none';
 }
 
-async function openSettingsBundleExportModal() {
+let settingsBundleExportMode = 'file';
+
+async function openSettingsBundleExportModal(modeOrEvent) {
   if (!dom.settingsBundleExportModal) return;
-  if (window.SettingsSidePanel && !window.SettingsSidePanel.beforeOpen(() => openSettingsBundleExportModal())) return;
+  const mode = modeOrEvent === 'cloud' ? 'cloud' : 'file';
+  if (window.SettingsSidePanel && !window.SettingsSidePanel.beforeOpen(() => openSettingsBundleExportModal(mode))) return;
+  settingsBundleExportMode = mode;
 
   try {
     const res = await fetch('/api/settings');
@@ -4468,11 +4497,19 @@ async function openSettingsBundleExportModal() {
   if (chkData) chkData.checked = false;
   if (chkApp) chkApp.checked = false;
 
+  const titleSpan = dom.settingsBundleExportModal.querySelector('.modal-header h3 span');
+  const modalTitle = mode === 'cloud' ? '계정에 설정 백업' : '설정 묶음 내보내기';
+  if (titleSpan) titleSpan.textContent = modalTitle;
+  if (dom.btnConfirmSettingsBundleExport) {
+    dom.btnConfirmSettingsBundleExport.textContent = mode === 'cloud' ? '계정에 저장' : '내보내기';
+  }
+
   populateSettingsBundleExportSummary();
-  showAdoptedSettingsModal(dom.settingsBundleExportModal, closeSettingsBundleExportModal, '설정 묶음 내보내기');
+  showAdoptedSettingsModal(dom.settingsBundleExportModal, closeSettingsBundleExportModal, modalTitle);
 }
 
 function closeSettingsBundleExportModal() {
+  settingsBundleExportMode = 'file';
   hideAdoptedSettingsModal(dom.settingsBundleExportModal);
 }
 
@@ -4483,22 +4520,42 @@ async function exportSettingsBundle() {
   const includeApp = Boolean(document.getElementById('chkExportApp')?.checked);
 
   if (!includeDisplay && !includeLibrary && !includeData && !includeApp) {
-    showToast('내보낼 설정 탭을 하나 이상 선택해주세요.', 'warning');
+    showToast(settingsBundleExportMode === 'cloud' ? '저장할 설정 탭을 하나 이상 선택해주세요.' : '내보낼 설정 탭을 하나 이상 선택해주세요.', 'warning');
     return;
   }
 
   if (dom.btnConfirmSettingsBundleExport) dom.btnConfirmSettingsBundleExport.disabled = true;
   try {
+    const payload = {
+      include_display: includeDisplay,
+      include_library: includeLibrary,
+      include_data: includeData,
+      include_application: includeApp,
+      client_values: (includeDisplay || includeApp) ? collectClientBundleValues() : null,
+    };
+
+    if (settingsBundleExportMode === 'cloud') {
+      const res = await adminFetch('/api/account/settings-backup/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.msg || data.detail || '설정을 계정에 저장하지 못했습니다.');
+      }
+      closeSettingsBundleExportModal();
+      showToast('설정을 계정에 저장했습니다.', 'success');
+      if (window.PaperdanaAccount && typeof window.PaperdanaAccount.refreshSettingsBackupMeta === 'function') {
+        window.PaperdanaAccount.refreshSettingsBackupMeta().catch(() => {});
+      }
+      return;
+    }
+
     const res = await adminFetch('/api/settings/bundle/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        include_display: includeDisplay,
-        include_library: includeLibrary,
-        include_data: includeData,
-        include_application: includeApp,
-        client_values: (includeDisplay || includeApp) ? collectClientBundleValues() : null,
-      }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -4519,7 +4576,7 @@ async function exportSettingsBundle() {
     closeSettingsBundleExportModal();
     showToast('설정 묶음 파일로 내보냈습니다.', 'success');
   } catch (err) {
-    showToast(err.message || '설정 묶음 내보내기에 실패했습니다.', 'error');
+    showToast(err.message || (settingsBundleExportMode === 'cloud' ? '설정 백업 저장에 실패했습니다.' : '설정 묶음 내보내기에 실패했습니다.'), 'error');
   } finally {
     if (dom.btnConfirmSettingsBundleExport) dom.btnConfirmSettingsBundleExport.disabled = false;
   }
@@ -4565,14 +4622,22 @@ function renderBundleDiffSection(cardId, checkboxId, badgeId, listId, sectionSum
   );
 }
 
-function openSettingsBundleImportModal(summary, fileName) {
+function openSettingsBundleImportModal(summary, fileName, opts) {
   if (!dom.settingsBundleImportModal) return;
+  const isCloud = Boolean(opts && opts.isCloud);
   const metaEl = document.getElementById('settingsBundleImportMeta');
   if (metaEl) {
-    const ver = summary.app_version ? `v${summary.app_version}` : '';
-    const datePart = summary.exported_at ? String(summary.exported_at).slice(0, 10) : '';
-    metaEl.textContent = [fileName, ver, datePart].filter(Boolean).join(' · ');
+    const ver = summary.app_version ? `(v${summary.app_version})` : '';
+    const datePart = summary.exported_at ? String(summary.exported_at).slice(0, 10).replace(/-/g, '.') : '';
+    metaEl.textContent = [fileName, datePart, ver].filter(Boolean).join(' ');
   }
+  const chooseAnotherBtn = document.getElementById('btnChooseAnotherBundleFile');
+  if (chooseAnotherBtn) {
+    chooseAnotherBtn.style.display = isCloud ? 'none' : '';
+  }
+  const titleSpan = dom.settingsBundleImportModal.querySelector('.modal-header h3 span');
+  const modalTitle = isCloud ? '계정 설정 불러오기' : '설정 묶음 가져오기';
+  if (titleSpan) titleSpan.textContent = modalTitle;
 
   const warnBox = document.getElementById('settingsBundleImportWarnings');
   const warnings = Array.isArray(summary.application?.warnings) ? summary.application.warnings : [];
@@ -4596,7 +4661,28 @@ function openSettingsBundleImportModal(summary, fileName) {
   renderBundleDiffSection('bundleImportCardData', 'chkImportData', 'bundleBadgeData', 'bundlePreviewDataList', summary.data, hasData && !hasDisplay && !hasLibrary);
   renderBundleDiffSection('bundleImportCardApp', 'chkImportApp', 'bundleBadgeApp', 'bundlePreviewAppList', summary.application, hasApp && !hasDisplay && !hasLibrary && !hasData);
 
-  showAdoptedSettingsModal(dom.settingsBundleImportModal, closeSettingsBundleImportModal, '설정 묶음 가져오기');
+  showAdoptedSettingsModal(dom.settingsBundleImportModal, closeSettingsBundleImportModal, modalTitle);
+}
+
+async function openCloudSettingsBackupRestore() {
+  if (!dom.settingsBundleImportModal) return;
+  if (window.SettingsSidePanel && !window.SettingsSidePanel.beforeOpen(() => openCloudSettingsBackupRestore())) return;
+  try {
+    const res = await adminFetch('/api/account/settings-backup/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_client_values: collectClientBundleValues() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok || !data.bundle || !data.summary) {
+      throw new Error(data.msg || data.detail || '계정에 저장된 설정 백업을 불러오지 못했습니다.');
+    }
+    pendingSettingsBundle = data.bundle;
+    openSettingsBundleImportModal(data.summary, '계정 백업', { isCloud: true });
+  } catch (err) {
+    pendingSettingsBundle = null;
+    showToast(err.message || '설정 백업을 불러오지 못했습니다.', 'error');
+  }
 }
 
 function closeSettingsBundleImportModal() {
@@ -4634,6 +4720,15 @@ async function handleSettingsBundleFileChange(e) {
 
 function syncImportedClientPreferences() {
   if (typeof applySettings === 'function') applySettings();
+  if (typeof window.applyMarkerPaletteMode === 'function') {
+    window.applyMarkerPaletteMode(localStorage.getItem('paperdana_marker_palette') || 'colorful', false);
+  }
+  if (typeof applyTextureValue === 'function' && typeof getTextureValue === 'function') {
+    applyTextureValue(getTextureValue(), false);
+  }
+  if (typeof window.syncShelfDblclickActionUI === 'function') {
+    window.syncShelfDblclickActionUI();
+  }
   if (typeof applyDetailContentWidth === 'function') {
     applyDetailContentWidth(localStorage.getItem('paperdana_detail_content_width') || 'medium', false);
   }
@@ -4646,11 +4741,38 @@ function syncImportedClientPreferences() {
       || (localStorage.getItem('paperdana_right_sidebar_hidden') === 'true' ? 3 : 2);
     setRightSidebarStage(rightStage, false);
   }
+  if (typeof state !== 'undefined' && state) {
+    const autoExpandRaw = localStorage.getItem('paperdana_auto_expand_right_sidebar');
+    if (autoExpandRaw !== null) {
+      state.autoExpandRightSidebar = autoExpandRaw !== 'false';
+    }
+  }
   if (typeof applyMiniRail === 'function') {
     applyMiniRail(localStorage.getItem('paperdana_mini_rail') || 'normal', false);
   }
   if (typeof applyMiniRailBtnSize === 'function') {
     applyMiniRailBtnSize(localStorage.getItem('paperdana_mini_rail_btn') || 'md', false);
+  }
+  if (window.RightSidebarWidth && typeof window.RightSidebarWidth.setPreferred === 'function') {
+    const savedW = Number(localStorage.getItem('paperdana_right_sidebar_full_w'));
+    if (Number.isFinite(savedW) && savedW > 0) {
+      window.RightSidebarWidth.setPreferred(savedW, { save: false });
+    }
+  }
+  if (typeof window.applyRailButtons === 'function') window.applyRailButtons();
+  if (typeof window.syncSettingsRailButtonsUI === 'function') window.syncSettingsRailButtonsUI();
+  if (window.PaperdanaTopBar && typeof window.PaperdanaTopBar.setMode === 'function') {
+    window.PaperdanaTopBar.setMode(localStorage.getItem('paperdana_topbar_mode') || 'on', false);
+  }
+  if (window.WorkspaceTabs && typeof window.WorkspaceTabs.setTabBarHidden === 'function') {
+    window.WorkspaceTabs.setTabBarHidden(localStorage.getItem('paperdana_tabbar_hidden') === 'true', false);
+  }
+  if (window.WorkspaceTabs && typeof window.WorkspaceTabs.setTabBarLabelMode === 'function') {
+    window.WorkspaceTabs.setTabBarLabelMode(localStorage.getItem('paperdana_tabbar_label_mode') || 'full', false);
+  }
+  if (typeof setSearchScope === 'function') {
+    const scope = localStorage.getItem('paperdana_search_scope');
+    if (scope === 'meta' || scope === 'all') setSearchScope(scope, { reload: false });
   }
   if (localStorage.getItem('paperdana_brand_wordmark') === 'ko') {
     document.documentElement.setAttribute('data-brand-wordmark', 'ko');
@@ -4772,6 +4894,7 @@ async function applyImportedSettingsBundle() {
   global.closeSettingsBundleExportModal = closeSettingsBundleExportModal;
   global.openSettingsBundleImportModal = openSettingsBundleImportModal;
   global.closeSettingsBundleImportModal = closeSettingsBundleImportModal;
+  global.openCloudSettingsBackupRestore = openCloudSettingsBackupRestore;
   global.updateModalPasswordFeedback = updateModalPasswordFeedback;
   global.saveRemoteAccessConfig = saveRemoteAccessConfig;
   global.initSystemUpdateUI = initSystemUpdateUI;

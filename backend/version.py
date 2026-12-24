@@ -3,8 +3,8 @@ Paperdana single source of truth for versioning.
 Follows Semantic Versioning: MAJOR.MINOR.PATCH
 """
 
-__version__ = "0.17.8"
-__build__ = "261222.0836"
+__version__ = "0.18.0"
+__build__ = "261224.1615"
 
 __status__ = "alpha"  # "alpha" | "beta" | "rc" | "stable"
 
@@ -23,7 +23,7 @@ __repo_url__ = "https://github.com/the-papercompany/Paperdana"
 # 개발(dev) 작업 중에는 빈 튜플 () 로 두고, 퍼블릭 릴리즈 직전에만 작성한다.
 # 앱 내 업데이트 확인 화면과 GitHub Releases 본문이 이 항목을 단일 진실원으로 공유한다.
 __release_notes__ = (
-    "창 최소화 후 복원 시 하단 잘림 수정",
-    "메모 저장 및 서재 전환 오류 수정",
-    "보안·오류 수정 및 화면 정돈",
+    "윈도우 .exe 설치의 경우, 최신 설치 파일로 재설치 권장",
+    "간편 로그인 및 설정 백업 기능 추가",
+    "전반적 버그 수정 및 안정화",
 )

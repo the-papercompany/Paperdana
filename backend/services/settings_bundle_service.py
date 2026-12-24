@@ -26,6 +26,7 @@ DISPLAY_LOCAL_KEYS: Tuple[str, ...] = (
     "paperdana_theme_style_light",
     "paperdana_theme_style_dark",
     "paperdana_dark_thumbnail_invert",
+    "paperdana_marker_palette",
     "paperdana_bg_texture",
     "paperdana_bg_texture_strength",
     "paperdana_bg_texture_scope_off",
@@ -47,7 +48,13 @@ DISPLAY_LOCAL_KEYS: Tuple[str, ...] = (
     "paperdana_mini_rail",
     "paperdana_mini_rail_btn",
     "paperdana_right_sidebar_full_w",
+    "pd_rail_button_settings",
+    "pd_rail_lower_buttons",
+    "paperdana_topbar_mode",
+    "paperdana_tabbar_hidden",
+    "paperdana_tabbar_label_mode",
     "paperdana_reader_auto_notes",
+    "paperdana_shelf_dblclick_action",
     "paperdana_reader_dock_collapsed",
     "paperdana_shortcut_edit_meta_m",
     "paperdana_swap_citation_shortcuts",
@@ -104,6 +111,10 @@ CLIENT_LOCAL_KEY_SET = DISPLAY_LOCAL_KEY_SET | frozenset(APP_LOCAL_KEYS)
 # 어떤 경우에도 묶음 파일에 포함하지 않는 민감·기기/서재 종속 키
 SENSITIVE_EXCLUDED_KEYS = frozenset({
     "access_token",
+    "access_keys",
+    "key_pepper",
+    "admin_token_gen",
+    "refresh_token",
     "github_token",
     "nl_api_key",
     "machine_id",
@@ -114,6 +125,11 @@ SENSITIVE_EXCLUDED_KEYS = frozenset({
     "addons",
     "addon_settings",
     "custom_addon_repos",
+    "remote_archive_mode",
+    "role_permissions",
+    "dedicated_server_mode",
+    "shared_library_ids",
+    "shared_libraries_migrated",
     "library_name",
     "library_change_seq",
     "has_access_token",
@@ -135,6 +151,7 @@ _DISPLAY_LABELS: Dict[str, str] = {
     "paperdana_theme_style_light": "라이트 스타일",
     "paperdana_theme_style_dark": "다크 스타일",
     "paperdana_dark_thumbnail_invert": "다크 썸네일 색상 반전",
+    "paperdana_marker_palette": "마커 색상 스타일",
     "paperdana_bg_texture": "배경 질감",
     "paperdana_bg_texture_strength": "배경 질감 강도",
     "paperdana_bg_texture_scope_off": "배경 질감 적용 표면",
@@ -156,7 +173,13 @@ _DISPLAY_LABELS: Dict[str, str] = {
     "paperdana_mini_rail": "미니 사이드바 너비",
     "paperdana_mini_rail_btn": "미니 사이드바 버튼 크기",
     "paperdana_right_sidebar_full_w": "오른쪽 사이드바 너비",
+    "pd_rail_button_settings": "미니 레일 버튼 구성",
+    "pd_rail_lower_buttons": "미니 레일 하단 버튼",
+    "paperdana_topbar_mode": "상단 도킹바 표시",
+    "paperdana_tabbar_hidden": "하단 탭 바 상태",
+    "paperdana_tabbar_label_mode": "하단 탭 표기",
     "paperdana_reader_auto_notes": "PDF 메모창 자동 열림",
+    "paperdana_shelf_dblclick_action": "서가 항목 더블클릭",
     "paperdana_reader_dock_collapsed": "PDF 도구바 접기",
     "paperdana_shortcut_edit_meta_m": "M 키 서지 편집 단축키",
     "paperdana_swap_citation_shortcuts": "인용 복사 단축키 전환",
@@ -201,12 +224,21 @@ _MARKER_KEYS: Tuple[str, ...] = (
     "star", "heart", "circle", "cross", "check", "memo", "attachment", "missing"
 )
 
+_THEME_STYLE_LABELS: Dict[str, str] = {
+    "latte": "다나 & 페퍼 - 라떼",
+    "dana": "다나 & 페퍼 - 레드",
+    "solarized": "솔라라이즈드",
+    "clean": "클린 모던",
+    "obsidian": "옵시디언 차콜",
+}
+
 _DISPLAY_VALUE_MAPS: Dict[str, Dict[str, str]] = {
     "paperdana_theme": {"light": "라이트", "solarized-light": "라이트", "dark": "다크", "solarized-dark": "다크"},
-    "paperdana_theme_style": {"solarized": "솔라라이즈드", "clean": "클린 모던", "dana": "다나 & 페퍼"},
-    "paperdana_theme_style_light": {"solarized": "솔라라이즈드", "clean": "클린 모던", "dana": "다나 & 페퍼"},
-    "paperdana_theme_style_dark": {"solarized": "솔라라이즈드", "clean": "클린 모던", "dana": "다나 & 페퍼"},
+    "paperdana_theme_style": _THEME_STYLE_LABELS,
+    "paperdana_theme_style_light": _THEME_STYLE_LABELS,
+    "paperdana_theme_style_dark": _THEME_STYLE_LABELS,
     "paperdana_dark_thumbnail_invert": {"true": "켜기", "false": "끄기"},
+    "paperdana_marker_palette": {"colorful": "컬러풀", "theme": "테마 색상"},
     "paperdana_bg_texture": {
         "none": "없음",
         "gray-texture": "잔결 종이",
@@ -236,10 +268,28 @@ _DISPLAY_VALUE_MAPS: Dict[str, Dict[str, str]] = {
     "paperdana_sidebar_stage": {"1": "전체", "2": "축소", "3": "숨김"},
     "paperdana_right_sidebar_stage": {"1": "전체", "2": "미니", "3": "숨김"},
     "paperdana_auto_expand_right_sidebar": {"true": "자동 펼침", "false": "수동"},
+    "paperdana_topbar_mode": {"off": "끄기", "auto": "자동", "on": "켜기"},
+    "paperdana_tabbar_hidden": {"true": "숨김", "false": "기본"},
+    "paperdana_tabbar_label_mode": {"full": "전체", "compact": "간략", "icon": "아이콘만"},
     "paperdana_reader_auto_notes": {"true": "자동 열림", "false": "닫힘"},
+    "paperdana_shelf_dblclick_action": {"read": "바로 열람", "detail": "상세 보기"},
     "paperdana_shortcut_edit_meta_m": {"true": "켜기", "false": "끄기"},
     "paperdana_swap_citation_shortcuts": {"true": "켜기", "false": "끄기"},
     "paperdana_autotag_pdf_citation": {"true": "켜기", "false": "끄기"},
+}
+
+_LIBRARY_RADIUS_LABELS: Dict[str, str] = {
+    "none": "없음",
+    "default": "기본",
+    "large": "크게",
+    "xlarge": "더 크게",
+}
+
+_RECENT_READ_DAYS_LABELS: Dict[int, str] = {
+    0: "전체",
+    1: "1일",
+    7: "1주",
+    30: "1개월",
 }
 
 
@@ -256,7 +306,13 @@ def _format_display_preview_value(key: str, val: Any) -> str:
             return f"{max(1, round(sec / 86400))}일"
         except (ValueError, TypeError):
             return "변경"
-    if key in ("paperdana_card_display", "paperdana_sheet_columns", "paperdana_bg_texture_scope_off"):
+    if key in (
+        "paperdana_card_display",
+        "paperdana_sheet_columns",
+        "paperdana_bg_texture_scope_off",
+        "pd_rail_button_settings",
+        "pd_rail_lower_buttons",
+    ):
         return "사용자 구성"
     val_map = _DISPLAY_VALUE_MAPS.get(key)
     if val_map is not None:
@@ -286,13 +342,6 @@ def sanitize_client_values(raw: Any, allowed_keys: Tuple[str, ...]) -> Dict[str,
         if len(text) > 16384:
             continue
         cleaned[key] = text
-    if "recent_read_days" in raw:
-        try:
-            days = int(raw["recent_read_days"])
-            if days in (0, 1, 7, 30):
-                cleaned["recent_read_days"] = days
-        except (ValueError, TypeError) as err:
-            logger.debug("[SettingsBundle] skip invalid recent_read_days: %s", err)
 
     return cleaned
 
@@ -404,14 +453,6 @@ def _sanitize_display_section(raw: Any) -> Dict[str, Any]:
         except (ValueError, TypeError) as err:
             logger.debug("[SettingsBundle] skip invalid recent_papers_threshold: %s", err)
 
-    if "recent_read_days" in raw:
-        try:
-            days = int(raw["recent_read_days"])
-            if days in (0, 1, 7, 30):
-                cleaned["recent_read_days"] = days
-        except (ValueError, TypeError) as err:
-            logger.debug("[SettingsBundle] skip invalid recent_read_days: %s", err)
-
     return cleaned
 
 
@@ -484,13 +525,6 @@ def _sanitize_data_section(raw: Any) -> Dict[str, Any]:
     cleaned: Dict[str, Any] = {}
     if "fulltext_index_enabled" in raw:
         cleaned["fulltext_index_enabled"] = bool(raw["fulltext_index_enabled"])
-    if "recent_read_days" in raw:
-        try:
-            days = int(raw["recent_read_days"])
-            if days in (0, 1, 7, 30):
-                cleaned["recent_read_days"] = days
-        except (ValueError, TypeError) as err:
-            logger.debug("[SettingsBundle] skip invalid recent_read_days: %s", err)
 
     return cleaned
 
@@ -532,14 +566,6 @@ def _sanitize_application_section(raw: Any) -> Dict[str, Any]:
 
     if "always_rescan_refresh" in raw:
         cleaned["always_rescan_refresh"] = "on" if str(raw["always_rescan_refresh"]) == "on" else "off"
-
-    if "recent_read_days" in raw:
-        try:
-            days = int(raw["recent_read_days"])
-            if days in (0, 1, 7, 30):
-                cleaned["recent_read_days"] = days
-        except (ValueError, TypeError) as err:
-            logger.debug("[SettingsBundle] skip invalid recent_read_days: %s", err)
 
     return cleaned
 
@@ -746,7 +772,11 @@ def preview_settings_bundle(
             if key not in inc:
                 continue
             if current_settings.get(key) != inc[key]:
-                changes.append({"key": key, "label": _LIBRARY_LABELS.get(key, key), "summary": "변경"})
+                if key == "recent_read_days":
+                    val_text = _RECENT_READ_DAYS_LABELS.get(int(inc[key]), "변경")
+                else:
+                    val_text = "변경"
+                changes.append({"key": key, "label": _LIBRARY_LABELS.get(key, key), "summary": val_text})
             else:
                 unchanged += 1
 
@@ -806,7 +836,13 @@ def preview_settings_bundle(
             if key not in inc:
                 continue
             if cur_app_local.get(key) != inc[key]:
-                changes.append({"key": key, "label": _APP_LABELS.get(key, key), "summary": "페이퍼다나" if inc[key] == "ko" else "Paperdana"})
+                if key == "paperdana_brand_wordmark":
+                    summary_text = "페이퍼다나" if inc[key] == "ko" else "Paperdana"
+                elif key == "paperdana_library_radius":
+                    summary_text = _LIBRARY_RADIUS_LABELS.get(str(inc[key]), "기본")
+                else:
+                    summary_text = "변경"
+                changes.append({"key": key, "label": _APP_LABELS.get(key, key), "summary": summary_text})
             else:
                 unchanged += 1
 

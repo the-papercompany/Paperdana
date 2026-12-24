@@ -62,7 +62,7 @@ def _verify_token_constant_time(candidate: str, expected: str) -> bool:
 class SensitiveDataFilter(logging.Filter):
     """Masks authentication tokens in access/server logs to prevent credential leakage (SEC-04 / SEC-07)."""
     _TOKEN_REGEX = re.compile(
-        r'(token=|pd_session=)[^&\s;"\'\)]+|((?:Bearer\s+))\S+|(X-Paperdana-Token[\'"]?\s*[:=]\s*[\'"]?)[^\s,\'"]+',
+        r'(token=|pd_session=|refresh_token["\']?\s*[:=]\s*["\']?|access_token["\']?\s*[:=]\s*["\']?|device_code["\']?\s*[:=]\s*["\']?)[^&\s;"\'\)]+|((?:Bearer\s+))\S+|(X-Paperdana-Token[\'"]?\s*[:=]\s*[\'"]?)[^\s,\'"]+',
         re.IGNORECASE,
     )
 
@@ -115,6 +115,8 @@ from backend.routers.papers import router as papers_router
 from backend.routers.system_recovery import router as recovery_router
 from backend.routers.fulltext import router as fulltext_router
 from backend.routers.addons import router as addons_router
+from backend.routers.account import router as account_router
+from backend.routers.volleyball import router as volleyball_router
 from backend.services.fulltext_indexer import start_fulltext_indexer, stop_fulltext_indexer
 from backend.telemetry import start_telemetry_worker, stop_telemetry_worker
 
@@ -1169,6 +1171,8 @@ app.include_router(fulltext_router)
 from backend.addons.registry import mount_routers as _mount_addon_routers  # noqa: E402
 _mount_addon_routers(app)
 app.include_router(addons_router)
+app.include_router(account_router)
+app.include_router(volleyball_router)
 
 # Static & Web Viewer Endpoints
 

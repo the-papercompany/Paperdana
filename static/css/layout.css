@@ -2761,11 +2761,73 @@ html[data-mini-rail="narrow"] .brand-mini-icon {
   max-width: 100%;
   gap: 2px !important;
   padding: 2px;
-  margin: 0.85rem auto -1px auto;
+  margin: 0.85rem auto 0 auto;
   background: var(--surface-control);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-chip);
   box-sizing: border-box;
+}
+
+.app-sidebar.sidebar-mini .mini-sidebar-account-group {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  max-width: 100%;
+  padding: 0;
+  margin: 10px auto 2px auto;
+  background: transparent;
+  border: none;
+  box-sizing: border-box;
+}
+
+.app-sidebar.sidebar-mini .btn-sidebar-mini-account {
+  width: 30px;
+  min-width: 30px;
+  max-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-control);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+  cursor: pointer;
+  outline: none;
+  box-sizing: border-box;
+  transition: transform 0.14s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.app-sidebar.sidebar-mini .btn-sidebar-mini-account:hover,
+.app-sidebar.sidebar-mini .btn-sidebar-mini-account.active {
+  border-color: var(--border-active);
+  color: var(--text-bright);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+
+.app-sidebar.sidebar-mini .btn-sidebar-mini-account:active {
+  transform: scale(0.95);
+}
+
+.app-sidebar.sidebar-mini .sidebar-mini-account-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.app-sidebar.sidebar-mini .sidebar-mini-account-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
 }
 
 /* 미니바 하단 34px 바닥 바 — 세그먼트 트랙 자체가 경계를 이루므로 중복 상단 구분선 생략 */
@@ -2835,6 +2897,25 @@ html[data-mini-rail="narrow"] .brand-mini-icon {
 /* 미니 레일 S(narrow: 32px, 내부 가용 폭 28px): 트랙(1px 보더 + 1px 패딩 = 4px) + 24px 버튼 = 28px 정밀 맞춤 */
 html[data-mini-rail="narrow"] .app-sidebar.sidebar-mini .mini-sidebar-nav-group {
   padding: 1px;
+}
+
+html[data-mini-rail="narrow"] .app-sidebar.sidebar-mini .mini-sidebar-account-group {
+  padding: 0;
+  margin: 13px auto 5px auto;
+}
+
+html[data-mini-rail="narrow"] .app-sidebar.sidebar-mini .btn-sidebar-mini-account {
+  width: 24px;
+  min-width: 24px;
+  max-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  max-height: 24px;
+}
+
+html[data-mini-rail="narrow"] .app-sidebar.sidebar-mini .sidebar-mini-account-fallback svg {
+  width: 13px;
+  height: 13px;
 }
 
 html[data-mini-rail="narrow"] .app-sidebar.sidebar-mini .mini-sidebar-nav-group .btn-sidebar-mini-footer-btn {
@@ -3919,16 +4000,12 @@ body.is-right-sidebar-collapse-armed .right-panel-dock .sidebar-right-full {
 }
 
 @media (max-width: 1024px) {
+  /* 우측 미니 레일(.app-sidebar-right)은 Stage 1(인스펙터 열림)에서도 플렉스 흐름(position: relative)을
+     유지해야 메인 영역이 레일 아래로 확장되지 않는다. 오버레이로 덮는 요소는 .right-panel-dock 단독. */
   .app-sidebar-right.sidebar-expanded {
-    position: fixed;
-    top: var(--titlebar-h, 0px);
-    bottom: 0;
-    right: 0;
-    height: calc(100vh - var(--titlebar-h, 0px));
-    height: calc(100dvh - var(--titlebar-h, 0px));
+    position: relative;
+    top: 0;
     z-index: 1251;
-    backdrop-filter: blur(var(--blur-surface));
-    -webkit-backdrop-filter: blur(var(--blur-surface));
   }
 
   .right-panel-dock.is-expanded {
@@ -4773,19 +4850,92 @@ aside.app-sidebar-right .btn-sidebar-right-action.drag-over-warning .addon-icon-
   width: 100%;
 }
 
+/* 좌측 확장 하단 1줄 통합 행: 원형 프사(32px) + [설정 · 애드온 · 안내] 세그먼트 트랙 */
+.sidebar-footer-primary-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0.85rem 0 2px 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
 /* 좌측 확장 하단 관리 뷰 스위처 — 상단 도킹바(.settings-top-view-switcher) 세그먼트 트랙 스타일 계승 + 텍스트 라벨 */
 .sidebar-footer-tools {
+  flex: 1 1 0;
+  min-width: 0;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
   gap: 2px;
   padding: 2px;
-  margin: 0.85rem 0 -1px 0;
-  width: 100%;
+  margin: 0;
   background: var(--surface-control);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-chip);
   box-sizing: border-box;
+}
+
+/* 좌측 확장 하단 원형 프사 버튼 (미니레일 .btn-sidebar-mini-account와 동일 언어) */
+.sidebar-footer-account {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+  box-sizing: border-box;
+}
+
+.sidebar-account-btn {
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-control);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.sidebar-account-btn:hover,
+[data-theme="light"] .sidebar-account-btn:hover,
+.sidebar-account-btn.is-open {
+  border-color: var(--border-active);
+  color: var(--text-bright);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+
+.sidebar-account-btn.is-signed-in {
+  color: var(--text-main);
+}
+
+.sidebar-account-avatar {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sidebar-account-avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
 }
 
 /* 좌측 확장 하단 34px 바닥 바 — 세그먼트 트랙 아래 이중선 방지를 위해 상단선 제거, 34px 수평 높이 유지 */
@@ -4828,8 +4978,8 @@ aside.app-sidebar-right .btn-sidebar-right-action.drag-over-warning .addon-icon-
   height: 28px;
   min-height: 28px;
   max-height: 28px;
-  padding: 0 4px;
-  gap: 4px;
+  padding: 0 3px;
+  gap: 3px;
   justify-content: center;
   align-items: center;
   border-radius: var(--radius-chip);
@@ -4837,7 +4987,7 @@ aside.app-sidebar-right .btn-sidebar-right-action.drag-over-warning .addon-icon-
   border: none;
   outline: none;
   color: var(--text-dim);
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -9091,7 +9241,7 @@ html[data-topbar-mode="auto"] :is(.shelf-bar-wrap, .detail-bar-wrap, .settings-b
 /* ==========================================================================
    Texture support for Unified FABs & Modular Capsules
    ========================================================================== */
-[data-texture]:not([data-texture="none"]):not([data-texture-floating="off"]) :is(.fab-trigger-btn, .quick-theme-capsule, .quick-view-capsule, .quick-detail-view-capsule, .quick-sort-capsule, .quick-sidebar-capsule, .search-modular-capsule, .search-unified-capsule, .col-mini-header-popover, .addon-launcher-popover, .addon-github-popover, .settings-tab-fabar, .detail-top-fabar, .shelf-top-fabar, .addon-page-fabar)::before {
+[data-texture]:not([data-texture="none"]):not([data-texture-floating="off"]) :is(.fab-trigger-btn, .quick-theme-capsule, .quick-view-capsule, .quick-detail-view-capsule, .quick-sort-capsule, .quick-sidebar-capsule, .search-modular-capsule, .search-unified-capsule, .col-mini-header-popover, .addon-launcher-popover, .addon-github-popover, .sidebar-account-popover, .settings-tab-fabar, .detail-top-fabar, .shelf-top-fabar, .addon-page-fabar)::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -9116,7 +9266,7 @@ html[data-topbar-mode="auto"] :is(.shelf-bar-wrap, .detail-bar-wrap, .settings-b
   z-index: 1;
 }
 
-:is(.quick-theme-capsule, .quick-view-capsule, .quick-detail-view-capsule, .quick-sort-capsule, .quick-sidebar-capsule, .search-modular-capsule, .search-unified-capsule, .addon-launcher-popover, .addon-github-popover, .settings-tab-fabar, .detail-top-fabar, .shelf-top-fabar, .addon-page-fabar) > * {
+:is(.quick-theme-capsule, .quick-view-capsule, .quick-detail-view-capsule, .quick-sort-capsule, .quick-sidebar-capsule, .search-modular-capsule, .search-unified-capsule, .addon-launcher-popover, .addon-github-popover, .sidebar-account-popover, .settings-tab-fabar, .detail-top-fabar, .shelf-top-fabar, .addon-page-fabar) > * {
   position: relative;
   z-index: 1;
 }

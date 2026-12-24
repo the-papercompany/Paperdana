@@ -7583,6 +7583,7 @@ function initEventListeners() {
   }
   if (dom.btnCheckPort) dom.btnCheckPort.addEventListener('click', checkPortAvailability);
   initSystemUpdateUI();
+  if (window.PaperdanaAccount) window.PaperdanaAccount.initAccountSettingsUI();
   initBiblioExportUI();
   loadNetworkInfo();
   initSettingsAutoSave();

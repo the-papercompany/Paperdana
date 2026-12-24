@@ -972,14 +972,25 @@
     if (!headerBound) {
       headerBound = true;
       el.addEventListener('click', (e) => {
-        if (!panel) return;
         if (e.target.closest('[data-addon-back]')) {
           e.preventDefault();
           e.stopPropagation();
+          if (!panel) {
+            if (typeof global.collapseRightInspectorFromHeader === 'function') {
+              global.collapseRightInspectorFromHeader();
+            } else {
+              setStage(2);
+            }
+            if (typeof global.renderRightSidebarInspector === 'function') {
+              global.renderRightSidebarInspector();
+            }
+            return;
+          }
           if (typeof panel.onBack === 'function' && panel.onBack() === true) return;
           closePanel();
           return;
         }
+        if (!panel) return;
         const navBtn = e.target.closest('[data-addon-header-nav]');
         if (navBtn && !navBtn.disabled) {
           e.preventDefault();
@@ -1124,7 +1135,7 @@
       global.SettingsSidePanel.dismissForOverlay();
     }
     const prevStage = panel ? panel.prevStage : stage();
-    if (panel && panel.kind !== def.kind) closePanel(true);
+    if (panel && (panel.kind !== def.kind || panel.id !== def.id)) closePanel(true);
     panel = Object.assign({ footer: [] }, def, { prevStage, seq: ++panelSeq });
     document.documentElement.setAttribute('data-addon-overlay', def.id);
     // PDF 리더 메모 슬롯이 활성화 중이어도 애드온 패널이 즉시 덮어씌워지도록 해제
@@ -1182,6 +1193,10 @@
       document.documentElement.removeAttribute('data-addon-overlay');
       const panelHost = contentEl();
       if (panelHost) delete panelHost.dataset.addonPanelKind;
+      const hdrEl = $('sidebarRightHeaderTitle');
+      if (hdrEl && hdrEl.querySelector('[data-addon-back]')) {
+        hdrEl.innerHTML = '';
+      }
       renderFooter();
       syncPageBarUtilStates();
       return;
@@ -1407,7 +1422,11 @@
   const selectionChangeListeners = new Set();
   const memoVisibilityListeners = new Set();
   const memoTypingListeners = new Set();
+  const accountChangeListeners = new Set();
+  const entitlementChangeListeners = new Set();
+  const currencyChangeListeners = new Set();
   const addonHookCleanups = new Map();    // addonId -> Set<() => void>
+  let accountBridgeEventsBound = false;
   let readerBridgesBound = false;
   let lastSelectionSig = '';
   let activePopover = null;
@@ -1789,10 +1808,21 @@
       const targetTop = tab.addonPage.scrollTop;
       requestAnimationFrame(() => { if (entry.viewportEl) entry.viewportEl.scrollTop = targetTop; });
     }
-    if (panel && panel.id !== entry.addonId) {
+    const hadForeignPanel = !!(panel && panel.id !== entry.addonId);
+    if (hadForeignPanel) {
       closePanel(true);
-      if (typeof state !== 'undefined' && Number(state.rightSidebarStage) === 1) {
-        ensurePageInspector();
+    }
+    if (typeof state !== 'undefined' && Number(state.rightSidebarStage) === 1) {
+      if (!panel) {
+        const opened = ensurePageInspector();
+        if (!opened) {
+          if (hadForeignPanel) {
+            setStage(2);
+          }
+          if (typeof global.renderRightSidebarInspector === 'function') {
+            global.renderRightSidebarInspector();
+          }
+        }
       }
     }
     syncPageBarUtilStates();
@@ -2622,8 +2652,41 @@
     }
   }
 
+  function ensureAccountBridgeEventsBound() {
+    if (accountBridgeEventsBound) return;
+    const acct = global.PaperdanaAccount;
+    if (!acct) return;
+    accountBridgeEventsBound = true;
+    acct.onAccountChange((status) => {
+      for (const entry of Array.from(accountChangeListeners)) {
+        try { entry.cb(status); } catch (_e) { /* isolate */ }
+      }
+    });
+    acct.onEntitlementChange('', (data, targetAddonId) => {
+      for (const entry of Array.from(entitlementChangeListeners)) {
+        if (!targetAddonId || entry.addonId === targetAddonId) {
+          try { entry.cb(data); } catch (_e) { /* isolate */ }
+        }
+      }
+    });
+    if (typeof acct.onCurrencyChange === 'function') {
+      acct.onCurrencyChange('', (data, targetAddonId) => {
+        for (const entry of Array.from(currencyChangeListeners)) {
+          if (!targetAddonId || entry.addonId === targetAddonId) {
+            try { entry.cb(data); } catch (_e) { /* isolate */ }
+          }
+        }
+      });
+    }
+  }
+
+  function canUseAccountBridge(id) {
+    const a = find(id);
+    return !!(a && (a.account_bridge || a.tier === 'first_party'));
+  }
+
   function makeApi(id) {
-    return {
+    const api = {
       id,
       hasCapability: (cap) => (global.PaperdanaCore && typeof global.PaperdanaCore.hasCapability === 'function')
         ? global.PaperdanaCore.hasCapability(cap)
@@ -2817,6 +2880,66 @@
       },
       esc,
     };
+
+    if (canUseAccountBridge(id) && global.PaperdanaAccount) {
+      ensureAccountBridgeEventsBound();
+      const acct = global.PaperdanaAccount;
+      api.account = {
+        getStatus: () => acct.getStatus(),
+        startLogin: () => acct.startLogin(),
+        pollLogin: (deviceId) => acct.pollLogin(deviceId),
+        logout: () => acct.logout(),
+        updateNickname: (nickname) => acct.updateNickname(nickname),
+        openLoginModal: () => acct.openLoginModal(),
+        onChange: (cb) => registerAddonListener(accountChangeListeners, id, cb),
+      };
+      api.entitlements = {
+        getOwned: () => acct.getEntitlements(id),
+        refresh: () => acct.refreshEntitlements(id),
+        redeemPromoKey: (code) => acct.redeemPromoKey(id, code),
+        openCheckout: (productId) => acct.openCheckout(id, productId),
+        onChange: (cb) => registerAddonListener(entitlementChangeListeners, id, cb),
+      };
+      api.currency = {
+        getWallet: () => acct.getCurrencyWallet(id),
+        checkin: () => acct.checkinCurrency(id),
+        claimReward: (claimType, meta) => acct.claimCurrencyReward(id, claimType, meta),
+        exchange: (productId) => acct.exchangeCurrency(id, productId),
+        onChange: (cb) => registerAddonListener(currencyChangeListeners, id, cb),
+      };
+      const vbFetchJson = async (url) => {
+        const res = await fetch(url, { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        return data;
+      };
+      const vbPostJson = async (url, payload) => {
+        const res = await req(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload || {}),
+        });
+        const data = await res.json().catch(() => ({}));
+        return data;
+      };
+      api.volleyball = {
+        getStats: () => vbFetchJson('/api/volleyball/stats'),
+        joinQueue: (payload) => vbPostJson('/api/volleyball/queue/join', payload),
+        cancelQueue: () => vbPostJson('/api/volleyball/queue/cancel', {}),
+        createRoom: (payload) => vbPostJson('/api/volleyball/rooms', payload),
+        joinRoom: (payload) => vbPostJson('/api/volleyball/rooms/join', payload),
+        openSocket: (wsPath) => {
+          const proto = global.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const clean = String(wsPath || '').replace(/^\/+/, '');
+          const url = `${proto}//${global.location.host}/api/volleyball/ws/${clean}`;
+          return new WebSocket(url);
+        },
+        getAvatarUrl: (userId) => (
+          userId ? `/api/volleyball/avatar/${encodeURIComponent(String(userId))}` : null
+        ),
+      };
+    }
+
+    return api;
   }
 
   const PaperdanaAddons = {
@@ -2878,7 +3001,7 @@
         document.body.appendChild(sc);
       });
     });
-    if (panel && panel.kind === 'work' && !isActive(panel.id)) closePanel(true);
+    if (panel && panel.kind === 'work' && !isActive(panel.id)) closePanel();
   }
 
   // ── 레일 아이콘 순서 및 고정(핀) 관리 (v0.10.42, v0.10.57) ─────────────────
@@ -3553,7 +3676,12 @@
         if (suppressRailClick) { e.preventDefault(); e.stopPropagation(); return; }
         const aid = btn.dataset.addonLaunch;
         if (panel && panel.kind === 'work' && panel.id === aid) {
-          closePanel();
+          if (stage() === 1) {
+            closePanel();
+            return;
+          }
+          setStage(1);
+          paintPanel();
           return;
         }
         const launchCtx = { source: 'right_rail' };
@@ -3603,7 +3731,12 @@
         if (aid) {
           closeLauncherPopover();
           if (panel && panel.kind === 'work' && panel.id === aid) {
-            closePanel();
+            if (stage() === 1) {
+              closePanel();
+              return;
+            }
+            setStage(1);
+            paintPanel();
             return;
           }
           launch(aid, { source: 'launcher' });

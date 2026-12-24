@@ -299,29 +299,39 @@
 
         <div class="sidebar-divider"></div>
 
-        <!-- Sidebar Footer: Tools Row (above bottom line) + 34px Full-Width Bottom Control Bar -->
+        <!-- Sidebar Footer: Single-Row [Account Avatar + Tools Track] + 34px Full-Width Bottom Control Bar -->
         <div class="sidebar-footer" id="sidebarFooter">
-          <!-- 1단계: Full Sidebar Footer (위: 설정 · 애드온 · 안내 도구 행 / 아래: 중앙 탭바와 1자 수평인 34px 바닥 바) -->
+          <!-- 1단계: Full Sidebar Footer (위: 원형 프사 + [설정 · 애드온 · 안내] 1줄 / 아래: 중앙 탭바와 1자 수평인 34px 바닥 바) -->
           <div class="sidebar-footer-full">
-            <div class="sidebar-footer-tools" role="group" aria-label="관리 도구">
-              <button type="button" class="sidebar-nav-item btn-sidebar-settings" id="settingsBtn" aria-label="설정">
-                <span class="nav-icon">
-                  <i data-lucide="settings" width="14" height="14"></i>
-                </span>
-                <span class="sidebar-tool-label">설정</span>
-              </button>
-              <button type="button" class="sidebar-nav-item btn-sidebar-settings" id="btnNavAddons" aria-label="애드온">
-                <span class="nav-icon">
-                  <i data-lucide="blocks" width="14" height="14"></i>
-                </span>
-                <span class="sidebar-tool-label">애드온</span>
-              </button>
-              <button type="button" class="sidebar-nav-item btn-sidebar-settings" id="btnNavHelp" aria-label="안내">
-                <span class="nav-icon">
-                  <i data-lucide="circle-question-mark" width="14" height="14"></i>
-                </span>
-                <span class="sidebar-tool-label">안내</span>
-              </button>
+            <div class="sidebar-footer-primary-row">
+              <div class="sidebar-footer-account" id="sidebarFooterAccount">
+                <button type="button" class="sidebar-account-btn" id="btnSidebarAccount" data-tooltip="간편 로그인" data-tooltip-pos="top" aria-haspopup="menu" aria-expanded="false" aria-label="간편 로그인">
+                  <img class="sidebar-account-avatar" id="sidebarAccountAvatar" alt="" style="display: none;">
+                  <span class="sidebar-account-avatar-fallback" id="sidebarAccountAvatarFallback">
+                    <i data-lucide="user-round" width="16" height="16"></i>
+                  </span>
+                </button>
+              </div>
+              <div class="sidebar-footer-tools" role="group" aria-label="관리 도구">
+                <button type="button" class="sidebar-nav-item btn-sidebar-settings" id="settingsBtn" aria-label="설정">
+                  <span class="nav-icon">
+                    <i data-lucide="settings" width="14" height="14"></i>
+                  </span>
+                  <span class="sidebar-tool-label">설정</span>
+                </button>
+                <button type="button" class="sidebar-nav-item btn-sidebar-settings" id="btnNavAddons" aria-label="애드온">
+                  <span class="nav-icon">
+                    <i data-lucide="blocks" width="14" height="14"></i>
+                  </span>
+                  <span class="sidebar-tool-label">애드온</span>
+                </button>
+                <button type="button" class="sidebar-nav-item btn-sidebar-settings" id="btnNavHelp" aria-label="안내">
+                  <span class="nav-icon">
+                    <i data-lucide="circle-question-mark" width="14" height="14"></i>
+                  </span>
+                  <span class="sidebar-tool-label">안내</span>
+                </button>
+              </div>
             </div>
             <div class="sidebar-footer-stage-bar">
               <button type="button" class="btn-sidebar-footer-action btn-sidebar-stage-bar-btn" id="btnSidebarHideLeft" aria-label="왼쪽 사이드바 완전히 숨김">
@@ -344,6 +354,15 @@
               </button>
               <button type="button" class="btn-sidebar-mini-footer-btn" id="btnNavHelpMini" data-tooltip="안내" data-tooltip-pos="right" aria-label="안내">
                 <i data-lucide="circle-question-mark" width="16" height="16"></i>
+              </button>
+            </div>
+
+            <div class="mini-sidebar-account-group" id="miniSidebarAccountGroup">
+              <button type="button" class="btn-sidebar-mini-account" id="btnSidebarAccountMini" data-tooltip="간편 로그인" data-tooltip-pos="right" aria-haspopup="menu" aria-expanded="false" aria-label="간편 로그인">
+                <img class="sidebar-mini-account-avatar" id="sidebarAccountMiniAvatar" alt="" style="display: none;">
+                <span class="sidebar-mini-account-fallback" id="sidebarAccountMiniFallback">
+                  <i data-lucide="user-round" width="16" height="16"></i>
+                </span>
               </button>
             </div>
 
@@ -2973,6 +2992,103 @@
 
           <!-- Tab Panel 4: 애플리케이션 (Application) -->
           <div class="settings-tab-panel" id="panelServer">
+            <!-- Section 4-0: 간편 로그인 -->
+            <div class="settings-section" id="sectionPaperdanaAccount">
+              <div class="settings-section-header">
+                <div class="settings-section-header-text">
+                  <h4 class="settings-section-title">
+                    <i data-lucide="user-round" width="16" height="16"></i>
+                    <span>간편 로그인</span>
+                    <span class="settings-row-info" tabindex="0" role="img" aria-label="간편 로그인 안내"
+                      data-tooltip="온라인 연결 등 일부 부가 기능에 사용되며, 기본적인 앱 기능은 모두 로그인 없이 사용 가능합니다.">
+                      <i data-lucide="info" width="13" height="13"></i>
+                    </span>
+                  </h4>
+                </div>
+                <a class="btn-section-action sys-releases-link" id="linkAccountManage"
+                  href="https://auth.paperdana.com/account"
+                  target="_blank" rel="noopener noreferrer" aria-label="계정 관리 열기" style="display: none;">
+                  <span>계정 관리</span>
+                  <i data-lucide="external-link" width="12" height="12"></i>
+                </a>
+              </div>
+
+              <div class="settings-rows-group">
+                <div class="settings-row">
+                  <div class="settings-row-label">
+                    <span class="settings-row-title" id="accountStatusRowTitle">로그인 상태</span>
+                  </div>
+                  <div class="settings-row-control">
+                    <span class="sys-version-empty" id="accountSignedOutText" style="display: none;">로그인 안 됨</span>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnAccountConnect">
+                      <span>간편 로그인</span>
+                    </button>
+                    <div class="account-login-inline-controls" id="accountLoginInline" style="display: none;">
+                      <div class="account-login-code-group">
+                        <span class="account-login-code" id="accountLoginUserCode">----</span>
+                        <button type="button" class="btn btn-secondary btn-sm account-login-icon-btn" id="btnCopyAccountUserCode" data-tooltip="코드 복사" aria-label="인증 코드 복사" disabled>
+                          <i data-lucide="copy" width="13" height="13"></i>
+                        </button>
+                      </div>
+                      <div class="account-login-action-group">
+                        <button type="button" class="btn btn-primary btn-sm account-login-open-btn" id="btnOpenAccountVerifyUrl" disabled>
+                          <i data-lucide="external-link" width="13" height="13"></i>
+                          <span>열기</span>
+                        </button>
+                        <button type="button" class="btn btn-secondary btn-sm account-login-cancel-btn" id="btnCancelAccountLogin">취소</button>
+                      </div>
+                    </div>
+                    <div class="account-identity-row" id="accountIdentityDisplay" style="display: none;">
+                      <span class="account-identity-text" id="accountStatusLabelText"></span>
+                      <button type="button" class="btn btn-secondary btn-sm account-quarter-btn" id="btnAccountLogout">
+                        <span>로그아웃</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-row settings-sub-row" id="rowAccountNickname" style="display: none;">
+                  <div class="settings-row-label">
+                    <span class="settings-row-title">
+                      <span class="settings-sub-bullet">•</span>
+                      <span>프로필 및 닉네임</span>
+                    </span>
+                  </div>
+                  <div class="settings-row-control">
+                    <div class="account-nickname-control">
+                      <span class="account-settings-avatar-slot" tabindex="0"
+                        data-tooltip="섹션 우상단에 링크된 '계정 관리' 페이지에서 수정할 수 있습니다.">
+                        <img class="account-status-avatar" id="accountStatusAvatar" alt="" style="display: none;">
+                        <span class="account-status-avatar-fallback" id="accountStatusAvatarFallback">
+                          <i data-lucide="user-round" width="16" height="16"></i>
+                        </span>
+                      </span>
+                      <input type="text" id="inputAccountNickname" class="settings-text-input" minlength="2" maxlength="12" placeholder="2~12자 닉네임" autocomplete="off" spellcheck="false">
+                      <button type="button" class="btn btn-secondary btn-sm account-quarter-btn" id="btnSaveAccountNickname">변경</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-row settings-sub-row" id="rowAccountSettingsBackup" style="display: none;">
+                  <div class="settings-row-label">
+                    <span class="settings-row-title">
+                      <span class="settings-sub-bullet">•</span>
+                      <span>설정 백업</span>
+                    </span>
+                  </div>
+                  <div class="settings-row-control">
+                    <div class="account-backup-row">
+                      <span class="account-backup-meta" id="accountBackupMetaText">백업 없음</span>
+                      <div class="account-backup-actions">
+                        <button type="button" class="btn btn-secondary btn-sm account-backup-btn" id="btnAccountBackupSave">저장</button>
+                        <button type="button" class="btn btn-secondary btn-sm account-backup-btn" id="btnAccountBackupRestore" disabled>불러오기</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- Section 4-1: 버전 및 업데이트 -->
             <div class="settings-section" id="sectionSystemUpdate">
               <div class="settings-section-header">
@@ -6261,6 +6377,36 @@
     </div>
   </div>
 
+  <!-- Sidebar Account Popover Menu -->
+  <div class="card-context-menu sidebar-account-popover" id="sidebarAccountPopover" role="menu" aria-label="계정 메뉴" style="display: none;">
+    <div class="sidebar-account-popover-header">
+      <span class="sidebar-account-popover-avatar-slot">
+        <img class="sidebar-account-popover-avatar" id="sidebarAccountPopoverAvatar" alt="" style="display: none;">
+        <span class="sidebar-account-popover-avatar-fallback" id="sidebarAccountPopoverAvatarFallback">
+          <i data-lucide="user-round" width="15" height="15"></i>
+        </span>
+      </span>
+      <div class="sidebar-account-popover-meta">
+        <div class="sidebar-account-popover-nick" id="sidebarAccountPopoverNick"></div>
+        <div class="sidebar-account-popover-sub" id="sidebarAccountPopoverSub"></div>
+      </div>
+    </div>
+    <div class="context-menu-divider"></div>
+    <button type="button" class="context-menu-item" id="btnPopoverEditNickname" role="menuitem">
+      <i data-lucide="pencil" width="14" height="14"></i>
+      <span class="context-item-label">닉네임 변경</span>
+    </button>
+    <a class="context-menu-item" id="btnPopoverManageAccount" role="menuitem" href="https://auth.paperdana.com/account" target="_blank" rel="noopener noreferrer">
+      <i data-lucide="external-link" width="14" height="14"></i>
+      <span class="context-item-label">계정 관리</span>
+    </a>
+    <div class="context-menu-divider" id="sidebarAccountPopoverLogoutDivider"></div>
+    <button type="button" class="context-menu-item context-menu-item-danger" id="btnPopoverLogout" role="menuitem">
+      <i data-lucide="log-out" width="14" height="14"></i>
+      <span class="context-item-label">로그아웃</span>
+    </button>
+  </div>
+
   <!-- Database Recovery Modal (P1-5) -->
   <div class="modal-backdrop" id="dbRecoveryModal" style="display: none;">
     <div class="modal-dialog admin-auth-dialog">
@@ -7892,6 +8038,7 @@
   <script defer src="/static/js/modules/settings_view.js?v={{VERSION}}&b={{BUILD}}"></script>
   <script defer src="/static/js/modules/help_view.js?v={{VERSION}}&b={{BUILD}}"></script>
   <script defer src="/static/js/modules/shortcuts.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/modules/account.js?v={{VERSION}}&b={{BUILD}}"></script>
   <script defer src="/static/js/modules/addons.js?v={{VERSION}}&b={{BUILD}}"></script>
   <script defer src="/static/js/modules/sheet_view.js?v={{VERSION}}&b={{BUILD}}"></script>
   <script defer src="/static/js/modules/workspace_tabs.js?v={{VERSION}}&b={{BUILD}}"></script>

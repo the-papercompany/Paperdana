@@ -18,6 +18,7 @@ Paperdana 추가 기능 등록부 — 규격 v1 (v0.10.35) · 따로 내려받�
 import hashlib
 import importlib
 import logging
+import os
 import re
 import shutil
 import sys
@@ -33,6 +34,7 @@ from fastapi import HTTPException
 
 from backend.addons import store
 from backend.addons.sdk import SECRET_PREFIX, SUPPORTED_API_VERSIONS, Sdk
+from backend.config import is_dev_workspace
 
 logger = logging.getLogger("paperdana.addons.registry")
 
@@ -762,6 +764,13 @@ def describe(addon_id: str) -> Dict[str, Any]:
         "icon": icon_spec(addon_id, m.get("icon"), v),
         "author": author_clean,
         "tier": tier,
+        "account_bridge": bool(
+            tier == "first_party"
+            or (
+                addon_id in ("dana",)
+                and (os.environ.get("PAPERDANA_TESTING") == "1" or is_dev_workspace())
+            )
+        ),
         "license": _text(m.get("license"), 60),
         "source": source,
         "repository": repo if re.match(r"^https?://", repo, re.IGNORECASE) else "",
