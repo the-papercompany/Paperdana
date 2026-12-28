@@ -4,6 +4,7 @@ Paperdana 코어앱의 Strict CSP(`connect-src 'self' ...`)를 완화하지 않�
 로컬 FastAPI가 저장된 `access_token`을 부착해 중앙 `api.paperdana.com`으로 REST/WS를 중계한다.
 
 인가 등급 (AGENTS.md §6, permissions.ROUTE_CAPABILITIES):
+- GET  /api/volleyball/status        Level 2  (read_library)
 - GET  /api/volleyball/stats         Level 2  (read_library)
 - GET  /api/volleyball/avatar/{id}   Level 2  (read_library)
 - POST /api/volleyball/queue/join    Level 3b (system_admin)
@@ -64,6 +65,11 @@ class RoomJoinRequest(BaseModel):
     major: str = ""
     simVersion: str = "0.9.1"
     protocolVersion: int = 1
+
+
+@router.get("/api/volleyball/status")
+def get_volleyball_status_route():
+    return service.get_volleyball_status()
 
 
 @router.get("/api/volleyball/stats")
@@ -259,12 +265,23 @@ async def volleyball_ws_proxy_route(websocket: WebSocket, path: str):
     except Exception as exc:
         logger.debug("[VolleyballWS] upstream connect/relay closed (%s): %s", clean_path, exc)
     finally:
+        close_code = 1000
+        close_reason = ""
         if upstream is not None:
+            raw_code = getattr(upstream, "close_code", None)
+            raw_reason = getattr(upstream, "close_reason", None)
+            if isinstance(raw_code, int) and (
+                raw_code in (1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011)
+                or 3000 <= raw_code <= 4999
+            ):
+                close_code = raw_code
+                if isinstance(raw_reason, str):
+                    close_reason = raw_reason[:120]
             try:
                 await upstream.close()
             except Exception as exc:
                 logger.debug("[VolleyballWS] upstream close skipped: %s", exc)
         try:
-            await websocket.close()
+            await websocket.close(code=close_code, reason=close_reason)
         except Exception as exc:
             logger.debug("[VolleyballWS] client close skipped: %s", exc)

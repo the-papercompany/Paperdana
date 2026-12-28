@@ -378,6 +378,9 @@ function openCardContextMenu(x, y) {
   const menu = dom.cardContextMenu || document.getElementById('cardContextMenu');
   if (!menu) return;
   renderCardContextMenuMarkers();
+  if (window.PaperdanaShareTransfer && typeof window.PaperdanaShareTransfer.syncMenuVisibility === 'function') {
+    window.PaperdanaShareTransfer.syncMenuVisibility();
+  }
 
   const isSingle = (state.selectedPaperIds.size === 1);
   const singleSecs = menu.querySelectorAll('.context-menu-single-only');
@@ -842,6 +845,19 @@ function initMultiSelectAndBulkActions() {
         if (paper) handleCopyBiblio(false);
       } else if (action === 'copy-biblio-hwp') {
         if (paper) handleCopyBiblio(true);
+      } else if (action === 'share-copy-files' || action === 'share-native' || action === 'share-email' || action === 'share-reveal' || action === 'share-qr') {
+        const selectedIds = (state.selectedPaperIds && state.selectedPaperIds.size > 0)
+          ? Array.from(state.selectedPaperIds)
+          : (paper ? [paper.id] : []);
+        const st = window.PaperdanaShareTransfer;
+        if (selectedIds.length > 0 && st) {
+          const target = { paperIds: selectedIds };
+          if (action === 'share-copy-files') st.copyFiles(target);
+          else if (action === 'share-native') st.nativeShare(target);
+          else if (action === 'share-email') st.composeEmail(target);
+          else if (action === 'share-reveal') st.revealFiles(target);
+          else if (action === 'share-qr') st.openQrTransfer(target);
+        }
       } else if (action === 'download-pdf') {
         if (hasCap('export_library') && paper) {
           if (paper.is_missing) {

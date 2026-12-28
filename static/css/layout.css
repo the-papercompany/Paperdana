@@ -7372,7 +7372,8 @@ html:fullscreen #appSidebar {
   border-right: none;
 }
 
-/* '하단 설정 버튼'(테마·보기·정렬·사이드바)만 글자수 비율 너비 허용; 나머지는 균등 너비 유지 */
+/* '상단 기능 버튼'(추가·QR·스캔·애드온)과 '하단 설정 버튼'(테마·보기·정렬·사이드바)은 글자수 비율 너비 허용 */
+#settingRailPinnedTopGroup .settings-chip-checkbox,
 #settingRailPinnedBottomGroup .settings-chip-checkbox {
   flex: 1 1 auto;
 }

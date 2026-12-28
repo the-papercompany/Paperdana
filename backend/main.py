@@ -117,6 +117,7 @@ from backend.routers.fulltext import router as fulltext_router
 from backend.routers.addons import router as addons_router
 from backend.routers.account import router as account_router
 from backend.routers.volleyball import router as volleyball_router
+from backend.routers.transfer import router as transfer_router
 from backend.services.fulltext_indexer import start_fulltext_indexer, stop_fulltext_indexer
 from backend.telemetry import start_telemetry_worker, stop_telemetry_worker
 
@@ -134,6 +135,13 @@ async def lifespan(app: FastAPI):
         cleanup_stale_export_tempfiles()
     except Exception as e:
         logger.debug("Startup export tempfile cleanup skipped: %s", e)
+    try:
+        from backend.services.export_staging_service import cleanup_stale_share_staging
+        from backend.services.reimport_service import cleanup_stale_reimport_batches
+        cleanup_stale_share_staging()
+        cleanup_stale_reimport_batches()
+    except Exception as e:
+        logger.debug("Startup share/reimport staging cleanup skipped: %s", e)
 
     # Only initialize DB and scan papers if library setup has been completed!
     if is_library_setup_completed():
@@ -482,6 +490,13 @@ _EXEMPT_ACTIVE_LIB_MUTATION_PATHS = frozenset({
 })
 
 _LIBRARY_SHARING_PATH_RE = re.compile(r"^/api/libraries/[^/]+/sharing$")
+_PUBLIC_TRANSFER_PATH_RE = re.compile(
+    r"^(?:/transfer/[A-Za-z0-9_-]{16,64}|/api/transfer/public/[A-Za-z0-9_-]{16,64}(?:/(?:info|zip|upload|files/\d+))?)$"
+)
+
+
+def _is_public_transfer_path(path: str) -> bool:
+    return bool(_PUBLIC_TRANSFER_PATH_RE.match(path or ""))
 
 # 브라우저가 커스텀 헤더(X-Paperdana-Library-Id)를 붙일 수 없는 읽기 전용 리소스 GET 경로에 한해 ?lib= 허용
 _LIB_QUERY_ALLOWED_PATTERNS = (
@@ -547,6 +562,7 @@ def _resolve_and_bind_request_library(request: Request) -> Optional[Response]:
         req_path.startswith("/static/")
         or req_path in _STATIC_EXEMPT_GUARD_PATHS
         or req_path in _PUBLIC_REMOTE_AUTH_PATHS
+        or _is_public_transfer_path(req_path)
     ):
         return None
     if not is_library_setup_completed():
@@ -765,7 +781,7 @@ def _check_read_only(request: Request) -> Optional[Response]:
 def _check_active_library_mutation(request: Request) -> Optional[Response]:
     """변경 요청의 X-Paperdana-Library-Id / Path 일치 검증 (불일치 시 409 반환)."""
     req_path = request.url.path
-    if req_path.startswith("/static/") or req_path in _STATIC_EXEMPT_GUARD_PATHS:
+    if req_path.startswith("/static/") or req_path in _STATIC_EXEMPT_GUARD_PATHS or _is_public_transfer_path(req_path):
         return None
     if request.method in _MUTATION_METHODS and req_path not in _EXEMPT_ACTIVE_LIB_MUTATION_PATHS and not _LIBRARY_SHARING_PATH_RE.match(req_path):
         client_lib_id = unquote(request.headers.get("x-paperdana-library-id", "").strip())
@@ -966,7 +982,7 @@ def _check_remote_auth(request: Request) -> Optional[Response]:
             _bind_request_auth_state(request, default_role)
         return None
 
-    if path.startswith("/static/") or path in _PUBLIC_REMOTE_AUTH_PATHS:
+    if path.startswith("/static/") or path in _PUBLIC_REMOTE_AUTH_PATHS or _is_public_transfer_path(path):
         return None
 
     if is_server_config_io_locked():
@@ -1173,6 +1189,7 @@ _mount_addon_routers(app)
 app.include_router(addons_router)
 app.include_router(account_router)
 app.include_router(volleyball_router)
+app.include_router(transfer_router)
 
 # Static & Web Viewer Endpoints
 
@@ -1570,6 +1587,7 @@ class PaperdanaGuardMiddleware:
             path not in _PUBLIC_REMOTE_AUTH_PATHS
             and path not in _STATIC_EXEMPT_GUARD_PATHS
             and not path.startswith("/static/")
+            and not _is_public_transfer_path(path)
         )
         is_authed_for_lib_headers = is_library_scoped_path and (
             is_local_same_pc(request) or auth_role is not None

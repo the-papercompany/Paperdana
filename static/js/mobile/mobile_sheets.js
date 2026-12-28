@@ -1089,6 +1089,12 @@
         </button>
 
         ${canExport ? `
+        <button type="button" class="sheet-item-btn" id="btnActionSharePdf" ${paper.is_missing ? 'disabled' : ''}>
+          <div class="sheet-item-left">
+            ${iconHtml('share-2', 'width="16" height="16"')}
+            <span>PDF 공유</span>
+          </div>
+        </button>
         <button type="button" class="sheet-item-btn" id="btnActionDownloadPdf" ${paper.is_missing ? 'disabled' : ''}>
           <div class="sheet-item-left">
             ${iconHtml('download', 'width="16" height="16"')}
@@ -1145,6 +1151,15 @@
       btnCite.addEventListener('click', async () => {
         closeBottomSheet();
         await M.copyPaperCitation(paperId);
+      });
+    }
+
+    const btnShare = document.getElementById('btnActionSharePdf');
+    if (btnShare) {
+      btnShare.addEventListener('click', () => {
+        closeBottomSheet();
+        if (typeof M.sharePaperPdf === 'function') M.sharePaperPdf(paperId, paper.filename);
+        else M.downloadOrSharePaperPdf(paperId, paper.filename);
       });
     }
 

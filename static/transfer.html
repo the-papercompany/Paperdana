@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light" data-style="latte">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Paperdana 기기 전송</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/css/base.css?v={{VERSION}}&b={{BUILD}}">
+  <link rel="stylesheet" href="/static/css/transfer_public.css?v={{VERSION}}&b={{BUILD}}">
+</head>
+
+<body class="transfer-public-body">
+  <main class="transfer-shell">
+    <header class="transfer-header">
+      <div class="transfer-brand">
+        <i data-lucide="qr-code" width="18" height="18"></i>
+        <span>Paperdana 기기 전송</span>
+      </div>
+      <div class="transfer-meta-line" id="transferSessionMeta">세션 정보를 불러오는 중...</div>
+    </header>
+
+    <section class="transfer-card" id="transferReceiveSection" hidden>
+      <div class="transfer-card-head">
+        <h2 class="transfer-card-title" id="transferBundleTitle">받을 논문</h2>
+        <a class="transfer-btn transfer-btn-secondary" id="btnTransferDownloadZip" hidden>
+          <i data-lucide="download" width="15" height="15"></i>
+          <span>전체 ZIP 받기</span>
+        </a>
+      </div>
+      <div class="transfer-file-list" id="transferFileList"></div>
+    </section>
+
+    <section class="transfer-card" id="transferUploadSection" hidden>
+      <div class="transfer-card-head">
+        <h2 class="transfer-card-title">필기한 PDF 돌려보내기</h2>
+      </div>
+      <label class="transfer-upload-zone" for="transferUploadInput">
+        <i data-lucide="upload" width="22" height="22"></i>
+        <span class="transfer-upload-label">PDF 파일 선택</span>
+        <span class="transfer-upload-hint">여러 편을 한 번에 선택해 PC로 보낼 수 있습니다.</span>
+        <input type="file" id="transferUploadInput" accept=".pdf,application/pdf" multiple hidden>
+      </label>
+      <div class="transfer-upload-status" id="transferUploadStatus" hidden></div>
+    </section>
+
+    <section class="transfer-card transfer-error-card" id="transferErrorCard" hidden>
+      <h2 class="transfer-card-title">전송 세션이 만료되었습니다</h2>
+      <p class="transfer-error-text" id="transferErrorText">PC Paperdana에서 QR 전송을 다시 열어 주세요.</p>
+    </section>
+  </main>
+
+  <script defer src="/static/js/lucide.bundle.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/icons.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/transfer_public.js?v={{VERSION}}&b={{BUILD}}"></script>
+</body>
+
+</html>

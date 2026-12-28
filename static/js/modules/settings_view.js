@@ -4157,7 +4157,7 @@ async function saveUserSettings(closeAfterSave = false, silent = false) {
 
       if (!silent) {
         if (inputPort !== oldPort) {
-          showToast(`설정 저장 완료 (포트 ${inputPort} — 재시작 필요)`, 'info', 7000);
+          showToast(`설정 저장 완료 (포트 ${inputPort} - 재시작 필요)`, 'info', 7000);
         } else {
           showToast(closeAfterSave ? '환경설정 저장 완료 (서재 이동)' : '환경설정 저장 완료', 'success');
         }

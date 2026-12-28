@@ -1507,7 +1507,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (sc.recovered > 0) parts.push(`${sc.recovered}편 복구`);
           if (sc.missing > 0) parts.push(`누락 ${sc.missing}편`);
           if (parts.length > 0) {
-            showToast(`서재 변경 감지 — ${parts.join(', ')}`, 'info');
+            showToast(`서재 변경 감지 - ${parts.join(', ')}`, 'info');
             await loadPapers();
             loadStats();
             loadCollections();
@@ -6083,8 +6083,9 @@ function initEventListeners() {
   window.setRightSidebarStage = setRightSidebarStage;
   window.setRightSidebarHidden = setRightSidebarHidden;
 
-  // 부팅 시 이전 세션 종료 상태와 무관하게 오른쪽 사이드바는 항상 확장(1단계)으로 시작한다
-  setRightSidebarStage(1, false, true);
+  // 부팅 시 넓은 창에서는 확장(1단계), 좁은 창(<= 1080px)에서는 미니(2단계)로 시작해 인스펙터 오버레이가 자동으로 뜨지 않게 한다
+  const isNarrowAtRightBoot = window.innerWidth <= 1080;
+  setRightSidebarStage(isNarrowAtRightBoot ? 2 : 1, false, !isNarrowAtRightBoot);
 
   function collapseRightInspectorFromHeader() {
     state.isRightSidebarAutoPeeking = false;
@@ -7056,10 +7057,15 @@ function initEventListeners() {
     syncSidebarEdgeFABVisibility();
   });
 
-  // Restore saved sidebar stage
+  // Restore saved sidebar stage (좁은 창 <= 1080px 에서는 확장(1)을 미니(2)로 축소해 오버레이 자동 노출 방지)
   try {
     const savedStage = localStorage.getItem('paperdana_sidebar_stage');
-    if (savedStage) {
+    const resolvedLeft = savedStage
+      ? Number(savedStage)
+      : (localStorage.getItem('paperdana_sidebar_collapsed') === 'true' ? 2 : 1);
+    if (window.innerWidth <= NARROW_AUTO_MINI_WIDTH && resolvedLeft === 1) {
+      setSidebarStage(2, false, false);
+    } else if (savedStage) {
       setSidebarStage(savedStage, false);
     } else if (localStorage.getItem('paperdana_sidebar_collapsed') === 'true') {
       setSidebarStage(2, false);
@@ -7366,6 +7372,28 @@ function initEventListeners() {
       if (target && target.col) handleDownloadCollection(target.col, 'package');
     });
   }
+
+  const colShareBindings = [
+    ['colCtxCopyFiles', 'copyFiles'],
+    ['colCtxNativeShare', 'nativeShare'],
+    ['colCtxEmail', 'composeEmail'],
+    ['colCtxReveal', 'revealFiles'],
+    ['colCtxQr', 'openQrTransfer'],
+  ];
+  colShareBindings.forEach(([elId, methodName]) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const target = currentColMenuTarget;
+      closeColContextMenu();
+      if (!hasColCap('export_library')) return;
+      const st = window.PaperdanaShareTransfer;
+      if (target && target.col && st && typeof st[methodName] === 'function') {
+        st[methodName]({ collectionId: target.col.id, includeSub: true });
+      }
+    });
+  });
 
   const btnColTransfer = document.getElementById('colCtxTransfer');
   if (btnColTransfer) {
@@ -8637,6 +8665,42 @@ async function handleMultipleFileUpload(files) {
   const activeCol = activeColId
     ? (state.collections || []).find(c => c.id === activeColId)
     : null;
+
+  // 3단계 필기본 재반입 매칭 경로: 기존 논문과 매칭되면 검토 모달을 열고, 완전 신규만 있으면 즉시 등록
+  if (window.PaperdanaShareTransfer && typeof window.PaperdanaShareTransfer.analyzeAndHandleUpload === 'function') {
+    const progressToast = createProgressToast(`PDF 분석 및 등록 중... (${pdfFiles.length}편)`);
+    try {
+      const outcome = await window.PaperdanaShareTransfer.analyzeAndHandleUpload(pdfFiles, activeColId);
+      if (dom.fileUploadInput) dom.fileUploadInput.value = '';
+      if (outcome && outcome.openedModal) {
+        progressToast.complete('기존 논문과 일치하는 PDF가 감지되어 검토 창을 열었습니다.', 'info');
+        return;
+      }
+      const cdata = (outcome && outcome.commitData) || {};
+      const added = Number(cdata.imported_count || 0);
+      const connected = Number(cdata.connected_count || 0);
+      const skipped = Number(cdata.skipped_count || 0);
+      if (added === 0 && skipped > 0) {
+        if (activeCol && connected > 0) {
+          progressToast.complete(`기존 서재의 논문 ${connected}편을 '${activeCol.name}' 컬렉션에 추가했습니다.`, 'success');
+        } else {
+          progressToast.complete(cdata.message || `이미 서재에 등록된 동일 파일 ${skipped}편을 건너뛰었습니다.`, 'warning');
+        }
+      } else {
+        progressToast.complete(cdata.message || `${added}편의 논문을 서재에 등록했습니다.`, 'success');
+      }
+      if (added > 0 || connected > 0) {
+        await loadPapers();
+        await loadCollections();
+        await loadStats();
+      }
+      return;
+    } catch (err) {
+      if (dom.fileUploadInput) dom.fileUploadInput.value = '';
+      progressToast.complete((err && err.message) || 'PDF 업로드 처리 중 오류가 발생했습니다.', 'error');
+      return;
+    }
+  }
 
   const totalFiles = pdfFiles.length;
   let totalAdded = 0;
@@ -13277,15 +13341,15 @@ function _getRoleDisplayMeta(role) {
   // Lucide icons referenced dynamically for role pills:
   // lucideIcon('user-round-star') lucideIcon('user-round') lucideIcon('pencil') lucideIcon('eye')
   if (role === 'admin') {
-    return { label: '관리자', icon: 'user-round-star', cls: 'is-admin', aria: '원격 관리자 — 클릭하여 로그아웃' };
+    return { label: '관리자', icon: 'user-round-star', cls: 'is-admin', aria: '원격 관리자 - 클릭하여 로그아웃' };
   }
   if (role === 'editor') {
-    return { label: '편집자', icon: 'pencil', cls: 'is-editor', aria: '원격 편집자 — 클릭하여 권한 전환 또는 로그아웃' };
+    return { label: '편집자', icon: 'pencil', cls: 'is-editor', aria: '원격 편집자 - 클릭하여 권한 전환 또는 로그아웃' };
   }
   if (role === 'viewer') {
-    return { label: '열람자', icon: 'eye', cls: 'is-viewer', aria: '원격 열람자 — 클릭하여 권한 전환 또는 로그아웃' };
+    return { label: '열람자', icon: 'eye', cls: 'is-viewer', aria: '원격 열람자 - 클릭하여 권한 전환 또는 로그아웃' };
   }
-  return { label: '일반', icon: 'user-round', cls: '', aria: '원격 일반 접속 — 클릭하여 로그인' };
+  return { label: '일반', icon: 'user-round', cls: '', aria: '원격 일반 접속 - 클릭하여 로그인' };
 }
 
 function syncRemoteAdminStatusUI(statusData) {

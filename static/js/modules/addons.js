@@ -363,7 +363,7 @@
       const text = pending.label || fallbackText;
       updateBtn = `<button type="button" class="btn btn-primary btn-sm btn-addon-action btn-addon-update is-pending" disabled>${lucide('loader-circle')}<span>${esc(text)}</span></button>`;
     } else if (a.dev_mode && !(typeof state !== 'undefined' && state.hideDebugUi) && document.documentElement.dataset.hideDebugUi !== '1') {
-      updateBtn = `<span class="addon-dev-badge" data-tooltip="개발 모드 — 앱 폴더의 코드를 바로 씁니다">${lucide('check', 13)}<span>개발 모드</span></span>`;
+      updateBtn = `<span class="addon-dev-badge" data-tooltip="개발 모드 - 앱 폴더의 코드를 바로 씁니다">${lucide('check', 13)}<span>개발 모드</span></span>`;
     } else if (a.update_available) {
       updateBtn = `<button type="button" class="btn btn-primary btn-sm btn-addon-action btn-addon-update" data-addon-act="update" data-tooltip="${esc(a.installed_version)} → ${esc(a.latest_version)}">${lucide('download')}<span>${esc(a.latest_version)} 업데이트</span></button>`;
     }
@@ -2922,6 +2922,7 @@
         return data;
       };
       api.volleyball = {
+        getStatus: () => vbFetchJson('/api/volleyball/status'),
         getStats: () => vbFetchJson('/api/volleyball/stats'),
         joinQueue: (payload) => vbPostJson('/api/volleyball/queue/join', payload),
         cancelQueue: () => vbPostJson('/api/volleyball/queue/cancel', {}),
@@ -3015,6 +3016,7 @@
   const RAIL_BTNS_KEY = 'pd_rail_button_settings';
   const DEFAULT_RAIL_BUTTONS = {
     add_file: true,
+    receive_qr: true,
     rescan: true,
     addons_launcher: true,
     theme: true,
@@ -3125,9 +3127,9 @@
     syncSettingsRailButtonsUI();
   }
 
-  // [v0.10.93] 상단 액션 그룹(3버튼)이 하나라도 켜져 있는지.
+  // [v0.10.93] 상단 액션 그룹(4버튼)이 하나라도 켜져 있는지.
   function isUpperGroupVisible(opts = getRailButtonSettings()) {
-    return ['add_file', 'rescan', 'addons_launcher'].some(k => opts[k] !== false);
+    return ['add_file', 'receive_qr', 'rescan', 'addons_launcher'].some(k => opts[k] !== false);
   }
 
   // [v0.10.94] 추가 기능 입구 구분선(#sidebarRightAddonsDivider)의 표시는 이 함수 하나만 결정한다.
@@ -3155,6 +3157,7 @@
     const opts = getRailButtonSettings();
     const map = {
       add_file: [$('btnRightRailAddFile'), $('btnRightFullAddFile')],
+      receive_qr: [$('btnRightRailReceiveQr'), $('btnRightFullReceiveQr')],
       rescan: [$('btnRightRailRescan'), $('btnRightFullRescan')],
       addons_launcher: [$('btnRightRailAddonsLauncher'), $('btnRightFullAddonsLauncher')],
       theme: [$('btnRightRailTheme'), $('btnRightFullTheme')],
@@ -3204,6 +3207,7 @@
     const opts = getRailButtonSettings();
     const map = {
       add_file: $('settingRailBtnAddFile'),
+      receive_qr: $('settingRailBtnReceiveQr'),
       rescan: $('settingRailBtnRescan'),
       addons_launcher: $('settingRailBtnAddonsLauncher'),
       theme: $('settingRailBtnTheme'),
@@ -3603,6 +3607,7 @@
         barGrp.style.display = '';
         const checkMap = {
           add_file: 'railCheckAddFile',
+          receive_qr: 'railCheckReceiveQr',
           rescan: 'railCheckRescan',
           addons_launcher: 'railCheckAddonsLauncher',
           theme: 'railCheckTheme',

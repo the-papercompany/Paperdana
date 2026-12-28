@@ -504,12 +504,33 @@ ROUTE_CAPABILITIES: Dict[Tuple[str, str], str] = {
     ("POST", "/api/currency/{addon_id}/exchange"): "system_admin",
 
     # --- volleyball.py (도서관 배구 온라인 대전 로컬 중계) ---
+    ("GET", "/api/volleyball/status"): "read_library",
     ("GET", "/api/volleyball/stats"): "read_library",
     ("GET", "/api/volleyball/avatar/{user_id}"): "read_library",
     ("POST", "/api/volleyball/queue/join"): "system_admin",
     ("POST", "/api/volleyball/queue/cancel"): "system_admin",
     ("POST", "/api/volleyball/rooms"): "system_admin",
     ("POST", "/api/volleyball/rooms/join"): "system_admin",
+
+    # --- transfer.py (공유 경로 · 필기본 재반입 · QR 전송) ---
+    ("POST", "/api/share/prepare"): "system_admin",
+    ("POST", "/api/reimport/analyze"): "upload_pdf",
+    ("POST", "/api/reimport/commit"): "upload_pdf",
+    ("DELETE", "/api/reimport/{batch_id}"): "upload_pdf",
+    ("GET", "/api/papers/{paper_id}/replaced-backup"): "read_library",
+    ("POST", "/api/papers/{paper_id}/restore-replaced"): "upload_pdf",
+    ("POST", "/api/transfer/sessions"): "export_library",
+    ("GET", "/api/transfer/sessions/{token}/status"): "read_library",
+    ("POST", "/api/transfer/sessions/{token}/pull-uploads"): "upload_pdf",
+    ("DELETE", "/api/transfer/sessions/{token}"): "export_library",
+    ("GET", "/transfer/{token}"): "public",
+    ("GET", "/api/transfer/public/{token}/info"): "public",
+    ("GET", "/api/transfer/public/{token}/files/{paper_id}"): "public",
+    ("GET", "/api/transfer/public/{token}/zip"): "public",
+    ("POST", "/api/transfer/public/{token}/upload"): "public",
+    ("POST", "/api/transfer/p2p/rooms"): "export_library",
+    ("POST", "/api/transfer/p2p/resolve-mdns"): "export_library",
+    ("GET", "/api/transfer/p2p/files/{paper_id}"): "export_library",
 }
 
 _PARAM_SEG_RE = re.compile(r"\{[^}]+\}")

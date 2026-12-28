@@ -53,6 +53,10 @@ _VB_AVATAR_HIT_TTL_SEC = 600.0
 _VB_AVATAR_MISS_TTL_SEC = 60.0
 _VB_USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 
+_VB_STATUS_CACHE_LOCK = threading.Lock()
+_VB_STATUS_CACHE: Optional[Tuple[float, Dict[str, Any]]] = None
+_VB_STATUS_TTL_SEC = 5.0
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -78,6 +82,9 @@ def reset_runtime_state_for_tests() -> None:
         _BG_REFRESH_INFLIGHT.clear()
     with _VB_AVATAR_CACHE_LOCK:
         _VB_AVATAR_CACHE.clear()
+    global _VB_STATUS_CACHE
+    with _VB_STATUS_CACHE_LOCK:
+        _VB_STATUS_CACHE = None
     store.clear_all_device_sessions()
 
 
@@ -1143,6 +1150,27 @@ def delete_settings_backup() -> Dict[str, Any]:
 # ============================================================================
 # Dana Online Volleyball BFF Relay (REST + WebSocket target resolution)
 # ============================================================================
+
+def get_volleyball_status() -> Dict[str, Any]:
+    """중앙 `GET /v1/volleyball/status` 공개 실시간 대기/경기 현황 조회 (5초 메모리 캐시)."""
+    global _VB_STATUS_CACHE
+    now = time.time()
+    with _VB_STATUS_CACHE_LOCK:
+        if _VB_STATUS_CACHE is not None and _VB_STATUS_CACHE[0] > now:
+            return dict(_VB_STATUS_CACHE[1])
+    try:
+        res = client.fetch_volleyball_status()
+        out = {
+            "ok": bool(res.get("ok", True)),
+            "queuingCount": max(0, int(res.get("queuingCount", 0))),
+            "activeMatches": max(0, int(res.get("activeMatches", 0))),
+        }
+        with _VB_STATUS_CACHE_LOCK:
+            _VB_STATUS_CACHE = (now + _VB_STATUS_TTL_SEC, dict(out))
+        return out
+    except client.AccountUpstreamError:
+        return {"ok": False, "queuingCount": 0, "activeMatches": 0}
+
 
 def get_volleyball_stats() -> Dict[str, Any]:
     st = store.load_account_state()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -3601,12 +3602,12 @@ namespace PaperdanaLauncher
                 _webView.ZoomFactorChanged += OnZoomFactorChanged;
 
                 string shellBootstrap = _isMainWindow
-                    ? ("window.__PAPERDANA_DESKTOP_SHELL__={customTitlebar:true,isChildWindow:false,downloadEvents:true,clipboardBridge:true,isRemote:" +
+                    ? ("window.__PAPERDANA_DESKTOP_SHELL__={customTitlebar:true,isChildWindow:false,downloadEvents:true,clipboardBridge:true,nativeShareBridge:true,platform:\"win32\",isRemote:" +
                        (_isRemoteMode ? "true" : "false") +
                        ",isDebug:" + (_isDebugMode ? "true" : "false") +
                        ",remoteText:" + new JavaScriptSerializer().Serialize(_isRemoteMode ? GetRemoteTargetSummary() : "") +
                        "};")
-                    : ("window.__PAPERDANA_DESKTOP_SHELL__={customTitlebar:false,isChildWindow:true,downloadEvents:true,clipboardBridge:true,isDebug:" +
+                    : ("window.__PAPERDANA_DESKTOP_SHELL__={customTitlebar:false,isChildWindow:true,downloadEvents:true,clipboardBridge:true,nativeShareBridge:true,platform:\"win32\",isDebug:" +
                        (_isDebugMode ? "true" : "false") + "};");
 
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
@@ -3947,6 +3948,37 @@ namespace PaperdanaLauncher
                     }
                     return;
                 }
+
+                if (string.Equals(msgType, "paperdana:copy_files", StringComparison.Ordinal) ||
+                    string.Equals(msgType, "paperdana:reveal_files", StringComparison.Ordinal))
+                {
+                    string reqId = msg.ContainsKey("id") ? Convert.ToString(msg["id"] ?? "") : "";
+                    List<string> validPaths = ExtractSafeSharePaths(msg);
+                    bool ok = false;
+                    string errCode = "";
+
+                    if (_isRemoteMode)
+                    {
+                        errCode = "remote_not_supported";
+                    }
+                    else if (validPaths.Count == 0)
+                    {
+                        errCode = "no_valid_files";
+                    }
+                    else if (string.Equals(msgType, "paperdana:copy_files", StringComparison.Ordinal))
+                    {
+                        ok = TryWriteNativeClipboardFiles(validPaths);
+                        if (!ok) errCode = "clipboard_failed";
+                    }
+                    else if (string.Equals(msgType, "paperdana:reveal_files", StringComparison.Ordinal))
+                    {
+                        ok = TryRevealFilesInExplorer(validPaths);
+                        if (!ok) errCode = "reveal_failed";
+                    }
+
+                    PostNativeShareResult(reqId, msgType, ok, errCode);
+                    return;
+                }
             }
             catch { }
         }
@@ -4001,6 +4033,105 @@ namespace PaperdanaLauncher
                     if (attempt < 4) Thread.Sleep(10);
                 }
             }
+            return false;
+        }
+
+        private void PostNativeShareResult(string reqId, string action, bool ok, string errorCode)
+        {
+            if (_webView == null || _webView.CoreWebView2 == null) return;
+            try
+            {
+                var ser = new JavaScriptSerializer();
+                string payload = ser.Serialize(new Dictionary<string, object>
+                {
+                    { "type", "paperdana:native_share_result" },
+                    { "id", reqId ?? "" },
+                    { "action", action ?? "" },
+                    { "ok", ok },
+                    { "error", errorCode ?? "" }
+                });
+                _webView.CoreWebView2.PostWebMessageAsJson(payload);
+            }
+            catch { }
+        }
+
+        private static List<string> ExtractSafeSharePaths(Dictionary<string, object> msg)
+        {
+            var valid = new List<string>();
+            if (msg == null || !msg.ContainsKey("paths")) return valid;
+            var rawArr = msg["paths"] as System.Collections.IEnumerable;
+            if (rawArr == null) return valid;
+            foreach (object item in rawArr)
+            {
+                string rawPath = Convert.ToString(item ?? "").Trim();
+                if (string.IsNullOrEmpty(rawPath)) continue;
+                try
+                {
+                    string fullPath = Path.GetFullPath(rawPath);
+                    if (!File.Exists(fullPath)) continue;
+                    string ext = (Path.GetExtension(fullPath) ?? "").ToLowerInvariant();
+                    if (ext != ".pdf" && ext != ".zip") continue;
+                    string norm = fullPath.Replace('/', '\\').ToLowerInvariant();
+                    if (norm.IndexOf("\\.cache\\share_staging\\", StringComparison.Ordinal) < 0 &&
+                        norm.IndexOf("\\papers\\", StringComparison.Ordinal) < 0)
+                    {
+                        continue;
+                    }
+                    valid.Add(fullPath);
+                }
+                catch { }
+            }
+            return valid;
+        }
+
+        private static bool TryWriteNativeClipboardFiles(List<string> paths)
+        {
+            if (paths == null || paths.Count == 0) return false;
+            var col = new StringCollection();
+            foreach (string p in paths) col.Add(p);
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    Clipboard.SetFileDropList(col);
+                    return true;
+                }
+                catch
+                {
+                    if (attempt < 4) Thread.Sleep(15);
+                }
+            }
+            return false;
+        }
+
+        private static bool TryRevealFilesInExplorer(List<string> paths)
+        {
+            if (paths == null || paths.Count == 0) return false;
+            try
+            {
+                if (paths.Count == 1 && File.Exists(paths[0]))
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = "/select,\"" + paths[0] + "\"",
+                        UseShellExecute = true
+                    });
+                    return true;
+                }
+                string dir = Path.GetDirectoryName(paths[0]);
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = "\"" + dir + "\"",
+                        UseShellExecute = true
+                    });
+                    return true;
+                }
+            }
+            catch { }
             return false;
         }
 

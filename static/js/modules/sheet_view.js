@@ -313,7 +313,7 @@
       const escText = _esc(text);
       const emptyCls = !text ? ' is-empty' : (dim ? ' is-unknown' : '');
       const hlField = COL_TO_HIGHLIGHT_FIELD[id];
-      let innerHtml = text ? escText : '—';
+      let innerHtml = text ? escText : '-';
       let hlAttrs = '';
       if (text && !dim && hlField && ctx && ctx.metaSpec && ctx.metaSpec.active
           && typeof global.getMetaHighlightTerms === 'function'

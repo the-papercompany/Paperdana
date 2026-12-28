@@ -645,7 +645,7 @@ def clean_duplicate_subtitles(title: str) -> str:
     if not title:
         return ""
     t = title.strip()
-    for delim in [':', ' - ', ' – ', ' — ', ' ― ']:
+    for delim in [':', ' - ', ' \u2013 ', ' \u2014 ', ' \u2015 ']:
         if delim in t:
             parts = t.split(delim)
             cleaned = []

@@ -822,8 +822,8 @@
   let isDirty = false;
   let lastSavedSerializableHash = '';
   const SAVE_LABEL = '저장 (서버 원본에 덮어쓰기)';
-  const SAVE_HINT = `${SAVE_LABEL} — Ctrl+S`;
-  const SAVE_DIRTY_HINT = '저장되지 않은 주석 있음 — Ctrl+S로 저장';
+  const SAVE_HINT = `${SAVE_LABEL} - Ctrl+S`;
+  const SAVE_DIRTY_HINT = '저장되지 않은 주석 있음 - Ctrl+S로 저장';
 
   function getSerializableAnnotationState(app) {
     try {

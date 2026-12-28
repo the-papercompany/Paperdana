@@ -3244,7 +3244,9 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .biblio-import-modal-dialog,
 .duplicate-modal-dialog,
 .custom-citation-dialog,
-.edit-conflict-dialog {
+.edit-conflict-dialog,
+.reimport-review-modal-dialog,
+.qr-transfer-modal-dialog {
   width: 92%;
   max-height: 88vh;
   padding: 0;
@@ -3260,7 +3262,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 
 /* Width tiers */
 .system-confirm-dialog,
-.admin-auth-dialog {
+.admin-auth-dialog,
+.qr-transfer-modal-dialog {
   max-width: 440px;
 }
 
@@ -3293,7 +3296,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
   max-width: 660px;
 }
 
-.custom-citation-dialog {
+.custom-citation-dialog,
+.reimport-review-modal-dialog {
   max-width: 680px;
 }
 
@@ -3308,7 +3312,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .system-confirm-dialog .modal-header,
 .admin-auth-dialog .modal-header,
 .convert-notes-modal-dialog .modal-header,
-.paper-colls-modal-dialog .modal-header {
+.paper-colls-modal-dialog .modal-header,
+.qr-transfer-modal-dialog .modal-header {
   margin: 0;
   padding: 1.5rem 1.75rem 0.45rem 1.75rem;
   border-bottom: none;
@@ -3322,7 +3327,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .system-confirm-dialog .modal-header h3,
 .admin-auth-dialog .modal-header h3,
 .convert-notes-modal-dialog .modal-header h3,
-.paper-colls-modal-dialog .modal-header h3 {
+.paper-colls-modal-dialog .modal-header h3,
+.qr-transfer-modal-dialog .modal-header h3 {
   font-size: 1.08rem;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -3336,7 +3342,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .system-confirm-dialog .modal-header h3 svg,
 .admin-auth-dialog .modal-header h3 svg,
 .convert-notes-modal-dialog .modal-header h3 svg,
-.paper-colls-modal-dialog .modal-header h3 svg {
+.paper-colls-modal-dialog .modal-header h3 svg,
+.qr-transfer-modal-dialog .modal-header h3 svg {
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -3355,7 +3362,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 
 .admin-auth-dialog .modal-body,
 .convert-notes-modal-dialog .modal-body,
-.paper-colls-modal-dialog .modal-body {
+.paper-colls-modal-dialog .modal-body,
+.qr-transfer-modal-dialog .modal-body {
   padding: 0.55rem 1.75rem 1rem 1.75rem;
   flex: 1 1 auto;
   overflow-y: auto;
@@ -3369,7 +3377,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .system-confirm-dialog .modal-footer,
 .admin-auth-dialog .modal-actions-footer,
 .convert-notes-modal-dialog .modal-footer,
-.paper-colls-modal-dialog .modal-actions-footer {
+.paper-colls-modal-dialog .modal-actions-footer,
+.qr-transfer-modal-dialog .modal-actions-footer {
   margin: 0;
   padding: 0.45rem 1.75rem 1.4rem 1.75rem;
   border-top: none;
@@ -3397,7 +3406,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .biblio-import-modal-dialog .modal-header,
 .duplicate-modal-dialog .modal-header,
 .custom-citation-dialog .modal-header,
-.edit-conflict-dialog .modal-header {
+.edit-conflict-dialog .modal-header,
+.reimport-review-modal-dialog .modal-header {
   margin: 0 2rem;
   padding: 1.35rem 0 1rem 0;
   border-bottom: 1px solid var(--border-subtle);
@@ -3425,7 +3435,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .duplicate-modal-dialog .modal-header h3,
 .custom-citation-dialog .modal-header h3,
 .edit-conflict-dialog .modal-header h3,
-.edit-meta-modal-dialog .modal-header h3 {
+.edit-meta-modal-dialog .modal-header h3,
+.reimport-review-modal-dialog .modal-header h3 {
   font-size: 1.15rem;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -3445,7 +3456,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .biblio-import-modal-dialog .modal-header h3 svg,
 .duplicate-modal-dialog .modal-header h3 svg,
 .custom-citation-dialog .modal-header h3 svg,
-.edit-conflict-dialog .modal-header h3 svg {
+.edit-conflict-dialog .modal-header h3 svg,
+.reimport-review-modal-dialog .modal-header h3 svg {
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -3459,7 +3471,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .remote-roles-dialog .modal-body,
 .merge-vault-dialog .modal-body,
 .custom-citation-body,
-.edit-conflict-dialog .modal-body {
+.edit-conflict-dialog .modal-body,
+.reimport-review-modal-dialog .modal-body {
   padding: 1.15rem 2rem;
   flex: 1 1 auto;
   overflow-y: auto;
@@ -3495,7 +3508,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .edit-conflict-dialog .modal-body::-webkit-scrollbar,
 .custom-citation-body::-webkit-scrollbar,
 .duplicate-modal-body::-webkit-scrollbar,
-.biblio-import-modal-body::-webkit-scrollbar {
+.biblio-import-modal-body::-webkit-scrollbar,
+.reimport-review-modal-dialog .modal-body::-webkit-scrollbar {
   width: 5px;
 }
 
@@ -3514,7 +3528,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .edit-conflict-dialog .modal-body::-webkit-scrollbar-thumb,
 .custom-citation-body::-webkit-scrollbar-thumb,
 .duplicate-modal-body::-webkit-scrollbar-thumb,
-.biblio-import-modal-body::-webkit-scrollbar-thumb {
+.biblio-import-modal-body::-webkit-scrollbar-thumb,
+.reimport-review-modal-dialog .modal-body::-webkit-scrollbar-thumb {
   background: var(--border-subtle);
   border-radius: var(--radius-chip);
 }
@@ -3536,7 +3551,8 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
 .biblio-import-modal-dialog .modal-footer,
 .duplicate-modal-dialog .modal-footer,
 .custom-citation-dialog .modal-footer,
-.edit-conflict-dialog .modal-actions-footer {
+.edit-conflict-dialog .modal-actions-footer,
+.reimport-review-modal-dialog .modal-footer {
   margin: 0 2rem;
   padding: 0.85rem 0 1.15rem 0;
   border-top: 1px solid var(--border-subtle);
@@ -7263,6 +7279,309 @@ html[data-can-edit-notes="0"] .md-toolbar-host {
   min-width: 0;
   padding: 0 0.35rem;
   gap: 0.25rem;
+}
+
+/* ==========================================================================
+   Share · Reimport Review · LAN QR Transfer (261228)
+   ========================================================================== */
+.share-submenu-label {
+  flex: 1 1 auto;
+  text-align: left;
+}
+
+.reimport-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.reimport-sum-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  border-radius: var(--radius-chip);
+  background: var(--surface-control);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.reimport-sum-chip.is-warn {
+  border-color: var(--highlight-amber);
+  color: var(--highlight-amber);
+}
+
+.reimport-sum-chip.is-muted {
+  color: var(--text-muted);
+}
+
+.reimport-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.reimport-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.8rem;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control-md);
+}
+
+.reimport-item-info {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.reimport-item-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.reimport-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border-radius: var(--radius-chip);
+  background: var(--surface-control);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  flex-shrink: 0;
+}
+
+.reimport-tier-badge.is-exact,
+.reimport-tier-badge.is-high {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.reimport-tier-badge.is-conflict,
+.reimport-tier-badge.is-candidate {
+  border-color: var(--highlight-amber);
+  color: var(--highlight-amber);
+}
+
+.reimport-annot-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.42rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border-radius: var(--radius-chip);
+  background: var(--surface-control);
+  color: var(--accent-green);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.reimport-incoming-name {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.reimport-target-line {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reimport-item-control {
+  flex: 0 0 156px;
+}
+
+.reimport-action-select {
+  width: 100%;
+}
+
+.reimport-review-footer {
+  justify-content: flex-end;
+}
+
+.reimport-undo-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.reimport-undo-btn {
+  padding: 0.18rem 0.55rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-control);
+  color: var(--text-bright);
+  cursor: pointer;
+}
+
+.qr-transfer-body {
+  align-items: center;
+  text-align: center;
+}
+
+.qr-transfer-target {
+  max-width: 100%;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qr-transfer-target[hidden] {
+  display: none;
+}
+
+.qr-transfer-status-line {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.qr-transfer-status-line.is-connected {
+  color: var(--accent-green);
+}
+
+.qr-transfer-status-line.is-error {
+  color: var(--accent-red);
+}
+
+.qr-transfer-progress-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-control-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-tertiary);
+}
+
+.qr-transfer-progress-wrap[hidden] {
+  display: none;
+}
+
+.qr-transfer-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  color: var(--text-main);
+}
+
+.qr-transfer-progress-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.qr-transfer-progress-pct {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.qr-transfer-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-chip);
+  background: var(--bg-primary);
+  overflow: hidden;
+}
+
+.qr-transfer-progress-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: var(--radius-chip);
+  background: var(--accent-blue);
+  transition: width 0.12s linear;
+}
+
+.qr-transfer-progress-fill.is-done {
+  background: var(--accent-green);
+}
+
+.qr-transfer-canvas-wrap {
+  position: relative;
+  padding: 0.65rem;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-paper-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qr-transfer-canvas-wrap.is-expired canvas {
+  opacity: 0.16;
+  pointer-events: none;
+}
+
+.qr-transfer-refresh-btn {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.qr-transfer-refresh-btn[hidden] {
+  display: none;
+}
+
+.qr-transfer-footer {
+  justify-content: space-between;
+}
+
+.qr-transfer-lan-warn,
+.qr-transfer-received {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-control-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-tertiary);
+  font-size: 0.8rem;
+  color: var(--text-main);
+  text-align: left;
+}
+
+.qr-transfer-lan-warn {
+  border-color: var(--highlight-amber);
+}
+
+.qr-transfer-received {
+  border-color: var(--accent-green);
+}
+
+.qr-transfer-lan-warn[hidden],
+.qr-transfer-received[hidden] {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

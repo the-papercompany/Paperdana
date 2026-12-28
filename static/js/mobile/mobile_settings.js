@@ -520,28 +520,28 @@
                 <li class="credits-entry">
                   <p class="credits-entry-name">Outfit</p>
                   <p class="credits-entry-attribution">
-                    ⓒ 2020-2026, The Outfit Project Authors —
+                    ⓒ 2020-2026, The Outfit Project Authors -
                     <a href="https://github.com/Outfitio/Outfit-Fonts" target="_blank" rel="noopener noreferrer">github.com/Outfitio/Outfit-Fonts</a>
                   </p>
                 </li>
                 <li class="credits-entry">
                   <p class="credits-entry-name">Pretendard GOV</p>
                   <p class="credits-entry-attribution">
-                    ⓒ 2021-2026, Kil Hyung-jin —
+                    ⓒ 2021-2026, Kil Hyung-jin -
                     <a href="https://github.com/orioncactus/pretendard" target="_blank" rel="noopener noreferrer">github.com/orioncactus/pretendard</a>
                   </p>
                 </li>
                 <li class="credits-entry">
                   <p class="credits-entry-name">Noto Serif CJK KR</p>
                   <p class="credits-entry-attribution">
-                    ⓒ 2014-2026, Google LLC —
+                    ⓒ 2014-2026, Google LLC -
                     <a href="https://fonts.google.com/noto/specimen/Noto+Serif+KR" target="_blank" rel="noopener noreferrer">fonts.google.com/noto/specimen/Noto+Serif+KR</a>
                   </p>
                 </li>
                 <li class="credits-entry">
                   <p class="credits-entry-name">페이퍼로지 (Paperlogy)</p>
                   <p class="credits-entry-attribution">
-                    ⓒ 2024, The PAPERLOGY Authors —
+                    ⓒ 2024, The PAPERLOGY Authors -
                     <a href="https://freesentation.blog/paperlogyfont" target="_blank" rel="noopener noreferrer">freesentation.blog/paperlogyfont</a>
                   </p>
                 </li>
@@ -569,7 +569,7 @@
                 <li class="credits-entry">
                   <p class="credits-entry-name">Lucide</p>
                   <p class="credits-entry-attribution">
-                    ⓒ 2013-2022, Cole Bemis (Feather) · 2022-2026, Lucide Contributors —
+                    ⓒ 2013-2022, Cole Bemis (Feather) · 2022-2026, Lucide Contributors -
                     <a href="https://lucide.dev" target="_blank" rel="noopener noreferrer">lucide.dev</a>
                   </p>
                 </li>
@@ -596,7 +596,7 @@
                 <li class="credits-entry">
                   <p class="credits-entry-name">OpenCC 글자 대응표</p>
                   <p class="credits-entry-attribution">
-                    ⓒ OpenCC contributors —
+                    ⓒ OpenCC contributors -
                     <a href="https://github.com/BYVoid/OpenCC" target="_blank" rel="noopener noreferrer">github.com/BYVoid/OpenCC</a>
                   </p>
                   <p class="credits-entry-attribution">
@@ -649,7 +649,7 @@
                 </li>
               </ul>
               <p class="credits-note">
-                Magnific.com 무료 라이선스 — 상업적 이용 허용, 저작자 표기 필수.
+                Magnific.com 무료 라이선스 - 상업적 이용 허용, 저작자 표기 필수.
               </p>
             </div>
           </div>

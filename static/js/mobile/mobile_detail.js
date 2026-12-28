@@ -563,10 +563,16 @@
             ${iconHtml('file', 'width="16" height="16"')}
             <span>PDF 파일 정보</span>
           </div>
-          <button type="button" class="btn-section-quick-add" id="btnDetailDownloadPdf" ${paper.is_missing ? 'disabled' : ''}>
-            ${iconHtml('download', 'width="13" height="13"')}
-            <span>다운로드</span>
-          </button>
+          <div class="detail-section-actions">
+            <button type="button" class="btn-section-quick-add" id="btnDetailSharePdf" ${paper.is_missing ? 'disabled' : ''}>
+              ${iconHtml('share-2', 'width="13" height="13"')}
+              <span>공유</span>
+            </button>
+            <button type="button" class="btn-section-quick-add" id="btnDetailDownloadPdf" ${paper.is_missing ? 'disabled' : ''}>
+              ${iconHtml('download', 'width="13" height="13"')}
+              <span>다운로드</span>
+            </button>
+          </div>
         </div>
         <div class="detail-kv-list">${buildPdfFileRowsHtml(paper, metaSpec)}</div>
       </div>
@@ -606,6 +612,14 @@
     const btnCite = document.getElementById('btnDetailCopyCitation');
     if (btnCite) {
       btnCite.addEventListener('click', () => M.copyPaperCitation(paper.id));
+    }
+
+    const btnSharePdf = document.getElementById('btnDetailSharePdf');
+    if (btnSharePdf) {
+      btnSharePdf.addEventListener('click', () => {
+        if (typeof M.sharePaperPdf === 'function') M.sharePaperPdf(paper.id, paper.filename);
+        else M.downloadOrSharePaperPdf(paper.id, paper.filename);
+      });
     }
 
     const btnDlPdf = document.getElementById('btnDetailDownloadPdf');

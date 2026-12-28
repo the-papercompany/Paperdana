@@ -2910,6 +2910,13 @@ input, textarea, select, button {
   gap: 8px;
 }
 
+.detail-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .detail-section-title-wrap {
   display: flex;
   align-items: center;

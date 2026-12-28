@@ -334,6 +334,13 @@ def fetch_volleyball_stats(access_token: str) -> Dict[str, Any]:
     )
 
 
+def fetch_volleyball_status() -> Dict[str, Any]:
+    return _request_json(
+        "GET",
+        "/v1/volleyball/status",
+    )
+
+
 def join_volleyball_queue(access_token: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     return _request_json(
         "POST",

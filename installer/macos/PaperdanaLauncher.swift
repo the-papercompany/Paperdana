@@ -2248,6 +2248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             customTitlebar: isCustomTitlebar,
             isChildWindow: isPopup,
             clipboardBridge: !isPopup,
+            nativeShareBridge: !isPopup,
             platform: "darwin",
             titlebarLeftInset: \(titlebarLeftInset),
             isRemote: \(remoteFlag),
@@ -3224,7 +3225,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 showingInternalErrorPage = false
                 errorPageNonce = ""
                 restartServerAction()
-            case "paperdana:open_connect":
+            case "paperdana:copy_files", "paperdana:native_share", "paperdana:compose_email", "paperdana:reveal_files":
+            let reqId = dict["id"] as? String ?? ""
+            var urls: [URL] = []
+            if !isRemoteMode, let rawPaths = dict["paths"] as? [String] {
+                let fm = FileManager.default
+                for raw in rawPaths {
+                    let p = (raw as NSString).standardizingPath
+                    var isDir: ObjCBool = false
+                    guard fm.fileExists(atPath: p, isDirectory: &isDir), !isDir.boolValue else { continue }
+                    let ext = (p as NSString).pathExtension.lowercased()
+                    guard ext == "pdf" || ext == "zip" else { continue }
+                    let norm = p.lowercased()
+                    guard norm.contains("/.cache/share_staging/") || norm.contains("/papers/") else { continue }
+                    urls.append(URL(fileURLWithPath: p))
+                }
+            }
+            var ok = false
+            var errCode = ""
+            if isRemoteMode {
+                errCode = "remote_not_supported"
+            } else if urls.isEmpty {
+                errCode = "no_valid_files"
+            } else if msgType == "paperdana:copy_files" {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                ok = pb.writeObjects(urls as [NSURL])
+                if !ok { errCode = "clipboard_failed" }
+            } else if msgType == "paperdana:reveal_files" {
+                NSWorkspace.shared.activateFileViewerSelecting(urls)
+                ok = true
+            } else if msgType == "paperdana:compose_email" {
+                if let svc = NSSharingService(named: .composeEmail), svc.canPerform(withItems: urls) {
+                    if let subj = dict["subject"] as? String, !subj.isEmpty {
+                        svc.subject = subj
+                    }
+                    svc.perform(withItems: urls)
+                    ok = true
+                } else {
+                    errCode = "no_mail_client"
+                }
+            } else if msgType == "paperdana:native_share" {
+                if let wv = mainWebView {
+                    let picker = NSSharingServicePicker(items: urls)
+                    let rect = NSRect(x: wv.bounds.midX, y: wv.bounds.midY, width: 1, height: 1)
+                    picker.show(relativeTo: rect, of: wv, preferredEdge: .minY)
+                    ok = true
+                } else {
+                    errCode = "share_unavailable"
+                }
+            }
+            if let wv = mainWebView {
+                let payload: [String: Any] = [
+                    "type": "paperdana:native_share_result",
+                    "id": reqId,
+                    "action": msgType,
+                    "ok": ok,
+                    "error": errCode,
+                ]
+                if let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: []),
+                   let jsonStr = String(data: jsonData, encoding: .utf8) {
+                    let js = "try{window.chrome&&window.chrome.webview&&window.chrome.webview._dispatchFromNative(\(jsonStr));}catch(_){}"
+                    wv.evaluateJavaScript(js, completionHandler: nil)
+                }
+            }
+        case "paperdana:open_connect":
                 openConnectionTargetDialog()
             case "paperdana:switch_local":
                 showingInternalErrorPage = false
@@ -3319,6 +3384,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                     "type": "paperdana:clipboard_write_result",
                     "id": reqId,
                     "ok": ok,
+                ]
+                if let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: []),
+                   let jsonStr = String(data: jsonData, encoding: .utf8) {
+                    let js = "try{window.chrome&&window.chrome.webview&&window.chrome.webview._dispatchFromNative(\(jsonStr));}catch(_){}"
+                    wv.evaluateJavaScript(js, completionHandler: nil)
+                }
+            }
+        case "paperdana:copy_files", "paperdana:native_share", "paperdana:compose_email", "paperdana:reveal_files":
+            let reqId = dict["id"] as? String ?? ""
+            var urls: [URL] = []
+            if !isRemoteMode, let rawPaths = dict["paths"] as? [String] {
+                let fm = FileManager.default
+                for raw in rawPaths {
+                    let p = (raw as NSString).standardizingPath
+                    var isDir: ObjCBool = false
+                    guard fm.fileExists(atPath: p, isDirectory: &isDir), !isDir.boolValue else { continue }
+                    let ext = (p as NSString).pathExtension.lowercased()
+                    guard ext == "pdf" || ext == "zip" else { continue }
+                    let norm = p.lowercased()
+                    guard norm.contains("/.cache/share_staging/") || norm.contains("/papers/") else { continue }
+                    urls.append(URL(fileURLWithPath: p))
+                }
+            }
+            var ok = false
+            var errCode = ""
+            if isRemoteMode {
+                errCode = "remote_not_supported"
+            } else if urls.isEmpty {
+                errCode = "no_valid_files"
+            } else if msgType == "paperdana:copy_files" {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                ok = pb.writeObjects(urls as [NSURL])
+                if !ok { errCode = "clipboard_failed" }
+            } else if msgType == "paperdana:reveal_files" {
+                NSWorkspace.shared.activateFileViewerSelecting(urls)
+                ok = true
+            } else if msgType == "paperdana:compose_email" {
+                if let svc = NSSharingService(named: .composeEmail), svc.canPerform(withItems: urls) {
+                    if let subj = dict["subject"] as? String, !subj.isEmpty {
+                        svc.subject = subj
+                    }
+                    svc.perform(withItems: urls)
+                    ok = true
+                } else {
+                    errCode = "no_mail_client"
+                }
+            } else if msgType == "paperdana:native_share" {
+                if let wv = mainWebView {
+                    let picker = NSSharingServicePicker(items: urls)
+                    let rect = NSRect(x: wv.bounds.midX, y: wv.bounds.midY, width: 1, height: 1)
+                    picker.show(relativeTo: rect, of: wv, preferredEdge: .minY)
+                    ok = true
+                } else {
+                    errCode = "share_unavailable"
+                }
+            }
+            if let wv = mainWebView {
+                let payload: [String: Any] = [
+                    "type": "paperdana:native_share_result",
+                    "id": reqId,
+                    "action": msgType,
+                    "ok": ok,
+                    "error": errCode,
                 ]
                 if let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: []),
                    let jsonStr = String(data: jsonData, encoding: .utf8) {

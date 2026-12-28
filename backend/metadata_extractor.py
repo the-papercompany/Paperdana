@@ -107,7 +107,7 @@ def is_valid_title(title: Optional[str]) -> bool:
 # Pass 0: Filename Bibliographic Parser & Title/Subtitle Utility
 # ==============================================================================
 
-_SUBTITLE_DASH_EDGES = " \t-–—―:：;,.·•|/\\*†‡"
+_SUBTITLE_DASH_EDGES = " \t-\u2013\u2014\u2015:：;,.·•|/\\*†‡"
 
 
 def sanitize_subtitle(sub: Optional[str]) -> str:
@@ -157,13 +157,13 @@ def parse_title_and_subtitle(raw_title: str) -> Tuple[str, str]:
     # Subtitle delimiters: : 부제, - 부제 -, ― 부제 ―, - 부제
     sub_patterns = [
         # Colon delimiter: "메인제목: 부제"
-        r'[\s]*[:：]\s*(.*?)$',
+        re.compile(r'[\s]*[:：]\s*(.*?)$'),
         # Dash/Hyphen delimiter: "메인제목 - 부제 -" or "메인제목 - 부제"
-        r'[\s]+[-–—―]{1,2}\s*(.*?)(?:\s*[-–—―]{1,2})?$'
+        re.compile(r'[\s]+[-–—―]{1,2}\s*(.*?)(?:\s*[-–—―]{1,2})?$'),
     ]
 
     for pat in sub_patterns:
-        m = re.search(pat, title)
+        m = pat.search(title)
         if m:
             cand_sub = sanitize_subtitle(m.group(1))
             cand_main = title[:m.start()].strip()
@@ -698,11 +698,11 @@ def extract_abstract(text: str) -> str:
         return ""
     search_scope = text[:4000]
     patterns = [
-        r'(?:국문초록|초\s*록|【초\s*록】|요\s*약)[\s\:\—\-\|\/ｌ]+(.*?)(?=\n\s*(?:(?:1[\.\s]+|I[\.\s]+)?(?:머리말|들어가며|서론|서\s*론|차\s*례|목\s*차)|주제어|색인어|키워드)|\Z)',
-        r'(?:Abstract|ABSTRACT)[\s\:\—\-]+(.*?)(?=\n\s*(?:1[\.\s]+|I[\.\s]+)?(?:Introduction|INTRODUCTION|Keywords|Index Terms)|\Z)'
+        re.compile(r'(?:국문초록|초\s*록|【초\s*록】|요\s*약)[\s\:\—\-\|\/ｌ]+(.*?)(?=\n\s*(?:(?:1[\.\s]+|I[\.\s]+)?(?:머리말|들어가며|서론|서\s*론|차\s*례|목\s*차)|주제어|색인어|키워드)|\Z)', re.DOTALL),
+        re.compile(r'(?:Abstract|ABSTRACT)[\s\:\—\-]+(.*?)(?=\n\s*(?:1[\.\s]+|I[\.\s]+)?(?:Introduction|INTRODUCTION|Keywords|Index Terms)|\Z)', re.DOTALL),
     ]
     for pat in patterns:
-        m = re.search(pat, search_scope, re.DOTALL)
+        m = pat.search(search_scope)
         if m:
             abstract = m.group(1).strip()
             abstract = re.sub(r'\s+', ' ', abstract)
@@ -715,11 +715,11 @@ def extract_abstract(text: str) -> str:
 def extract_keywords(text: str) -> str:
     """Extracts keywords from initial text."""
     patterns = [
-        r'(?:주제어|색인어|키워드)[\s\:\—\|]+([^\n\r]+)',
-        r'(?:Key\s*words?|Keywords?)[\s\:\—\|]+([^\n\r]+)'
+        re.compile(r'(?:주제어|색인어|키워드)[\s\:\—\|]+([^\n\r]+)', re.IGNORECASE),
+        re.compile(r'(?:Key\s*words?|Keywords?)[\s\:\—\|]+([^\n\r]+)', re.IGNORECASE),
     ]
     for pat in patterns:
-        m = re.search(pat, text[:3500], re.IGNORECASE)
+        m = pat.search(text[:3500])
         if m:
             raw = m.group(1).strip()
             raw = re.sub(r'[\(\)\[\]\{\}\<\>]+', '', raw)

@@ -466,6 +466,10 @@
               <i data-lucide="search-x" width="16" height="16"></i>
               <span>필터 초기화</span>
             </button>
+            <button type="button" class="btn btn-secondary btn-empty-action" id="btnEmptyStateReceiveQr">
+              <i data-lucide="qr-code" width="16" height="16"></i>
+              <span>QR로 받기</span>
+            </button>
             <button type="button" class="btn btn-primary btn-empty-action" id="btnEmptyStateUpload">
               <!-- Lucide: file-plus-corner -->
               <i data-lucide="file-plus-corner" width="16" height="16"></i>
@@ -1927,15 +1931,19 @@
                     <div class="settings-chip-toggle-group" id="settingRailPinnedTopGroup">
                       <label class="settings-chip-checkbox">
                         <input type="checkbox" id="settingRailBtnAddFile" data-rail-btn="add_file" checked>
-                        <span class="settings-chip-pill"><i data-lucide="file-plus-corner" width="13" height="13"></i><span>PDF 추가</span></span>
+                        <span class="settings-chip-pill"><i data-lucide="file-plus-corner" width="13" height="13"></i><span>추가</span></span>
+                      </label>
+                      <label class="settings-chip-checkbox">
+                        <input type="checkbox" id="settingRailBtnReceiveQr" data-rail-btn="receive_qr" checked>
+                        <span class="settings-chip-pill"><i data-lucide="qr-code" width="13" height="13"></i><span>QR</span></span>
                       </label>
                       <label class="settings-chip-checkbox">
                         <input type="checkbox" id="settingRailBtnRescan" data-rail-btn="rescan" checked>
-                        <span class="settings-chip-pill"><i data-lucide="rotate-cw" width="13" height="13"></i><span>서재 스캔</span></span>
+                        <span class="settings-chip-pill"><i data-lucide="rotate-cw" width="13" height="13"></i><span>스캔</span></span>
                       </label>
                       <label class="settings-chip-checkbox">
                         <input type="checkbox" id="settingRailBtnAddonsLauncher" data-rail-btn="addons_launcher" checked>
-                        <span class="settings-chip-pill"><i data-lucide="blocks" width="13" height="13"></i><span>애드온 모음</span></span>
+                        <span class="settings-chip-pill"><i data-lucide="blocks" width="13" height="13"></i><span>애드온</span></span>
                       </label>
                     </div>
                   </div>
@@ -4852,7 +4860,7 @@
                       <li class="credits-entry">
                         <p class="credits-entry-name">Outfit</p>
                         <p class="credits-entry-attribution">
-                          ⓒ 2020-2026, The Outfit Project Authors —
+                          ⓒ 2020-2026, The Outfit Project Authors -
                           <a href="https://github.com/Outfitio/Outfit-Fonts" target="_blank"
                             rel="noopener noreferrer">github.com/Outfitio/Outfit-Fonts</a>
                         </p>
@@ -4860,7 +4868,7 @@
                       <li class="credits-entry">
                         <p class="credits-entry-name">Pretendard GOV</p>
                         <p class="credits-entry-attribution">
-                          ⓒ 2021-2026, Kil Hyung-jin —
+                          ⓒ 2021-2026, Kil Hyung-jin -
                           <a href="https://github.com/orioncactus/pretendard" target="_blank"
                             rel="noopener noreferrer">github.com/orioncactus/pretendard</a>
                         </p>
@@ -4868,7 +4876,7 @@
                       <li class="credits-entry">
                         <p class="credits-entry-name">Noto Serif CJK KR</p>
                         <p class="credits-entry-attribution">
-                          ⓒ 2014-2026, Google LLC —
+                          ⓒ 2014-2026, Google LLC -
                           <a href="https://fonts.google.com/noto/specimen/Noto+Serif+KR" target="_blank"
                             rel="noopener noreferrer">fonts.google.com/noto/specimen/Noto+Serif+KR</a>
                         </p>
@@ -4876,7 +4884,7 @@
                       <li class="credits-entry">
                         <p class="credits-entry-name">페이퍼로지 (Paperlogy)</p>
                         <p class="credits-entry-attribution">
-                          ⓒ 2024, The PAPERLOGY Authors —
+                          ⓒ 2024, The PAPERLOGY Authors -
                           <a href="https://freesentation.blog/paperlogyfont" target="_blank"
                             rel="noopener noreferrer">freesentation.blog/paperlogyfont</a>
                         </p>
@@ -4905,7 +4913,7 @@
                       <li class="credits-entry">
                         <p class="credits-entry-name">Lucide</p>
                         <p class="credits-entry-attribution">
-                          ⓒ 2013-2022, Cole Bemis (Feather) · 2022-2026, Lucide Contributors —
+                          ⓒ 2013-2022, Cole Bemis (Feather) · 2022-2026, Lucide Contributors -
                           <a href="https://lucide.dev" target="_blank"
                             rel="noopener noreferrer">lucide.dev</a>
                         </p>
@@ -4933,7 +4941,7 @@
                       <li class="credits-entry">
                         <p class="credits-entry-name">OpenCC 글자 대응표</p>
                         <p class="credits-entry-attribution">
-                          ⓒ OpenCC contributors —
+                          ⓒ OpenCC contributors -
                           <a href="https://github.com/BYVoid/OpenCC" target="_blank"
                             rel="noopener noreferrer">github.com/BYVoid/OpenCC</a>
                         </p>
@@ -4992,7 +5000,7 @@
                       </li>
                     </ul>
                     <p class="credits-note">
-                      Magnific.com 무료 라이선스 — 상업적 이용 허용, 저작자 표기 필수.
+                      Magnific.com 무료 라이선스 - 상업적 이용 허용, 저작자 표기 필수.
                     </p>
                   </div>
                 </div>
@@ -5033,6 +5041,9 @@
             <div class="sidebar-right-header-actions">
               <button type="button" class="btn-sidebar-right-action" id="btnRightFullAddFile" aria-label="PDF 파일 추가">
                 <i data-lucide="file-plus-corner" width="16" height="16"></i>
+              </button>
+              <button type="button" class="btn-sidebar-right-action" id="btnRightFullReceiveQr" aria-label="QR로 받기">
+                <i data-lucide="qr-code" width="16" height="16"></i>
               </button>
               <button type="button" class="btn-sidebar-right-action" id="btnRightFullRescan" aria-label="서재 다시 스캔">
                 <i data-lucide="rotate-cw" width="16" height="16"></i>
@@ -5245,6 +5256,9 @@
         <div class="sidebar-right-actions-group" id="sidebarRightUpperGroup">
           <button type="button" class="btn-sidebar-right-action" id="btnRightRailAddFile" data-tooltip="PDF 추가" data-tooltip-pos="left" aria-label="PDF 파일 추가">
             <i data-lucide="file-plus-corner" width="16" height="16"></i>
+          </button>
+          <button type="button" class="btn-sidebar-right-action" id="btnRightRailReceiveQr" data-tooltip="QR로 받기" data-tooltip-pos="left" aria-label="QR로 받기">
+            <i data-lucide="qr-code" width="16" height="16"></i>
           </button>
           <button type="button" class="btn-sidebar-right-action" id="btnRightRailRescan" data-tooltip="서재 스캔" data-tooltip-pos="left" aria-label="서재 다시 스캔">
             <i data-lucide="rotate-cw" width="16" height="16"></i>
@@ -6680,7 +6694,7 @@
   </div>
 
   <!-- Collection Context Menu (Dropdown) -->
-  <div id="colContextMenu" class="card-context-menu context-menu-scrollable" hidden role="menu" aria-label="컬렉션 메뉴">
+  <div id="colContextMenu" class="card-context-menu" hidden role="menu" aria-label="컬렉션 메뉴">
     <div class="context-menu-header" id="colContextHeader">
       <span class="col-ctx-header-icon" id="colCtxHeaderIcon"></span>
       <span class="col-ctx-header-name" id="colCtxHeaderTitle">컬렉션</span>
@@ -6691,14 +6705,44 @@
       <i data-lucide="bookmark-check" width="14" height="14"></i>
       <span class="context-item-label">컬렉션 상세</span>
     </button>
-    <button type="button" class="context-menu-item" id="colCtxDownloadPdf">
-      <i data-lucide="download" width="14" height="14"></i>
-      <span class="context-item-label">컬렉션 PDF 다운로드</span>
-    </button>
-    <button type="button" class="context-menu-item" id="colCtxDownloadPackage">
-      <i data-lucide="package-check" width="14" height="14"></i>
-      <span class="context-item-label">컬렉션 패키지 다운로드</span>
-    </button>
+    <div class="context-menu-submenu-wrap" id="colCtxShareWrap">
+      <div class="context-menu-item has-submenu">
+        <i data-lucide="share-2" width="14" height="14"></i>
+        <span class="context-item-label share-submenu-label">공유 · 내보내기</span>
+        <i data-lucide="chevron-right" width="12" height="12" class="submenu-arrow-svg"></i>
+      </div>
+      <div class="context-submenu" id="colCtxShareSubmenu">
+        <button type="button" class="context-menu-item" id="colCtxQr">
+          <i data-lucide="qr-code" width="13" height="13"></i>
+          <span class="context-item-label">QR로 전송</span>
+        </button>
+        <button type="button" class="context-menu-item" id="colCtxCopyFiles" data-share-local-only="1">
+          <i data-lucide="files" width="13" height="13"></i>
+          <span class="context-item-label">파일 복사</span>
+        </button>
+        <button type="button" class="context-menu-item" id="colCtxNativeShare" data-share-macos-only="1">
+          <i data-lucide="share-2" width="13" height="13"></i>
+          <span class="context-item-label">공유...</span>
+        </button>
+        <button type="button" class="context-menu-item" id="colCtxEmail" data-share-macos-only="1">
+          <i data-lucide="mail" width="13" height="13"></i>
+          <span class="context-item-label">이메일에 첨부</span>
+        </button>
+        <button type="button" class="context-menu-item" id="colCtxReveal" data-share-local-only="1">
+          <i data-lucide="folder-open" width="13" height="13"></i>
+          <span class="context-item-label">폴더에서 보기</span>
+        </button>
+        <div class="context-menu-divider"></div>
+        <button type="button" class="context-menu-item" id="colCtxDownloadPdf">
+          <i data-lucide="download" width="13" height="13"></i>
+          <span class="context-item-label">PDF 저장 (.zip)</span>
+        </button>
+        <button type="button" class="context-menu-item" id="colCtxDownloadPackage">
+          <i data-lucide="package-check" width="13" height="13"></i>
+          <span class="context-item-label">패키지 저장 (.zip)</span>
+        </button>
+      </div>
+    </div>
     <button type="button" class="context-menu-item" id="colCtxTransfer">
       <i data-lucide="folder-output" width="14" height="14"></i>
       <span class="context-item-label">다른 서재로 보내기...</span>
@@ -7098,6 +7142,12 @@
               data-tooltip="패키지 다운로드" data-tooltip-pos="top" aria-label="패키지 다운로드">
               <i data-lucide="package-check" width="16" height="16"></i>
             </button>
+            <button type="button" class="fabar-satellite-chip" id="btnDetailActionCopyFiles" data-share-local-only="1" aria-label="파일 복사">
+              <i data-lucide="files" width="16" height="16"></i>
+            </button>
+            <button type="button" class="fabar-satellite-chip" id="btnDetailActionQr" aria-label="QR로 전송">
+              <i data-lucide="qr-code" width="16" height="16"></i>
+            </button>
           </div>
         </div>
 
@@ -7143,6 +7193,12 @@
             <button type="button" class="fabar-satellite-chip" id="btnColDetailDownloadPackage" aria-label="컬렉션 패키지 다운로드">
               <i data-lucide="package-check" width="16" height="16"></i>
             </button>
+            <button type="button" class="fabar-satellite-chip" id="btnColDetailCopyFiles" data-share-local-only="1" aria-label="컬렉션 파일 복사">
+              <i data-lucide="files" width="16" height="16"></i>
+            </button>
+            <button type="button" class="fabar-satellite-chip" id="btnColDetailQr" aria-label="컬렉션 QR로 전송">
+              <i data-lucide="qr-code" width="16" height="16"></i>
+            </button>
           </div>
         </div>
 
@@ -7166,6 +7222,10 @@
       <button type="button" class="context-menu-item" data-action="toggle-rail-opt" data-opt="add_file">
         <i data-lucide="check" width="13" height="13" class="rail-ctx-check" id="railCheckAddFile"></i>
         <span class="context-item-label">새 PDF 추가 버튼</span>
+      </button>
+      <button type="button" class="context-menu-item" data-action="toggle-rail-opt" data-opt="receive_qr">
+        <i data-lucide="check" width="13" height="13" class="rail-ctx-check" id="railCheckReceiveQr"></i>
+        <span class="context-item-label">QR로 받기 버튼</span>
       </button>
       <button type="button" class="context-menu-item" data-action="toggle-rail-opt" data-opt="rescan">
         <i data-lucide="check" width="13" height="13" class="rail-ctx-check" id="railCheckRescan"></i>
@@ -7292,14 +7352,44 @@
         <div class="context-submenu" id="contextMenuAddonItems"></div>
       </div>
       <div class="context-menu-divider"></div>
-      <button type="button" class="context-menu-item" data-action="download-pdf">
-        <i data-lucide="download" width="13" height="13"></i>
-        <span class="context-item-label">PDF 다운로드</span>
-      </button>
-      <button type="button" class="context-menu-item" data-action="download-bundle">
-        <i data-lucide="package-check" width="13" height="13"></i>
-        <span class="context-item-label">패키지 다운로드</span>
-      </button>
+      <div class="context-menu-submenu-wrap">
+        <div class="context-menu-item has-submenu">
+          <i data-lucide="share-2" width="13" height="13"></i>
+          <span class="context-item-label share-submenu-label">공유 · 내보내기</span>
+          <i data-lucide="chevron-right" width="12" height="12" class="submenu-arrow-svg"></i>
+        </div>
+        <div class="context-submenu">
+          <button type="button" class="context-menu-item" data-action="share-qr">
+            <i data-lucide="qr-code" width="13" height="13"></i>
+            <span class="context-item-label">QR로 전송</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="share-copy-files" data-share-local-only="1">
+            <i data-lucide="files" width="13" height="13"></i>
+            <span class="context-item-label">파일 복사</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="share-native" data-share-macos-or-web="1">
+            <i data-lucide="share-2" width="13" height="13"></i>
+            <span class="context-item-label">공유...</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="share-email" data-share-macos-only="1">
+            <i data-lucide="mail" width="13" height="13"></i>
+            <span class="context-item-label">이메일에 첨부</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="share-reveal" data-share-local-only="1">
+            <i data-lucide="folder-open" width="13" height="13"></i>
+            <span class="context-item-label">폴더에서 보기</span>
+          </button>
+          <div class="context-menu-divider"></div>
+          <button type="button" class="context-menu-item" data-action="download-pdf">
+            <i data-lucide="download" width="13" height="13"></i>
+            <span class="context-item-label">PDF 저장</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="download-bundle">
+            <i data-lucide="package-check" width="13" height="13"></i>
+            <span class="context-item-label">패키지 저장 (.zip)</span>
+          </button>
+        </div>
+      </div>
       <button type="button" class="context-menu-item" data-action="transfer-paper">
         <i data-lucide="folder-output" width="13" height="13"></i>
         <span class="context-item-label">다른 서재로 보내기...</span>
@@ -7329,14 +7419,44 @@
         <div class="context-submenu" id="contextMenuMultiAddonItems"></div>
       </div>
       <div class="context-menu-divider"></div>
-      <button type="button" class="context-menu-item" data-action="bulk-download-pdf">
-        <i data-lucide="download" width="13" height="13"></i>
-        <span class="context-item-label">PDF 일괄 다운로드</span>
-      </button>
-      <button type="button" class="context-menu-item" data-action="bulk-download-package">
-        <i data-lucide="package-check" width="13" height="13"></i>
-        <span class="context-item-label">패키지 일괄 다운로드</span>
-      </button>
+      <div class="context-menu-submenu-wrap">
+        <div class="context-menu-item has-submenu">
+          <i data-lucide="share-2" width="13" height="13"></i>
+          <span class="context-item-label share-submenu-label">공유 · 내보내기</span>
+          <i data-lucide="chevron-right" width="12" height="12" class="submenu-arrow-svg"></i>
+        </div>
+        <div class="context-submenu">
+          <button type="button" class="context-menu-item" data-action="share-qr">
+            <i data-lucide="qr-code" width="13" height="13"></i>
+            <span class="context-item-label">QR로 전송</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="share-copy-files" data-share-local-only="1">
+            <i data-lucide="files" width="13" height="13"></i>
+            <span class="context-item-label">파일 복사</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="share-native" data-share-macos-only="1">
+            <i data-lucide="share-2" width="13" height="13"></i>
+            <span class="context-item-label">공유...</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="share-email" data-share-macos-only="1">
+            <i data-lucide="mail" width="13" height="13"></i>
+            <span class="context-item-label">이메일에 첨부</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="share-reveal" data-share-local-only="1">
+            <i data-lucide="folder-open" width="13" height="13"></i>
+            <span class="context-item-label">폴더에서 보기</span>
+          </button>
+          <div class="context-menu-divider"></div>
+          <button type="button" class="context-menu-item" data-action="bulk-download-pdf">
+            <i data-lucide="download" width="13" height="13"></i>
+            <span class="context-item-label">PDF 저장 (.zip)</span>
+          </button>
+          <button type="button" class="context-menu-item" data-action="bulk-download-package">
+            <i data-lucide="package-check" width="13" height="13"></i>
+            <span class="context-item-label">패키지 저장 (.zip)</span>
+          </button>
+        </div>
+      </div>
       <button type="button" class="context-menu-item" data-action="bulk-transfer-papers">
         <i data-lucide="folder-output" width="13" height="13"></i>
         <span class="context-item-label">다른 서재로 일괄 보내기...</span>
@@ -8012,6 +8132,74 @@
     </div>
   </div>
 
+  <!-- Reimport Review Modal (2-Tier Work Dialog) -->
+  <div class="modal-backdrop" id="reimportReviewModal" hidden>
+    <div class="modal-dialog reimport-review-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="reimportReviewTitle">
+      <div class="modal-header">
+        <h3 id="reimportReviewTitle">
+          <i data-lucide="file-up" width="18" height="18"></i>
+          <span>필기본 재반입 검토</span>
+        </h3>
+      </div>
+      <div class="modal-body reimport-review-body">
+        <div class="reimport-summary-strip" id="reimportSummaryStrip"></div>
+        <div class="reimport-review-list" id="reimportReviewList"></div>
+      </div>
+      <div class="modal-footer reimport-review-footer">
+        <div class="footer-actions">
+          <button type="button" class="btn btn-secondary" id="btnCancelReimportReview">취소</button>
+          <button type="button" class="btn btn-primary" id="btnApplyReimportReview">반영</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- QR Direct Transfer Modal (1-Tier Compact Dialog) -->
+  <div class="modal-backdrop" id="qrTransferModal" hidden>
+    <div class="modal-dialog qr-transfer-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="qrTransferTitle">
+      <div class="modal-header">
+        <h3 id="qrTransferTitle">
+          <i data-lucide="qr-code" width="18" height="18"></i>
+          <span id="qrTransferTitleText">QR로 전송</span>
+        </h3>
+      </div>
+      <div class="modal-body qr-transfer-body">
+        <div class="qr-transfer-target" id="qrTransferTargetName" hidden></div>
+        <div class="qr-transfer-canvas-wrap" id="qrTransferCanvasWrap">
+          <canvas id="qrTransferCanvas" width="204" height="204"></canvas>
+          <button type="button" class="btn btn-primary btn-sm qr-transfer-refresh-btn" id="btnRefreshQrTransfer" hidden>
+            <i data-lucide="rotate-cw" width="14" height="14"></i>
+            <span>새 QR</span>
+          </button>
+        </div>
+        <div class="qr-transfer-status-line" id="qrTransferStatusLine">
+          <span id="qrTransferMetaText">15:00 남음</span>
+        </div>
+        <div class="qr-transfer-progress-wrap" id="qrTransferProgressWrap" hidden>
+          <div class="qr-transfer-progress-head">
+            <span class="qr-transfer-progress-label" id="qrTransferProgressLabel">전송 중...</span>
+            <span class="qr-transfer-progress-pct" id="qrTransferProgressPct">0%</span>
+          </div>
+          <div class="qr-transfer-progress-track">
+            <div class="qr-transfer-progress-fill" id="qrTransferProgressFill"></div>
+          </div>
+        </div>
+        <div class="qr-transfer-lan-warn" id="qrTransferLanWarn" hidden>
+          <span>같은 Wi-Fi 기기 접속을 위해 LAN 직접 허용이 필요합니다.</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnOpenRemoteFromQr">원격 설정</button>
+        </div>
+        <div class="qr-transfer-received" id="qrTransferReceivedWrap" hidden>
+          <span id="qrTransferReceivedText">수신된 PDF</span>
+          <button type="button" class="btn btn-primary btn-sm" id="btnPullQrUploads">검토 및 반영</button>
+        </div>
+      </div>
+      <div class="modal-actions-footer qr-transfer-footer">
+        <button type="button" class="btn btn-secondary" id="btnCopyQrTransferUrl">링크 복사</button>
+        <button type="button" class="btn btn-secondary" id="btnCloseQrTransferModal">닫기</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Drag-to-Select Marquee Overlay -->
   <div id="dragSelectionBox" class="drag-selection-box" style="display: none;"></div>
 
@@ -8042,6 +8230,9 @@
   <script defer src="/static/js/modules/addons.js?v={{VERSION}}&b={{BUILD}}"></script>
   <script defer src="/static/js/modules/sheet_view.js?v={{VERSION}}&b={{BUILD}}"></script>
   <script defer src="/static/js/modules/workspace_tabs.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/modules/qr_canvas.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/modules/p2p_transfer.js?v={{VERSION}}&b={{BUILD}}"></script>
+  <script defer src="/static/js/modules/share_transfer.js?v={{VERSION}}&b={{BUILD}}"></script>
   <script defer src="/static/js/app.js?v={{VERSION}}&b={{BUILD}}"></script>
 
 </body>

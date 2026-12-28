@@ -1,7 +1,7 @@
 /**
  * Paperdana lucide 번들 (자동 생성 — 직접 편집 금지)
  * 생성: scripts/build_icons.py  /  원본: dev/vendor-src/lucide/lucide.js (lucide v1.89.0)
- * 포함 아이콘 212개: activity, app-window, archive, arrow-down, arrow-down-narrow-wide, arrow-left, arrow-left-right, arrow-right, arrow-up, atom, badge-check, bell, blocks, bold, bolt, book, book-marked, book-open, book-open-text, book-text, bookmark, bookmark-check, bookmark-off, bookmark-plus, briefcase, bug, check, chevron-down, chevron-first, chevron-last, chevron-left, chevron-right, chevron-up, chevrons-to-axis-dashed-horizontal, circle, circle-alert, circle-check, circle-ellipsis, circle-plus, circle-question-mark, circle-x, clipboard-paste, clipboard-type, clock-3, code, compass, copy, cpu, crown, database, download, ellipsis, ellipsis-vertical, external-link, eye, eye-off, feather, file, file-down, file-output, file-plus-corner, file-search, file-text, file-up, files, flame, flask-conical, folder, folder-archive, folder-check, folder-clock, folder-input, folder-open, folder-output, folder-plus, folder-search, folder-sync, folder-tree, folder-x, folders, footprints, funnel, gem, graduation-cap, hard-drive, heading-1, heading-2, heading-3, heart, highlighter, history, hourglass, house, image, image-off, inbox, info, italic, key-round, keyboard, landmark, layers, layout-grid, library, library-big, lightbulb, link, list, list-chevrons-down-up, list-chevrons-up-down, list-ordered, loader-circle, lock, log-out, mail, map-pin, maximize-2, merge, message-circle-question-mark, message-square-more, microscope, minus, monitor, monitor-smartphone, moon, mop-sparkles, move-horizontal, move-vertical, network, newspaper, notebook-text, notepad-text, origami, package-check, package-open, palette, panel-bottom, panel-left, panel-right-dashed, panel-top, paperclip, pen-tool, pencil, pickaxe, pin, pin-off, plus, quote, refresh-ccw, refresh-cw, rocket, rotate-ccw, rotate-cw, route, save-pen, scale, scan, scissors, scroll, search, search-alert, search-check, search-x, send, settings, sheet, shelving-unit, sliders-horizontal, smartphone, sparkle, sparkles, square, square-activity, square-chevron-down, square-chevron-right, square-chevron-up, square-dashed-plus, square-dashed-x-corner, square-library, square-menu, square-pen, square-plus, square-square, stamp, star, star-check, star-plus, strikethrough, summary, sun, table, table-properties, tablet, tag, tag-plus, tags, text-search, text-select, trash-2, triangle-alert, trophy, underline, undo-2, unlink, unplug, upload, user-round, user-round-star, wallpaper, wrench, x, zap
+ * 포함 아이콘 214개: activity, app-window, archive, arrow-down, arrow-down-narrow-wide, arrow-left, arrow-left-right, arrow-right, arrow-up, atom, badge-check, bell, blocks, bold, bolt, book, book-marked, book-open, book-open-text, book-text, bookmark, bookmark-check, bookmark-off, bookmark-plus, briefcase, bug, check, chevron-down, chevron-first, chevron-last, chevron-left, chevron-right, chevron-up, chevrons-to-axis-dashed-horizontal, circle, circle-alert, circle-check, circle-ellipsis, circle-plus, circle-question-mark, circle-x, clipboard-paste, clipboard-type, clock-3, code, compass, copy, cpu, crown, database, download, ellipsis, ellipsis-vertical, external-link, eye, eye-off, feather, file, file-down, file-output, file-plus-corner, file-search, file-text, file-up, files, flame, flask-conical, folder, folder-archive, folder-check, folder-clock, folder-input, folder-open, folder-output, folder-plus, folder-search, folder-sync, folder-tree, folder-x, folders, footprints, funnel, gem, graduation-cap, hard-drive, heading-1, heading-2, heading-3, heart, highlighter, history, hourglass, house, image, image-off, inbox, info, italic, key-round, keyboard, landmark, layers, layout-grid, library, library-big, lightbulb, link, list, list-chevrons-down-up, list-chevrons-up-down, list-ordered, loader-circle, lock, log-out, mail, map-pin, maximize-2, merge, message-circle-question-mark, message-square-more, microscope, minus, monitor, monitor-smartphone, moon, mop-sparkles, move-horizontal, move-vertical, network, newspaper, notebook-text, notepad-text, origami, package-check, package-open, palette, panel-bottom, panel-left, panel-right-dashed, panel-top, paperclip, pen-tool, pencil, pickaxe, pin, pin-off, plus, qr-code, quote, refresh-ccw, refresh-cw, rocket, rotate-ccw, rotate-cw, route, save-pen, scale, scan, scissors, scroll, search, search-alert, search-check, search-x, send, settings, share-2, sheet, shelving-unit, sliders-horizontal, smartphone, sparkle, sparkles, square, square-activity, square-chevron-down, square-chevron-right, square-chevron-up, square-dashed-plus, square-dashed-x-corner, square-library, square-menu, square-pen, square-plus, square-square, stamp, star, star-check, star-plus, strikethrough, summary, sun, table, table-properties, tablet, tag, tag-plus, tags, text-search, text-select, trash-2, triangle-alert, trophy, underline, undo-2, unlink, unplug, upload, user-round, user-round-star, wallpaper, wrench, x, zap
  */
 /**
  * @license lucide v1.89.0 - ISC
@@ -1448,6 +1448,21 @@
     ["path", { d: "M12 5v14" }]
   ];
 
+    const QrCode = [
+    ["rect", { width: "5", height: "5", x: "3", y: "3", rx: "1" }],
+    ["rect", { width: "5", height: "5", x: "16", y: "3", rx: "1" }],
+    ["rect", { width: "5", height: "5", x: "3", y: "16", rx: "1" }],
+    ["path", { d: "M21 16h-3a2 2 0 0 0-2 2v3" }],
+    ["path", { d: "M21 21v.01" }],
+    ["path", { d: "M12 7v3a2 2 0 0 1-2 2H7" }],
+    ["path", { d: "M3 12h.01" }],
+    ["path", { d: "M12 3h.01" }],
+    ["path", { d: "M12 16v.01" }],
+    ["path", { d: "M16 12h1" }],
+    ["path", { d: "M21 12v.01" }],
+    ["path", { d: "M12 21v-1" }]
+  ];
+
     const Quote = [
     [
       "path",
@@ -1607,6 +1622,14 @@
       }
     ],
     ["circle", { cx: "12", cy: "12", r: "3" }]
+  ];
+
+    const Share2 = [
+    ["circle", { cx: "18", cy: "5", r: "3" }],
+    ["circle", { cx: "6", cy: "12", r: "3" }],
+    ["circle", { cx: "18", cy: "19", r: "3" }],
+    ["line", { x1: "8.59", x2: "15.42", y1: "13.51", y2: "17.49" }],
+    ["line", { x1: "15.41", x2: "8.59", y1: "6.51", y2: "10.49" }]
   ];
 
     const Sheet = [
@@ -2141,6 +2164,7 @@
         Pin: Pin,
         PinOff: PinOff,
         Plus: Plus,
+        QrCode: QrCode,
         Quote: Quote,
         RefreshCcw: RefreshCcw,
         RefreshCw: RefreshCw,
@@ -2159,6 +2183,7 @@
         SearchX: SearchX,
         Send: Send,
         Settings: Settings,
+        Share2: Share2,
         Sheet: Sheet,
         ShelvingUnit: ShelvingUnit,
         SlidersHorizontal: SlidersHorizontal,

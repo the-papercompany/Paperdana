@@ -488,7 +488,7 @@ def build_annotation_section(annotations: Optional[List[Dict[str, Any]]], fmt: s
     for phys, logical, quote, comment, kind in items:
         page_label = f"{logical if logical not in (None, '') else phys}쪽"
         if quote:
-            lines.append(f"> “{quote}” — {page_label}" if rich else f"“{quote}” — {page_label}")
+            lines.append(f"> “{quote}” - {page_label}" if rich else f"“{quote}” - {page_label}")
             if comment:
                 lines.extend(comment.splitlines() if rich else [f"  └ {c}" for c in comment.splitlines()])
         else:

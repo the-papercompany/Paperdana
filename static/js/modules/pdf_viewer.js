@@ -1024,6 +1024,29 @@ function notifyPdfViewerResize() {
     }
   } catch (e) { }
 }
+function invalidatePdfReaderCache(paperIds) {
+  const ids = Array.isArray(paperIds) ? paperIds : [paperIds];
+  const targets = new Set(ids.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0));
+  if (targets.size === 0) return;
+
+  targets.forEach((pid) => {
+    const entry = readerFramePool.get(pid);
+    const savedPage = entry ? (entry.lastPage || 1) : 1;
+    const isActiveReader = Boolean(
+      window.state
+      && window.state.currentView === 'reader'
+      && currentReaderPaper
+      && Number(currentReaderPaper.id) === pid
+    );
+    if (readerFramePool.has(pid)) {
+      evictReaderFrame(pid);
+    }
+    if (isActiveReader) {
+      openReaderModal(pid, savedPage, { forceReload: true });
+    }
+  });
+}
+window.invalidatePdfReaderCache = invalidatePdfReaderCache;
 window.notifyPdfViewerResize = notifyPdfViewerResize;
 
 function _syncCachedPaperFields(dst, src) {
@@ -1051,6 +1074,18 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
   const opts = options || {};
   const pid = Number(paper.id);
   if (!Number.isFinite(pid) || pid <= 0) return;
+
+  const pInListEarly = (window.state && Array.isArray(window.state.papers))
+    ? window.state.papers.find(p => Number(p.id) === pid)
+    : null;
+  const freshHashEarly = String((pInListEarly && pInListEarly.file_hash) || paper.file_hash || '').toLowerCase();
+  const pooledEarly = readerFramePool.get(pid);
+  const hasStaleCachedPdf = Boolean(
+    pooledEarly && freshHashEarly && pooledEarly.loadedFileHash && pooledEarly.loadedFileHash !== freshHashEarly
+  );
+  if (hasStaleCachedPdf) {
+    evictReaderFrame(pid);
+  }
 
   // 중복 PDF 탭 방지: 다른 탭에 이미 같은 논문의 PDF가 열려 있으면 새 탭/중복 iframe을 만들지 않고 그 탭으로 점프
   if (!opts.fromTabRestore && !opts.forceReload && pid > 0
@@ -1104,12 +1139,19 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
     ? window.state.papers.find(p => Number(p.id) === pid)
     : null;
   if (pInList && pInList !== paper) {
-    if (pInList.rev !== undefined && (paper.rev === undefined || pInList.rev > paper.rev)) {
+    const revNewer = pInList.rev !== undefined && (paper.rev === undefined || pInList.rev > paper.rev);
+    const hashChanged = Boolean(pInList.file_hash && pInList.file_hash !== paper.file_hash);
+    if (revNewer || hashChanged) {
       _syncCachedPaperFields(paper, pInList);
     }
   }
 
-  const forceReload = !!opts.forceReload;
+  const desiredHash = String(paper.file_hash || '').toLowerCase();
+  const existingPoolEntry = readerFramePool.get(pid);
+  const hashMismatch = Boolean(
+    existingPoolEntry && desiredHash && existingPoolEntry.loadedFileHash && existingPoolEntry.loadedFileHash !== desiredHash
+  );
+  const forceReload = !!opts.forceReload || hashMismatch;
   if (forceReload && readerFramePool.has(pid)) {
     evictReaderFrame(pid);
   }
@@ -1142,6 +1184,7 @@ async function openReaderModal(paper, targetPage = 1, options = {}) {
     entry = {
       paperId: pid,
       paper: paper,
+      loadedFileHash: desiredHash,
       iframe: iframe,
       lastUsedAt: now,
       lastPage: effectivePage,
@@ -3357,6 +3400,7 @@ function initReaderListenersOnce() {
       if (sourceEntry) {
         sourceEntry.isDirtyAnnotations = false;
         sourceEntry.isSavingAnnotations = false;
+        if (file_hash) sourceEntry.loadedFileHash = String(file_hash).toLowerCase();
         if (sourceEntry.paper) {
           if (file_size) sourceEntry.paper.file_size = file_size;
           if (file_hash) sourceEntry.paper.file_hash = file_hash;

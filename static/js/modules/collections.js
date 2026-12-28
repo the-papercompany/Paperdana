@@ -111,6 +111,9 @@ function closeColContextMenu() {
 function openColContextMenu(e, col, idx, totalItems, rowEl, btnEl) {
   const menu = dom.colContextMenu || document.getElementById('colContextMenu');
   if (!menu) return;
+  if (window.PaperdanaShareTransfer && typeof window.PaperdanaShareTransfer.syncMenuVisibility === 'function') {
+    window.PaperdanaShareTransfer.syncMenuVisibility();
+  }
 
   const isFirst = (idx === 0);
   const isLast = (idx === totalItems - 1);

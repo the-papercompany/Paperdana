@@ -804,6 +804,48 @@
     }
   }
 
+  async function sharePaperPdf(paperId, filename) {
+    if (typeof Core.hasCapability === 'function' && !Core.hasCapability('export_library')) {
+      showMobileToast('공유 권한이 없습니다.', 'warning');
+      return;
+    }
+    const paper = findMobilePaper(paperId);
+    if (paper && paper.is_missing) {
+      showMobileToast('원본 PDF 파일이 누락되어 공유할 수 없습니다.', 'warning');
+      return;
+    }
+    const fallbackFilename = filename || (paper && paper.filename) || `paper_${paperId}.pdf`;
+    const canWebShare = Boolean(
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function'
+    );
+    if (!canWebShare) {
+      downloadOrSharePaperPdf(paperId, fallbackFilename);
+      return;
+    }
+    try {
+      const dlUrl = (typeof Core.withLibParam === 'function')
+        ? Core.withLibParam(`/api/papers/${paperId}/download`)
+        : `/api/papers/${paperId}/download`;
+      const resp = await fetch(dlUrl);
+      if (!resp.ok) throw new Error('PDF를 불러오지 못했습니다.');
+      const blob = await resp.blob();
+      const file = new File([blob], fallbackFilename, { type: 'application/pdf' });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: (paper && paper.title) || fallbackFilename,
+          files: [file],
+        });
+        return;
+      }
+      downloadOrSharePaperPdf(paperId, fallbackFilename);
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      downloadOrSharePaperPdf(paperId, fallbackFilename);
+    }
+  }
+
   function downloadOrSharePaperPdf(paperId, filename) {
     if (typeof Core.hasCapability === 'function' && !Core.hasCapability('export_library')) {
       showMobileToast('다운로드 권한이 없습니다.', 'warning');
@@ -1030,6 +1072,7 @@
     copyTextToClipboard,
     copyPaperCitation,
     downloadOrSharePaperPdf,
+    sharePaperPdf,
     buildPdfJsViewerUrl,
     pushOverlayHistoryState,
     popOverlayHistoryIfNeeded,

@@ -887,8 +887,6 @@ async def update_paper_pdf_file(
     base_hash: Optional[str] = Form(None),
     force: bool = Form(False)
 ):
-    # Level 3: Protect PDF file modification/overwrite against unauthenticated remote calls (SEC-01)
-    verify_local_or_valid_token(request)
     """
     Overwrites the disk PDF file with an annotated version from the viewer.
     - Uses an atomic temporary file write and os.replace with retry for Windows file locks.
@@ -906,6 +904,8 @@ async def update_paper_pdf_file(
     불일치 시 409 + error_code=PDF_STALE_BASE 로 거절하며, 이때 현재 해시와
     크기를 함께 돌려주어 클라이언트가 최신본을 안내할 수 있게 한다.
     """
+    # Level 3: Protect PDF file modification/overwrite against unauthenticated remote calls (SEC-01)
+    verify_local_or_valid_token(request)
     import uuid
 
     paper = await run_in_threadpool(get_paper_by_id, paper_id)

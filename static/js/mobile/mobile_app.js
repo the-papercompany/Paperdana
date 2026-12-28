@@ -672,9 +672,9 @@
         pill.hidden = !show;
         if (show) {
           const map = {
-            admin: { text: '관리자', cls: 'is-admin', aria: '원격 관리자 — 눌러서 로그아웃' },
-            editor: { text: '편집자', cls: 'is-editor', aria: '원격 편집자 — 눌러서 권한 전환' },
-            viewer: { text: '열람자', cls: 'is-viewer', aria: '원격 열람자 — 눌러서 권한 전환' },
+            admin: { text: '관리자', cls: 'is-admin', aria: '원격 관리자 - 눌러서 로그아웃' },
+            editor: { text: '편집자', cls: 'is-editor', aria: '원격 편집자 - 눌러서 권한 전환' },
+            viewer: { text: '열람자', cls: 'is-viewer', aria: '원격 열람자 - 눌러서 권한 전환' },
           };
           const meta = map[_mobileRoleState.role] || map.viewer;
           pill.textContent = meta.text;
