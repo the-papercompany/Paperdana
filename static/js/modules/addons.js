@@ -38,12 +38,12 @@
   let bound = false;
   let tab = 'installed';     // 'installed' | 'browse'
   const VIEW_MODE_KEYS = { installed: 'pd_addon_installed_view', browse: 'pd_addon_browse_view' };
-  const viewModes = { installed: 'card', browse: 'card' };
+  const viewModes = { installed: 'list', browse: 'list' };
   Object.keys(VIEW_MODE_KEYS).forEach(t => {
     try {
       const saved = localStorage.getItem(VIEW_MODE_KEYS[t]);
       if (saved === 'card' || saved === 'list') viewModes[t] = saved;
-    } catch (e) { /* 기본 카드형 */ }
+    } catch (e) { /* 기본 리스트형 */ }
   });
   let searchQuery = '';
   const objFilters = { installed: 'all', browse: 'all' };
@@ -281,7 +281,7 @@
       return `<span class="addon-author-badge is-first-party">${authorEsc}<span class="addon-author-badge-icon">${lucide('badge-check', 13)}</span></span>`;
     }
     if (a.tier === 'second_party') {
-      return `<span class="addon-author-badge is-second-party">${authorEsc}<span class="addon-author-badge-icon">${lucide('badge-check', 13)}</span></span>`;
+      return `<span class="addon-author-badge is-second-party">${authorEsc}<span class="addon-author-badge-icon">${lucide('circle-check', 13)}</span></span>`;
     }
     return authorEsc;
   }
@@ -291,14 +291,15 @@
   }
 
   function sideloadBadgeHtml(a) {
-    if (!a || a.bundled_version || a.tier === 'first_party') return '';
-    // 1. 등록된 저장소로 업데이트 추적 중인 경우: 깃헙 아이콘만 표시 (툴팁: 업데이트 추적: owner/repo)
-    if (a.repo_registered && a.github_repo) {
+    if (!a || a.bundled_version || a.tier === 'first_party' || a.tier === 'second_party') return '';
+    // 1. 중앙 카탈로그 외 사용자가 직접 등록한 저장소로 업데이트 추적 중인 경우: GitHub 아이콘 + 추적 툴팁
+    if (a.custom_repo_registered && a.github_repo) {
       return `<span class="addon-github-repo-badge" title="업데이트 추적: ${esc(a.github_repo)}" aria-label="업데이트 추적: ${esc(a.github_repo)}"><span class="addon-github-icon" aria-hidden="true"></span></span>`;
     }
-    // 2. GitHub에서 직접 설치했으나 저장소 목록에 미등록 상태인 경우: GitHub 뱃지 표시
-    if (a.install_source === 'github') {
-      return '<span class="addon-sideload-tag">GitHub</span>';
+    // 2. 중앙 카탈로그 외 GitHub에서 직접 설치했으나 저장소 추적이 해제된 경우: 동일 GitHub 아이콘 + 추적 미적용 툴팁
+    if (a.install_source === 'github' && !a.in_catalog) {
+      const ghLabel = a.github_repo ? `GitHub 설치: ${esc(a.github_repo)}` : 'GitHub 설치';
+      return `<span class="addon-github-repo-badge" title="${ghLabel}" aria-label="${ghLabel}"><span class="addon-github-icon" aria-hidden="true"></span></span>`;
     }
     // 3. ZIP으로 설치되었으나 등록된 저장소가 없는 순수 오프라인 애드온: [ZIP] 뱃지만 표시
     if (a.install_source === 'zip' || isSideloaded(a)) {
@@ -323,7 +324,7 @@
   function cardHead(a, right) {
     return `
         <div class="addon-card-head">
-          <span class="addon-card-icon">${iconHtml(a.icon, 24)}</span>
+          <span class="addon-card-icon">${iconHtml(a.icon, 28)}</span>
           <div class="addon-card-titles">
             <div class="addon-card-name">${esc(a.name)}</div>
             <div class="addon-card-sub">${subLine(a)}</div>
@@ -342,7 +343,7 @@
   }
 
   function installedCardHtml(a) {
-    const isSel = panel && panel.kind === 'info' && panel.id === a.id;
+    const isSel = !!(panel && (panel.kind === 'info' || panel.kind === 'settings') && panel.id === a.id);
     const isList = viewModes.installed === 'list';
     const canTurnOn = a.compatible || a.enabled;
     const switchBtn = `
@@ -383,7 +384,7 @@
     if (isList) {
       return `
         <div class="settings-section addon-card is-list-row${isSel ? ' is-selected' : ''}" data-addon-id="${esc(a.id)}">
-          <span class="addon-card-icon">${iconHtml(a.icon, 20)}</span>
+          <span class="addon-card-icon">${iconHtml(a.icon, 28)}</span>
           <div class="addon-list-main">
             <div class="addon-list-title-row">
               <span class="addon-card-name">${esc(a.name)}</span>
@@ -494,6 +495,7 @@
     const f = objFilters.browse;
     const q = searchQuery.trim().toLowerCase();
     return base.filter(a => {
+      if (f === 'featured' && !a.featured) return false;
       if (f === 'official' && a.tier !== 'first_party' && a.tier !== 'second_party') return false;
       if (f === 'not_installed' && a.installed) return false;
       if (f === 'update' && !(a.installed && a.update_available && !a.dev_mode)) return false;
@@ -576,7 +578,7 @@
     const clearBtn = $('btnAddonsSearchClear');
     if (clearBtn) clearBtn.hidden = !searchQuery.trim();
 
-    const mode = viewModes[tab] || 'card';
+    const mode = viewModes[tab] || 'list';
     document.querySelectorAll('#addonsViewModeToggle [data-addon-view-mode]').forEach(btn => {
       const active = btn.dataset.addonViewMode === mode;
       btn.classList.toggle('active', active);
@@ -590,10 +592,15 @@
     }
 
     const chipsEl = $('addonsFilterChips');
+    const catSelectEl = $('addonsCategorySelect');
     const countEl = $('addonsResultCount');
     if (!chipsEl) return;
 
     if (tab === 'installed') {
+      if (catSelectEl) {
+        catSelectEl.hidden = true;
+        catSelectEl.classList.remove('is-active');
+      }
       const base = installedList();
       const counts = { active: 0, disabled: 0, needs_setup: 0, error: 0, incompatible: 0, update: 0 };
       for (const a of base) {
@@ -627,9 +634,11 @@
       return;
     }
 
-    // 둘러보기: 객관 필터 + 구분선 + 실제 항목이 있는 고정 카테고리 칩
+    // 둘러보기: 객관 필터 칩 + 카테고리 드롭다운
     const base = browseList();
+    const featCount = base.filter(a => a.featured).length;
     const updCount = base.filter(a => a.installed && a.update_available && !a.dev_mode).length;
+    if (objFilters.browse === 'featured' && !featCount) objFilters.browse = 'all';
     if (objFilters.browse === 'update' && !updCount) objFilters.browse = 'all';
     if (browseCategory && !base.some(a => Array.isArray(a.categories) && a.categories.includes(browseCategory))) {
       browseCategory = null;
@@ -637,9 +646,9 @@
 
     const objChips = [
       ['all', `전체 ${base.length}`],
-      ['official', '공식'],
-      ['not_installed', '미설치'],
     ];
+    if (featCount > 0) objChips.push(['featured', '추천']);
+    objChips.push(['official', '공식'], ['not_installed', '미설치']);
     if (updCount > 0) objChips.push(['update', `업데이트 ${updCount}`]);
 
     const objHtml = objChips.map(([key, label]) => {
@@ -648,14 +657,25 @@
     }).join('');
 
     const presentCats = categories.filter(c => base.some(a => Array.isArray(a.categories) && a.categories.includes(c.id)));
-    const catHtml = presentCats.length
-      ? '<span class="addons-filter-divider" aria-hidden="true"></span>' + presentCats.map(c => {
-        const active = browseCategory === c.id;
-        return `<button type="button" class="btn-addon-filter-chip is-category${active ? ' active' : ''}" data-addon-cat-filter="${esc(c.id)}">${esc(c.label)}</button>`;
-      }).join('')
-      : '';
-
-    chipsEl.innerHTML = objHtml + catHtml;
+    chipsEl.innerHTML = objHtml;
+    if (catSelectEl) {
+      if (presentCats.length) {
+        catSelectEl.hidden = false;
+        const opts = ['<option value="">카테고리: 전체</option>'].concat(
+          presentCats.map(c => {
+            const cnt = base.filter(a => Array.isArray(a.categories) && a.categories.includes(c.id)).length;
+            return `<option value="${esc(c.id)}">${esc(c.label)} (${cnt})</option>`;
+          })
+        );
+        catSelectEl.innerHTML = opts.join('');
+        catSelectEl.value = browseCategory || '';
+        catSelectEl.classList.toggle('is-active', !!browseCategory);
+      } else {
+        catSelectEl.hidden = true;
+        catSelectEl.value = '';
+        catSelectEl.classList.remove('is-active');
+      }
+    }
     if (countEl) {
       const shown = filteredBrowseList().length;
       countEl.textContent = (shown !== base.length) ? `${shown} / ${base.length}개` : `${base.length}개`;
@@ -686,54 +706,72 @@
 
   let pendingActions = new Map(); // addonId -> { action: 'install' | 'update' | ... }
 
-  function browseHeadRight(a) {
+  function browseHeadRight(a, isList = false) {
     if (!a.compatible) {
-      return `<button type="button" class="btn btn-secondary btn-sm btn-addon-install" disabled>${esc(a.compat_reason || '쓸 수 없음')}</button>`;
+      const reason = a.compat_reason || '쓸 수 없음';
+      if (isList) {
+        return `<button type="button" class="btn btn-secondary btn-sm btn-addon-install is-list-icon" disabled aria-label="${esc(reason)}">${lucide('circle-alert', 15)}</button>`;
+      }
+      return `<button type="button" class="btn btn-secondary btn-sm btn-addon-install" disabled>${esc(reason)}</button>`;
     }
     const pending = pendingActions.get(a.id);
     if (pending && (pending.action === 'update' || pending.action === 'install' || pending.action === 'reinstall')) {
       const fallbackText = pending.action === 'update' ? '업데이트 중...' : (pending.action === 'reinstall' ? '재설치 중...' : '설치 중...');
       const text = pending.label || fallbackText;
+      if (isList) {
+        return `<button type="button" class="btn btn-primary btn-sm btn-addon-install is-pending is-list-icon" disabled aria-label="${esc(text)}">${lucide('loader-circle', 15)}</button>`;
+      }
       return `<button type="button" class="btn btn-primary btn-sm btn-addon-install is-pending" disabled>${lucide('loader-circle', 14)}<span>${esc(text)}</span></button>`;
     }
     if (a.installed && a.update_available && !a.dev_mode) {
+      if (isList) {
+        return `<button type="button" class="btn btn-primary btn-sm btn-addon-install btn-addon-update is-list-icon" data-addon-act="update" data-tooltip="${esc(a.installed_version)} → ${esc(a.latest_version)}" aria-label="${esc(a.latest_version)} 업데이트">${lucide('arrow-up', 15)}</button>`;
+      }
       return `<button type="button" class="btn btn-primary btn-sm btn-addon-install btn-addon-update" data-addon-act="update" data-tooltip="${esc(a.installed_version)} → ${esc(a.latest_version)}">${lucide('download')}<span>${esc(a.latest_version)} 업데이트</span></button>`;
     }
     if (a.installed) {
+      if (isList) {
+        return `<span class="addon-installed-badge is-list-icon" aria-label="설치됨">${lucide('check', 16)}</span>`;
+      }
       return `<span class="addon-installed-badge">${lucide('check', 14)}<span>설치됨</span></span>`;
+    }
+    if (isList) {
+      return `<button type="button" class="btn btn-primary btn-sm btn-addon-install is-list-icon" data-addon-act="install" aria-label="설치">${lucide('download', 15)}</button>`;
     }
     return `<button type="button" class="btn btn-primary btn-sm btn-addon-install" data-addon-act="install">${lucide('download')}<span>설치</span></button>`;
   }
 
   function browseCardHtml(a) {
-    const isSel = panel && panel.kind === 'info' && panel.id === a.id;
+    const isSel = !!(panel && (panel.kind === 'info' || panel.kind === 'settings') && panel.id === a.id);
     const isList = viewModes.browse === 'list';
     const catLabels = categoryLabels(a);
+    const catPills = catLabels.map(lbl => `<span class="addon-category-pill">${esc(lbl)}</span>`).join('');
     const updatedStr = a.last_updated ? esc(a.last_updated) : '';
 
     if (isList) {
-      const catInline = catLabels.length
-        ? `<span class="addon-list-cats">${esc(catLabels.join(' / '))}</span>`
+      const listMeta = (catPills || updatedStr)
+        ? `<div class="addon-list-meta">
+             ${catPills ? `<div class="addon-list-cats">${catPills}</div>` : ''}
+             ${updatedStr ? `<span class="addon-list-updated">${updatedStr}</span>` : ''}
+           </div>`
         : '';
       return `
         <div class="settings-section addon-card addon-browse-card is-list-row${isSel ? ' is-selected' : ''}" data-addon-id="${esc(a.id)}">
-          <span class="addon-card-icon">${iconHtml(a.icon, 20)}</span>
+          <span class="addon-card-icon">${iconHtml(a.icon, 28)}</span>
           <div class="addon-list-main">
             <div class="addon-list-title-row">
               <span class="addon-card-name">${esc(a.name)}</span>
               <span class="addon-card-sub">${subLine(a)}</span>
-              ${catInline}
             </div>
             <p class="addon-card-desc is-single-line">${esc(a.description)}</p>
           </div>
           <div class="addon-list-right">
-            ${updatedStr ? `<span class="addon-list-updated">${updatedStr}</span>` : ''}
-            ${browseHeadRight(a)}
+            ${listMeta}
+            <div class="addon-list-action">${browseHeadRight(a, true)}</div>
           </div>
         </div>`;
     }
 
-    const catPills = catLabels.map(lbl => `<span class="addon-category-pill">${esc(lbl)}</span>`).join('');
     const metaFooter = (catPills || updatedStr)
       ? `<div class="addon-browse-card-meta">
            <div class="addon-browse-card-cats">${catPills}</div>
@@ -1129,6 +1167,13 @@
     renderFooter();
   }
 
+  function syncSelectedAddonCard() {
+    const selectedId = (panel && (panel.kind === 'info' || panel.kind === 'settings')) ? panel.id : '';
+    document.querySelectorAll('.addon-card').forEach(c => {
+      c.classList.toggle('is-selected', Boolean(selectedId && c.dataset.addonId === selectedId));
+    });
+  }
+
   function openPanel(def) {
     if (global.SettingsSidePanel && typeof global.SettingsSidePanel.isOpen === 'function'
       && global.SettingsSidePanel.isOpen() && typeof global.SettingsSidePanel.dismissForOverlay === 'function') {
@@ -1137,6 +1182,7 @@
     const prevStage = panel ? panel.prevStage : stage();
     if (panel && (panel.kind !== def.kind || panel.id !== def.id)) closePanel(true);
     panel = Object.assign({ footer: [] }, def, { prevStage, seq: ++panelSeq });
+    syncSelectedAddonCard();
     document.documentElement.setAttribute('data-addon-overlay', def.id);
     // PDF 리더 메모 슬롯이 활성화 중이어도 애드온 패널이 즉시 덮어씌워지도록 해제
     const fullInner = document.getElementById('sidebarRightFullInner');
@@ -1187,7 +1233,7 @@
     const p = panel;
     const closeSeq = panelSeq;
     panel = null;
-    document.querySelectorAll('.addon-card.is-selected').forEach(c => c.classList.remove('is-selected'));
+    syncSelectedAddonCard();
     if (typeof p.onClose === 'function') { try { p.onClose(); } catch (e) { console.debug('[Addons] onClose', e); } }
     if (silent) {
       document.documentElement.removeAttribute('data-addon-overlay');
@@ -4643,7 +4689,7 @@
         render();
         return;
       }
-      const catBtn = e.target.closest('[data-addon-cat-filter]');
+      const catBtn = e.target.closest('button[data-addon-cat-filter]');
       if (catBtn) {
         const nextCat = catBtn.dataset.addonCatFilter || '';
         browseCategory = (browseCategory === nextCat) ? null : nextCat;
@@ -4704,6 +4750,14 @@
         openInfo(card.dataset.addonId);
       }
     });
+
+    const catSelect = $('addonsCategorySelect');
+    if (catSelect) {
+      catSelect.addEventListener('change', () => {
+        browseCategory = catSelect.value || null;
+        render();
+      });
+    }
 
     const searchInp = $('addonsSearchInput');
     if (searchInp) {

@@ -2354,7 +2354,13 @@ input, textarea, select, button {
   flex-direction: column;
   align-items: stretch;
   gap: 0.45rem;
-  min-width: 240px;
+  width: min(320px, calc(100vw - 2rem));
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.mobile-toast.toast-has-progress .mobile-toast-msg {
+  font-variant-numeric: tabular-nums;
 }
 
 .mobile-toast-main-row {

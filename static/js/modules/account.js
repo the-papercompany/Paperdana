@@ -784,6 +784,7 @@
         btnFull.setAttribute('aria-label', `${nick} 계정 메뉴`);
       }
       if (btnMini) {
+        btnMini.classList.add('is-signed-in');
         btnMini.setAttribute('data-tooltip', nick);
         btnMini.setAttribute('aria-label', `${nick} 계정 메뉴`);
       }
@@ -820,6 +821,7 @@
         btnFull.setAttribute('aria-label', '간편 로그인');
       }
       if (btnMini) {
+        btnMini.classList.remove('is-signed-in');
         btnMini.setAttribute('data-tooltip', '간편 로그인');
         btnMini.setAttribute('aria-label', '간편 로그인');
       }
@@ -941,6 +943,15 @@
     }
   }
 
+  function hasSystemAdminCapability() {
+    return !(global.PaperdanaCore && typeof global.PaperdanaCore.hasCapability === 'function')
+      || global.PaperdanaCore.hasCapability('system_admin');
+  }
+
+  function syncAuthCapabilities() {
+    renderAccountSettingsSection(cachedStatus);
+  }
+
   async function refreshAccountSettingsUI(opts) {
     const doSync = Boolean(!opts || opts.sync !== false);
     if (doSync) lastSyncRequestedAt = Date.now();
@@ -1031,8 +1042,10 @@
         e.stopPropagation();
         if (cachedStatus && cachedStatus.signedIn) {
           openSidebarAccountPopover(btnSidebarFull, false);
-        } else {
+        } else if (hasSystemAdminCapability()) {
           focusAccountSettingsSection({ focusConnectBtn: true });
+        } else {
+          syncAuthCapabilities();
         }
       });
     }
@@ -1042,8 +1055,10 @@
         e.stopPropagation();
         if (cachedStatus && cachedStatus.signedIn) {
           openSidebarAccountPopover(btnSidebarMini, true);
-        } else {
+        } else if (hasSystemAdminCapability()) {
           focusAccountSettingsSection({ focusConnectBtn: true });
+        } else {
+          syncAuthCapabilities();
         }
       });
     }
@@ -1119,6 +1134,7 @@
     window.addEventListener('resize', () => {
       if (popoverOpenAnchor) closeSidebarAccountPopover();
     });
+    document.addEventListener('paperdana:auth-capabilities-changed', syncAuthCapabilities);
 
     // Populate sidebar account slot immediately from local cache, then background-sync from central server
     refreshAccountSettingsUI({ sync: false })
@@ -1152,6 +1168,7 @@
     onCurrencyChange,
     initAccountSettingsUI,
     refreshAccountSettingsUI,
+    syncAuthCapabilities,
     refreshSettingsBackupMeta,
   };
 })(window);

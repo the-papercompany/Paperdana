@@ -2872,6 +2872,16 @@
       ? statusData.viewer_readonly
       : (role === 'viewer' && !hasCapability('edit_biblio') && !hasCapability('edit_notes') && !hasCapability('upload_pdf'));
     applyRoleDomAttributes();
+    try {
+      if (typeof window !== 'undefined' && window.PaperdanaAccount && typeof window.PaperdanaAccount.syncAuthCapabilities === 'function') {
+        window.PaperdanaAccount.syncAuthCapabilities();
+      }
+      if (typeof document !== 'undefined' && typeof CustomEvent === 'function') {
+        document.dispatchEvent(new CustomEvent('paperdana:auth-capabilities-changed', {
+          detail: getRemoteAuthCapabilities(),
+        }));
+      }
+    } catch (_) {}
   }
 
   function getRemoteAuthCapabilities() {

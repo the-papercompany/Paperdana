@@ -149,6 +149,15 @@ def _reserved_catalog_repos() -> set:
     return repos
 
 
+def _catalog_indexed_repos() -> set:
+    """공식·파트너·커뮤니티를 포함해 중앙/로컬 카탈로그에 이미 등재된 GitHub 저장소(소문자 owner/repo) 집합."""
+    repos = _reserved_catalog_repos()
+    for meta in store.remote_catalog_meta().values():
+        if isinstance(meta, dict) and meta.get("repo"):
+            repos.add(str(meta["repo"]).strip().lower())
+    return repos
+
+
 def _version_tuple(v: str) -> Tuple[int, ...]:
     parts = []
     for p in str(v or "0").split("."):
@@ -729,6 +738,7 @@ def describe(addon_id: str) -> Dict[str, Any]:
     # 사용자 등록 저장소 목록에 실질적으로 등록되어 있거나 공식 번들/카탈로그 저장소인지
     is_repo_registered = False
     is_custom_repo_registered = False
+    in_catalog = False
     if tracked_repo:
         try:
             from backend.server_config import load_server_config
@@ -737,9 +747,14 @@ def describe(addon_id: str) -> Dict[str, Any]:
                 remote_meta.get("catalog_origin") == "official_index"
                 and tracked_repo.lower() == str(remote_meta.get("repo") or "").strip().lower()
             )
-            if tracked_repo.lower() in cfg_repos and tracked_repo.lower() not in _reserved_catalog_repos():
+            in_local_catalog = bool(
+                cat_meta.get("repo")
+                and tracked_repo.lower() == str(cat_meta.get("repo") or "").strip().lower()
+            )
+            in_catalog = bool(in_official_index or in_local_catalog)
+            if tracked_repo.lower() in cfg_repos and not in_catalog and tracked_repo.lower() not in _catalog_indexed_repos():
                 is_custom_repo_registered = True
-            if tracked_repo.lower() in cfg_repos or store.is_official_repo(tracked_repo) or in_official_index:
+            if tracked_repo.lower() in cfg_repos or store.is_official_repo(tracked_repo) or in_catalog:
                 is_repo_registered = True
         except Exception as ex:
             logger.debug("등록 저장소 여부 조회 실패: %s", ex)
@@ -775,6 +790,8 @@ def describe(addon_id: str) -> Dict[str, Any]:
         "source": source,
         "repository": repo if re.match(r"^https?://", repo, re.IGNORECASE) else "",
         "github_repo": tracked_repo,
+        "in_catalog": in_catalog,
+        "featured": bool(remote_meta.get("featured") is True or cat_meta.get("featured") is True),
         "repo_registered": is_repo_registered,
         "custom_repo_registered": is_custom_repo_registered,
         "api_version": m.get("api_version"),
@@ -798,7 +815,7 @@ def describe(addon_id: str) -> Dict[str, Any]:
         "dev_mode": bool(dev and not is_external),
         "downloadable": bool(not folder and it),   # 앱에 들어 있지 않고 릴리즈에만 있는 것
         "sideloaded": bool(
-            st["installed"] and tier != "first_party" and (
+            st["installed"] and tier not in ("first_party", "second_party") and (
                 resolved_source in ("zip", "github")
                 or (
                     addon_id not in bundled_manifests()
@@ -1114,8 +1131,8 @@ def install_from_zip_bytes(
         _set_state(aid, **state_kw)
         _after_code_change(aid)
 
-        # 사용자가 저장소 등록을 체크했고 비공식 커뮤니티 저장소인 경우, ZIP/매니페스트/설치 검증이 모두 끝난 뒤 등록한다 (SEC-P2-04)
-        if register_repo and extracted_repo and extracted_repo.lower() not in _reserved_catalog_repos():
+        # 사용자가 저장소 등록을 체크했고 중앙 카탈로그에 미등재된 외부 저장소인 경우, 검증 완료 후 등록한다 (SEC-P2-04)
+        if register_repo and extracted_repo and extracted_repo.lower() not in _catalog_indexed_repos():
             try:
                 add_custom_repo(extracted_repo, name=str(m.get("name") or aid), auto_registered=True)
             except Exception as ex:
@@ -1145,7 +1162,7 @@ def install_from_github(url_or_repo: str, task_id: Optional[str] = None) -> Dict
             url_or_repo,
             progress_cb=lambda done, total: set_install_progress(task_id, "downloading", bytes_done=done, bytes_total=total),
         )
-        should_register = bool(github_repo and github_repo.lower() not in _reserved_catalog_repos())
+        should_register = bool(github_repo and github_repo.lower() not in _catalog_indexed_repos())
         return install_from_zip_bytes(data, source="github", github_repo=github_repo, register_repo=should_register, task_id=task_id)
     except Exception:
         set_install_progress(task_id, "error")
@@ -1371,8 +1388,8 @@ def add_custom_repo(repo_str: str, name: str = "", auto_registered: bool = False
     if not parsed.get("owner") or not parsed.get("repo"):
         raise ValueError("올바른 GitHub 저장소 형식이 아닙니다.")
     clean_repo = f"{parsed['owner']}/{parsed['repo']}"
-    if clean_repo.lower() in _reserved_catalog_repos():
-        raise ValueError("공식 또는 기본 카탈로그에 이미 등록된 예약 저장소는 사용자 저장소로 중복 등록할 수 없습니다.")
+    if clean_repo.lower() in _catalog_indexed_repos():
+        raise ValueError("공식 또는 중앙 카탈로그에 이미 등록된 저장소는 사용자 저장소로 중복 등록할 수 없습니다.")
     from backend.server_config import update_server_config
     added = False
     result_repos: List[Dict[str, Any]] = []

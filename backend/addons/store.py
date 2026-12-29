@@ -277,6 +277,8 @@ def load_catalog_index() -> Dict[str, Dict[str, Any]]:
                     }
                     if cats:
                         entry_out["categories"] = cats
+                    if meta.get("featured") is True:
+                        entry_out["featured"] = True
                     out[aid] = entry_out
         return out
     except Exception as e:
@@ -1194,6 +1196,8 @@ def _parse_catalog_index_payload(
             item["download_type"] = "github_zipball"
         if verified_author and src == "partner":
             item["verified_author"] = verified_author
+        if entry.get("featured") is True:
+            item["featured"] = True
 
         meta: Dict[str, Any] = {
             "source": src,
@@ -1203,6 +1207,8 @@ def _parse_catalog_index_payload(
         }
         if verified_author and src == "partner":
             meta["verified_author"] = verified_author
+        if entry.get("featured") is True:
+            meta["featured"] = True
 
         items_out[aid] = item
         meta_out[aid] = meta
